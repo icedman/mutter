@@ -914,6 +914,13 @@ handle_registry_global (void               *user_data,
         wl_registry_bind (registry, id,
                           &xdg_activation_v1_interface, 1);
     }
+  else if (strcmp (interface, zwlr_layer_shell_v1_interface.name) == 0)
+    {
+      display->layer_shell =
+        wl_registry_bind (registry, id,
+                          &zwlr_layer_shell_v1_interface,
+                          MIN (5, version));
+    }
   else if (strcmp (interface, wl_data_device_manager_interface.name) == 0)
     {
       display->data_device_manager =

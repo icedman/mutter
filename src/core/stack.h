@@ -255,6 +255,7 @@ MetaWindow * meta_stack_get_below (MetaStack  *stack,
  * Returns: (transfer container) (element-type Meta.Window):
  *     A list of windows, in stacking order, honouring layers.
  */
+META_EXPORT_TEST
 GList * meta_stack_list_windows (MetaStack     *stack,
                                  MetaWorkspace *workspace);
 

@@ -39,6 +39,7 @@
 #include "wayland/meta-wayland-actor-surface.h"
 #include "wayland/meta-wayland-client-private.h"
 #include "wayland/meta-wayland-private.h"
+#include "wayland/meta-wayland-shell-surface.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-toplevel-drag.h"
 #include "wayland/meta-wayland-transaction.h"
@@ -1174,6 +1175,16 @@ meta_window_wayland_save_rect (MetaWindow *window)
 static MetaStackLayer
 meta_window_wayland_calculate_layer (MetaWindow *window)
 {
+  MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
+  MetaWaylandSurfaceRole *role =
+    wl_window->surface ? wl_window->surface->role : NULL;
+  MetaStackLayer layer;
+
+  if (role && META_IS_WAYLAND_SHELL_SURFACE (role) &&
+      meta_wayland_shell_surface_get_stack_layer (META_WAYLAND_SHELL_SURFACE (role),
+                                                  &layer))
+    return layer;
+
   return meta_window_get_default_layer (window);
 }
 

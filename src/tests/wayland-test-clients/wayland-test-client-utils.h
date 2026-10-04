@@ -14,6 +14,7 @@
 #include "single-pixel-buffer-v1-client-protocol.h"
 #include "test-driver-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-toplevel-tag-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
@@ -59,6 +60,7 @@ typedef struct _WaylandDisplay
   struct xdg_wm_base *xdg_wm_base;
   struct xdg_toplevel_tag_manager_v1 *toplevel_tag_manager;
   struct xdg_activation_v1 *xdg_activation;
+  struct zwlr_layer_shell_v1 *layer_shell;
   struct wl_seat *wl_seat;
   struct wl_pointer *wl_pointer;
   struct wl_keyboard *wl_keyboard;

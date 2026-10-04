@@ -215,6 +215,19 @@ meta_wayland_shell_surface_managed (MetaWaylandShellSurface *shell_surface,
   shell_surface_class->managed (shell_surface, window);
 }
 
+gboolean
+meta_wayland_shell_surface_get_stack_layer (MetaWaylandShellSurface *shell_surface,
+                                            MetaStackLayer          *out_layer)
+{
+  MetaWaylandShellSurfaceClass *shell_surface_class =
+    META_WAYLAND_SHELL_SURFACE_GET_CLASS (shell_surface);
+
+  if (!shell_surface_class->get_stack_layer)
+    return FALSE;
+
+  return shell_surface_class->get_stack_layer (shell_surface, out_layer);
+}
+
 static void
 meta_wayland_shell_surface_assigned (MetaWaylandSurfaceRole *surface_role)
 {

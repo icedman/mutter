@@ -37,6 +37,11 @@ struct _MetaWaylandShellSurfaceClass
   void (*ping) (MetaWaylandShellSurface *shell_surface,
                 uint32_t                 serial);
   void (*close) (MetaWaylandShellSurface *shell_surface);
+
+  /* Optional; returns TRUE and sets @out_layer to override the stack layer
+   * mutter would otherwise derive from the window. */
+  gboolean (*get_stack_layer) (MetaWaylandShellSurface *shell_surface,
+                               MetaStackLayer          *out_layer);
 };
 
 void meta_wayland_shell_surface_configure (MetaWaylandShellSurface        *shell_surface,
@@ -49,6 +54,9 @@ void meta_wayland_shell_surface_close (MetaWaylandShellSurface *shell_surface);
 
 void meta_wayland_shell_surface_managed (MetaWaylandShellSurface *shell_surface,
                                          MetaWindow              *window);
+
+gboolean meta_wayland_shell_surface_get_stack_layer (MetaWaylandShellSurface *shell_surface,
+                                                    MetaStackLayer          *out_layer);
 
 void meta_wayland_shell_surface_calculate_geometry (MetaWaylandShellSurface *shell_surface,
                                                     MtkRectangle            *out_geometry);
