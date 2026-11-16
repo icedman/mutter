@@ -5,13 +5,19 @@ default_plugin_c_args = [
 ]
 
 default_plugin = shared_module('default',
-  sources: ['default.c'],
+  sources: [
+    'default.c',
+    'layer-shell.c',
+    'layer-shell.h',
+  ] + wayland_protocol_sources + wayland_protocol_server_headers,
   include_directories: mutter_includes,
   c_args: default_plugin_c_args,
   dependencies: [
     glib_dep,
     gsettings_desktop_schemas_dep,
-    libmutter_clutter_dep,
+    libmutter_dep,
+    gvdb_dep,
+    wayland_server_dep,
   ],
   install_dir: pkglibdir / 'plugins',
   install_rpath: pkglibdir,

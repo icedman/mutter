@@ -38,6 +38,8 @@
 #include "meta/util.h"
 #include "meta/window.h"
 
+#include "compositor/plugins/layer-shell.h"
+
 typedef enum
 {
   ANIMATION_DESTROY,
@@ -128,6 +130,8 @@ struct _MetaDefaultPluginPrivate
   ClutterActor          *background_group;
 
   MetaKeymapDescription *keymap_description;
+
+  MetaLayerShell *layer_shell;
 };
 
 META_PLUGIN_DECLARE_WITH_CODE (MetaDefaultPlugin, meta_default_plugin,
@@ -169,6 +173,7 @@ meta_default_plugin_finalize (GObject *object)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
+  g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
   G_OBJECT_CLASS (meta_default_plugin_parent_class)->finalize (object);
@@ -507,6 +512,8 @@ start (MetaPlugin *plugin)
                     self);
 
   init_keymap (self, backend);
+
+  self->priv->layer_shell = meta_layer_shell_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }

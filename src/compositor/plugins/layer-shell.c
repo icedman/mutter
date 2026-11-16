@@ -1,0 +1,654 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+#include "config.h"
+
+#include "compositor/plugins/layer-shell.h"
+
+#include <wayland-server-core.h>
+
+#include "meta/display.h"
+#include "meta/meta-wayland-compositor.h"
+#include "meta/window.h"
+#include "wayland/meta-wayland-external-shell-role.h"
+#include "wayland/meta-wayland-surface-private.h"
+#include "wayland/meta-wayland-window-configuration.h"
+
+#include "wlr-layer-shell-unstable-v1-server-protocol.h"
+
+typedef struct _LayerSurface LayerSurface;
+
+typedef struct _LayerSurfaceState
+{
+  uint32_t desired_width;
+  uint32_t desired_height;
+  uint32_t anchor;
+  int32_t exclusive_zone;
+  int32_t margin_top;
+  int32_t margin_right;
+  int32_t margin_bottom;
+  int32_t margin_left;
+  uint32_t keyboard_interactivity;
+  uint32_t layer;
+  uint32_t exclusive_edge;
+} LayerSurfaceState;
+
+struct _MetaLayerShell
+{
+  MetaPlugin *plugin;
+  MetaDisplay *display;
+  MetaWaylandCompositor *compositor;
+  struct wl_display *wl_display;
+  struct wl_global *global;
+  GList *surfaces;
+};
+
+struct _LayerSurface
+{
+  MetaLayerShell *shell;
+  struct wl_resource *resource;
+  MetaWaylandExternalShellRole *role;
+  MetaWindow *window;
+  char *namespace;
+
+  LayerSurfaceState pending;
+  LayerSurfaceState current;
+
+  gboolean configure_sent;
+  gboolean configured;
+  gboolean closed;
+  uint32_t last_configure_serial;
+};
+
+static void layer_surface_destroy (LayerSurface *layer_surface);
+
+static gboolean
+is_valid_layer (uint32_t layer)
+{
+  return layer <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+}
+
+static gboolean
+is_valid_anchor (uint32_t anchor)
+{
+  return (anchor & ~(ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)) == 0;
+}
+
+static gboolean
+is_valid_keyboard_interactivity (uint32_t keyboard_interactivity)
+{
+  return keyboard_interactivity <= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+}
+
+static void
+layer_surface_state_init (LayerSurfaceState *state,
+                          uint32_t           layer)
+{
+  *state = (LayerSurfaceState) {
+    .layer = layer,
+    .keyboard_interactivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
+  };
+}
+
+static gboolean
+has_anchor (LayerSurface *layer_surface,
+            uint32_t      anchor)
+{
+  return (layer_surface->current.anchor & anchor) == anchor;
+}
+
+static int
+get_primary_monitor (LayerSurface *layer_surface)
+{
+  int monitor;
+
+  monitor = meta_display_get_primary_monitor (layer_surface->shell->display);
+  if (monitor < 0)
+    monitor = meta_display_get_current_monitor (layer_surface->shell->display);
+  if (monitor < 0)
+    monitor = 0;
+
+  return monitor;
+}
+
+static void
+calculate_configure_size (LayerSurface *layer_surface,
+                          uint32_t     *width,
+                          uint32_t     *height)
+{
+  LayerSurfaceState *state = &layer_surface->pending;
+  MtkRectangle monitor_rect;
+
+  meta_display_get_monitor_geometry (layer_surface->shell->display,
+                                     get_primary_monitor (layer_surface),
+                                     &monitor_rect);
+
+  if (state->desired_width > 0)
+    *width = state->desired_width;
+  else if ((state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) &&
+           (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
+    *width = MAX (0, monitor_rect.width - state->margin_left - state->margin_right);
+  else
+    *width = 0;
+
+  if (state->desired_height > 0)
+    *height = state->desired_height;
+  else if ((state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) &&
+           (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
+    *height = MAX (0, monitor_rect.height - state->margin_top - state->margin_bottom);
+  else
+    *height = 0;
+}
+
+static void
+send_configure (LayerSurface *layer_surface)
+{
+  uint32_t width, height;
+
+  if (!layer_surface->resource || layer_surface->closed)
+    return;
+
+  calculate_configure_size (layer_surface, &width, &height);
+
+  layer_surface->last_configure_serial =
+    wl_display_next_serial (layer_surface->shell->wl_display);
+  layer_surface->configure_sent = TRUE;
+
+  zwlr_layer_surface_v1_send_configure (layer_surface->resource,
+                                        layer_surface->last_configure_serial,
+                                        width,
+                                        height);
+}
+
+static void
+arrange_layer_surface (LayerSurface *layer_surface)
+{
+  MetaWaylandSurface *surface;
+  MtkRectangle monitor_rect;
+  int surface_width;
+  int surface_height;
+  int width;
+  int height;
+  int x;
+  int y;
+
+  if (!layer_surface->window || !layer_surface->configured)
+    return;
+
+  surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
+
+  meta_display_get_monitor_geometry (layer_surface->shell->display,
+                                     get_primary_monitor (layer_surface),
+                                     &monitor_rect);
+
+  surface_width = meta_wayland_surface_get_width (surface);
+  surface_height = meta_wayland_surface_get_height (surface);
+
+  if (layer_surface->current.desired_width > 0)
+    width = layer_surface->current.desired_width;
+  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) &&
+           has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
+    width = MAX (1, monitor_rect.width -
+                    layer_surface->current.margin_left -
+                    layer_surface->current.margin_right);
+  else
+    width = MAX (1, surface_width);
+
+  if (layer_surface->current.desired_height > 0)
+    height = layer_surface->current.desired_height;
+  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) &&
+           has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
+    height = MAX (1, monitor_rect.height -
+                     layer_surface->current.margin_top -
+                     layer_surface->current.margin_bottom);
+  else
+    height = MAX (1, surface_height);
+
+  if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT))
+    x = monitor_rect.x + layer_surface->current.margin_left;
+  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
+    x = monitor_rect.x + monitor_rect.width - width -
+        layer_surface->current.margin_right;
+  else
+    x = monitor_rect.x + (monitor_rect.width - width) / 2;
+
+  if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))
+    y = monitor_rect.y + layer_surface->current.margin_top;
+  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
+    y = monitor_rect.y + monitor_rect.height - height -
+        layer_surface->current.margin_bottom;
+  else
+    y = monitor_rect.y + (monitor_rect.height - height) / 2;
+
+  meta_window_move_resize_frame (layer_surface->window,
+                                 FALSE,
+                                 x,
+                                 y,
+                                 width,
+                                 height);
+}
+
+static void
+role_commit (MetaWaylandExternalShellRole *role,
+             MetaWaylandSurfaceState      *pending)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+  layer_surface->current = layer_surface->pending;
+
+  if (!layer_surface->configured)
+    {
+      if (!layer_surface->configure_sent)
+        send_configure (layer_surface);
+      return;
+    }
+
+  arrange_layer_surface (layer_surface);
+}
+
+static void
+role_map (MetaWaylandExternalShellRole *role)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+
+  arrange_layer_surface (layer_surface);
+}
+
+static void
+role_unmap (MetaWaylandExternalShellRole *role)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+
+  layer_surface->configured = FALSE;
+  layer_surface->configure_sent = FALSE;
+}
+
+static void
+role_configure (MetaWaylandExternalShellRole    *role,
+                MetaWaylandWindowConfiguration *configuration)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+
+  if (!configuration->has_size)
+    return;
+
+  layer_surface->pending.desired_width = configuration->width;
+  layer_surface->pending.desired_height = configuration->height;
+  send_configure (layer_surface);
+}
+
+static void
+role_managed (MetaWaylandExternalShellRole *role,
+              MetaWindow                   *window)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+
+  layer_surface->window = window;
+}
+
+static void
+role_close (MetaWaylandExternalShellRole *role)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+
+  if (layer_surface->resource)
+    zwlr_layer_surface_v1_send_closed (layer_surface->resource);
+}
+
+static const MetaWaylandExternalShellRoleVTable role_vtable = {
+  .commit = role_commit,
+  .map = role_map,
+  .unmap = role_unmap,
+  .configure = role_configure,
+  .managed = role_managed,
+  .close = role_close,
+};
+
+static void
+layer_surface_set_size (struct wl_client   *client,
+                        struct wl_resource *resource,
+                        uint32_t            width,
+                        uint32_t            height)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  layer_surface->pending.desired_width = width;
+  layer_surface->pending.desired_height = height;
+}
+
+static void
+layer_surface_set_anchor (struct wl_client   *client,
+                          struct wl_resource *resource,
+                          uint32_t            anchor)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (!is_valid_anchor (anchor))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_ANCHOR,
+                              "invalid anchor 0x%x", anchor);
+      return;
+    }
+
+  layer_surface->pending.anchor = anchor;
+}
+
+static void
+layer_surface_set_exclusive_zone (struct wl_client   *client,
+                                  struct wl_resource *resource,
+                                  int32_t             zone)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  layer_surface->pending.exclusive_zone = zone;
+}
+
+static void
+layer_surface_set_margin (struct wl_client   *client,
+                          struct wl_resource *resource,
+                          int32_t             top,
+                          int32_t             right,
+                          int32_t             bottom,
+                          int32_t             left)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  layer_surface->pending.margin_top = top;
+  layer_surface->pending.margin_right = right;
+  layer_surface->pending.margin_bottom = bottom;
+  layer_surface->pending.margin_left = left;
+}
+
+static void
+layer_surface_set_keyboard_interactivity (struct wl_client   *client,
+                                          struct wl_resource *resource,
+                                          uint32_t            keyboard_interactivity)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (!is_valid_keyboard_interactivity (keyboard_interactivity))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_KEYBOARD_INTERACTIVITY,
+                              "invalid keyboard interactivity %u",
+                              keyboard_interactivity);
+      return;
+    }
+
+  layer_surface->pending.keyboard_interactivity = keyboard_interactivity;
+}
+
+static void
+layer_surface_get_popup (struct wl_client   *client,
+                         struct wl_resource *resource,
+                         struct wl_resource *popup)
+{
+  /* xdg-popup parenting is intentionally deferred for the minimal core. */
+}
+
+static void
+layer_surface_ack_configure (struct wl_client   *client,
+                             struct wl_resource *resource,
+                             uint32_t            serial)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (serial == layer_surface->last_configure_serial)
+    layer_surface->configured = TRUE;
+}
+
+static void
+layer_surface_destroy_request (struct wl_client   *client,
+                               struct wl_resource *resource)
+{
+  wl_resource_destroy (resource);
+}
+
+static void
+layer_surface_set_layer (struct wl_client   *client,
+                         struct wl_resource *resource,
+                         uint32_t            layer)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (!is_valid_layer (layer))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER,
+                              "invalid layer %u", layer);
+      return;
+    }
+
+  layer_surface->pending.layer = layer;
+}
+
+static void
+layer_surface_set_exclusive_edge (struct wl_client   *client,
+                                  struct wl_resource *resource,
+                                  uint32_t            edge)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (!is_valid_anchor (edge))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE,
+                              "invalid exclusive edge 0x%x", edge);
+      return;
+    }
+
+  layer_surface->pending.exclusive_edge = edge;
+}
+
+static const struct zwlr_layer_surface_v1_interface layer_surface_interface = {
+  layer_surface_set_size,
+  layer_surface_set_anchor,
+  layer_surface_set_exclusive_zone,
+  layer_surface_set_margin,
+  layer_surface_set_keyboard_interactivity,
+  layer_surface_get_popup,
+  layer_surface_ack_configure,
+  layer_surface_destroy_request,
+  layer_surface_set_layer,
+  layer_surface_set_exclusive_edge,
+};
+
+static void
+layer_surface_resource_destroy (struct wl_resource *resource)
+{
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  if (!layer_surface)
+    return;
+
+  layer_surface->resource = NULL;
+  layer_surface->closed = TRUE;
+  if (layer_surface->shell)
+    layer_surface->shell->surfaces =
+      g_list_remove (layer_surface->shell->surfaces, layer_surface);
+
+  if (layer_surface->role)
+    meta_wayland_external_shell_role_destroy_window (layer_surface->role);
+}
+
+static void
+layer_surface_destroy (LayerSurface *layer_surface)
+{
+  if (layer_surface->resource)
+    {
+      wl_resource_set_user_data (layer_surface->resource, NULL);
+      wl_resource_destroy (layer_surface->resource);
+    }
+
+  if (layer_surface->shell)
+    layer_surface->shell->surfaces =
+      g_list_remove (layer_surface->shell->surfaces, layer_surface);
+
+  g_clear_pointer (&layer_surface->namespace, g_free);
+  g_free (layer_surface);
+}
+
+static void
+layer_shell_get_layer_surface (struct wl_client   *client,
+                               struct wl_resource *resource,
+                               uint32_t            id,
+                               struct wl_resource *surface_resource,
+                               struct wl_resource *output_resource,
+                               uint32_t            layer,
+                               const char         *namespace)
+{
+  MetaLayerShell *shell = wl_resource_get_user_data (resource);
+  MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
+  LayerSurface *layer_surface;
+
+  if (!is_valid_layer (layer))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER,
+                              "invalid layer %u", layer);
+      return;
+    }
+
+  layer_surface = g_new0 (LayerSurface, 1);
+  layer_surface->shell = shell;
+  layer_surface->namespace = g_strdup (namespace);
+  layer_surface_state_init (&layer_surface->pending, layer);
+  layer_surface_state_init (&layer_surface->current, layer);
+
+  layer_surface->role =
+    meta_wayland_external_shell_role_assign (surface,
+                                             &role_vtable,
+                                             layer_surface,
+                                             (GDestroyNotify) layer_surface_destroy);
+  if (!layer_surface->role)
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SHELL_V1_ERROR_ROLE,
+                              "wl_surface@%d already has another role",
+                              wl_resource_get_id (surface_resource));
+      g_free (layer_surface->namespace);
+      g_free (layer_surface);
+      return;
+    }
+
+  layer_surface->resource =
+    wl_resource_create (client,
+                        &zwlr_layer_surface_v1_interface,
+                        wl_resource_get_version (resource),
+                        id);
+  wl_resource_set_implementation (layer_surface->resource,
+                                  &layer_surface_interface,
+                                  layer_surface,
+                                  layer_surface_resource_destroy);
+
+  layer_surface->window =
+    meta_wayland_external_shell_role_create_window (layer_surface->role);
+
+  shell->surfaces = g_list_prepend (shell->surfaces, layer_surface);
+}
+
+static void
+layer_shell_destroy_request (struct wl_client   *client,
+                             struct wl_resource *resource)
+{
+  wl_resource_destroy (resource);
+}
+
+static const struct zwlr_layer_shell_v1_interface layer_shell_interface = {
+  layer_shell_get_layer_surface,
+  layer_shell_destroy_request,
+};
+
+static void
+bind_layer_shell (struct wl_client *client,
+                  void             *data,
+                  uint32_t          version,
+                  uint32_t          id)
+{
+  MetaLayerShell *shell = data;
+  struct wl_resource *resource;
+
+  resource = wl_resource_create (client,
+                                 &zwlr_layer_shell_v1_interface,
+                                 version,
+                                 id);
+  wl_resource_set_implementation (resource,
+                                  &layer_shell_interface,
+                                  shell,
+                                  NULL);
+}
+
+MetaLayerShell *
+meta_layer_shell_new (MetaPlugin *plugin)
+{
+  MetaLayerShell *shell;
+  MetaContext *context;
+
+  shell = g_new0 (MetaLayerShell, 1);
+  shell->plugin = plugin;
+  shell->display = meta_plugin_get_display (plugin);
+  context = meta_display_get_context (shell->display);
+  shell->compositor = meta_context_get_wayland_compositor (context);
+
+  if (!shell->compositor)
+    {
+      g_free (shell);
+      return NULL;
+    }
+
+  shell->wl_display =
+    meta_wayland_compositor_get_wayland_display (shell->compositor);
+  shell->global = wl_global_create (shell->wl_display,
+                                    &zwlr_layer_shell_v1_interface,
+                                    5,
+                                    shell,
+                                    bind_layer_shell);
+
+  if (!shell->global)
+    {
+      g_free (shell);
+      return NULL;
+    }
+
+  return shell;
+}
+
+void
+meta_layer_shell_free (MetaLayerShell *shell)
+{
+  GList *l;
+
+  if (!shell)
+    return;
+
+  g_clear_pointer (&shell->global, wl_global_destroy);
+
+  for (l = shell->surfaces; l; l = l->next)
+    {
+      LayerSurface *layer_surface = l->data;
+
+      layer_surface->shell = NULL;
+      if (layer_surface->resource)
+        zwlr_layer_surface_v1_send_closed (layer_surface->resource);
+      if (layer_surface->role)
+        meta_wayland_external_shell_role_destroy_window (layer_surface->role);
+    }
+  g_clear_pointer (&shell->surfaces, g_list_free);
+
+  g_free (shell);
+}
