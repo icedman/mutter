@@ -6,6 +6,10 @@
 #   e.g. agents/test-run.sh display-4
 #   then from any terminal: WAYLAND_DISPLAY=display-4 gtk4-layer-demo
 #
+# Set TRACE=1 to log the viewer's input forwarding (mdk debug) and the nested
+# Mutter's EIS/focus debug topics to $TRACE_LOG (default
+# /tmp/mutter-devkit-trace.log).
+#
 # Why not just `mutter --devkit`:
 #  1. Without a private D-Bus session, mutter can't own
 #     org.gnome.Mutter.ScreenCast/RemoteDesktop (the running gnome-shell has
@@ -39,6 +43,14 @@ WAYLAND_NAME="${1:-display-4}"
 export GTK_A11Y=none
 export NO_AT_BRIDGE=1
 unset GDK_DEBUG
+
+if [ "${TRACE:-0}" = 1 ]; then
+  TRACE_LOG="${TRACE_LOG:-/tmp/mutter-devkit-trace.log}"
+  export G_MESSAGES_DEBUG=mdk
+  export MUTTER_DEBUG=eis,focus
+  echo "Tracing input to $TRACE_LOG"
+  exec > "$TRACE_LOG" 2>&1
+fi
 
 cat <<EOF
 Starting nested Mutter devkit.

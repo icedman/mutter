@@ -1,190 +1,307 @@
-# wlr-layer-shell-unstable-v1 for Mutter — minimal core patch + plugin plan
+# wlr-layer-shell-unstable-v1 for Mutter — implementation plan and compliance tracker
 
-Branch: `layer-shell` reset to `bc3494b67a9dc21b49c4fe66fad99ff875c17e98`.
+Goal: implement `zwlr_layer_shell_v1` v5 for Mutter with minimal, reviewable core changes and as much protocol-specific logic as possible in an in-tree plugin.
 
-Goal: keep Mutter as close to upstream as possible. Implement the layer-shell
-protocol in a plugin/module, and patch Mutter only where the existing public
-plugin API is insufficient.
+Target: **100% protocol compliance** for `wlr-layer-shell-unstable-v1` v5, while keeping Mutter core changes generic enough to be useful beyond layer-shell.
 
-Previous reference implementation: commit `95c0f8f677399edfe6ee65f6b13692e8d60db4f6`
-(`Add wlr-layer-shell-unstabe-v1 protocol`) on `gnome-50`. Use it for guidance,
-but do **not** copy the old shape blindly: that version was an in-core protocol
-implementation.
+Current branch: `layer-shell`.
 
-Target protocol: `zwlr_layer_shell_v1` v5 eventually. For the first milestone,
-v4-level behavior is enough; v5 mainly adds `set_exclusive_edge`.
+Reference material:
+
+- Previous in-core implementation: `95c0f8f677399edfe6ee65f6b13692e8d60db4f6` (`Add wlr-layer-shell-unstabe-v1 protocol`) on `gnome-50`.
+- Current implementation direction differs: keep layer-shell protocol in plugin, add only generic Mutter core hooks.
 
 ---
 
-## 0. Current strategy
+## 0. Current implementation snapshot
 
-We are not trying to land a full wlroots-compatible layer-shell implementation
-inside Mutter core.
+Implemented so far:
 
-Instead:
+- `zwlr_layer_shell_v1` global is registered from the in-tree default plugin.
+- `wlr-layer-shell-unstable-v1.xml` is included as a private protocol.
+- Generic core API exists:
+  - `MetaWaylandExternalShellRole`
+  - `meta_wayland_external_shell_role_assign()`
+  - `meta_wayland_external_shell_role_create_window()`
+  - `meta_wayland_external_shell_role_destroy_window()`
+  - role callbacks for commit/map/unmap/configure/managed/close/destroy-ish lifecycle
+- Plugin layer-surface support exists in:
+  - `src/compositor/plugins/layer-shell.c`
+  - `src/compositor/plugins/layer-shell.h`
+- Basic requests are handled:
+  - `get_layer_surface`
+  - `destroy`
+  - `set_size`
+  - `set_anchor`
+  - `set_exclusive_zone`
+  - `set_margin`
+  - `set_keyboard_interactivity`
+  - `ack_configure`
+  - `set_layer`
+  - `set_exclusive_edge`
+  - `get_popup` basic path
+- Basic xdg-popup external-parent helper exists:
+  - `meta_wayland_xdg_popup_set_parent_surface()`
+- Nested devkit test runner exists:
+  - `agents/test-run.sh`
 
-1. Mutter gets a **small generic extension layer** for external Wayland shell
-   roles / plugin-created managed Wayland windows.
-2. A layer-shell plugin registers `zwlr_layer_shell_v1` and owns protocol state.
-3. The plugin maps layer surfaces to existing Mutter concepts:
-   - `BACKGROUND` → `META_WINDOW_DESKTOP`
-   - `TOP` / `BOTTOM` → `META_WINDOW_DOCK`
-   - `exclusive_zone` → Mutter work-area struts
-   - anchor/margin/size → compositor-controlled move/resize
-4. Advanced layer-shell behavior is postponed unless needed.
+Smoke-tested:
 
-This gives partial/minimal compliance sufficient for common panels/backgrounds,
-while keeping the Mutter delta focused and reviewable.
+- Nested Mutter/devkit starts with built default plugin.
+- `gtk4-layer-demo` starts.
+- Crash from unsupported layer-shell popup path was addressed.
+- Layer-shell-parented xdg popups are treated as external-parent popups. Current fix keeps normal xdg popup grabs enabled, while skipping xdg-toplevel-specific parent-overlap validation and guarding null-parent paths.
 
----
-
-## 1. Scope: minimal compliance first
-
-### Initially support
-
-| Protocol feature | Minimal behavior |
-|---|---|
-| `zwlr_layer_shell_v1` global | Plugin registers it on Mutter's Wayland display. |
-| `get_layer_surface` | Assign an external shell role to a `wl_surface`, create a managed `MetaWindowWayland`. |
-| `set_size` | Store pending size; use requested or compositor-calculated size. |
-| `set_anchor` | Use anchor bits for placement. |
-| `set_margin` | Apply to placement and exclusive-zone calculation. |
-| `set_exclusive_zone` | Convert positive zones into Mutter struts/work-area reservations. |
-| `set_layer` | Change window type/stacking approximation; exact semantics can be limited. |
-| initial empty commit | Send first `configure`. |
-| `ack_configure` | Accept latest configure serial; enough for common clients. |
-| map/unmap/destroy | Buffer attach maps; null buffer unmaps; destroy cleans state and struts. |
-| output selection | Explicit `wl_output` if provided; otherwise current/primary monitor. |
-
-### Initially defer or approximate
-
-| Feature | First-pass decision |
-|---|---|
-| `OVERLAY` above fullscreen | Defer or approximate as `DOCK`; may need stack-layer hook later. |
-| `keyboard_interactivity=exclusive` | Defer; do not steal/lock global keyboard focus initially. |
-| `keyboard_interactivity=on_demand` | Approximate with normal pointer/touch input if possible. |
-| `get_popup` | Defer; many panel/background cases do not need it initially. |
-| strict protocol errors | Implement obvious validation; tighten later. |
-| exact wlroots ordering | Defer; prioritize visible panels/backgrounds + work area. |
-| access control policy | Start with env/debug gate, refine later. |
-
-The first useful target is: `swaybg` and a simple top/bottom panel reserve work
-area and display at the expected monitor edge.
+Important: current implementation is **demo-capable but not compliant**.
 
 ---
 
-## 2. Why a Mutter patch is still needed
+## 1. Current major non-compliance list
 
-A plugin can probably register a Wayland global using public/exported APIs:
+### 1.1 Output selection
+
+Current:
+
+- Requested `wl_output` in `get_layer_surface` is ignored.
+- Primary monitor is used.
+
+Needed:
+
+- Resolve `wl_output` resource to `MetaWaylandOutput` / monitor.
+- Store target output per layer surface.
+- If output is `NULL`, choose a reasonable output:
+  - current monitor
+  - pointer/focused monitor
+  - primary fallback
+- Re-arrange or close surfaces on output changes/removal.
+
+### 1.2 Initial commit / already-constructed rules
+
+Protocol requires:
+
+- `get_layer_surface` errors if `wl_surface` already has a buffer attached or committed.
+- Initial layer-surface commit must be empty.
+- Client must receive `configure`, then `ack_configure`, then may attach a buffer.
+
+Current:
+
+- Initial configure flow is approximate.
+- We do not reliably validate pre-existing buffer/commit state from plugin code.
+
+Needed core API:
 
 ```c
-MetaDisplay *display = meta_plugin_get_display (plugin);
-MetaContext *context = meta_display_get_context (display);
-MetaWaylandCompositor *compositor = meta_context_get_wayland_compositor (context);
-struct wl_display *wl_display =
-  meta_wayland_compositor_get_wayland_display (compositor);
-
-wl_global_create (wl_display, &zwlr_layer_shell_v1_interface, version,
-                  plugin_state, bind_func);
+gboolean meta_wayland_surface_has_buffer (MetaWaylandSurface *surface);
+gboolean meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface);
 ```
 
-But after a client calls:
+or equivalent external-shell-role state passed to callbacks.
+
+### 1.3 Configure serial tracking
+
+Current:
+
+- Single latest serial is stored.
+- Ack validation is loose.
+
+Needed:
+
+- Track all outstanding configure serials.
+- Reject unknown serials when protocol requires.
+- Apply state associated with the last acked configure.
+- Correct remap flow after null-buffer unmap.
+
+### 1.4 Size/anchor validation
+
+Protocol requires:
+
+- Width `0` requires left+right anchors.
+- Height `0` requires top+bottom anchors.
+- Invalid state triggers `ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE`.
+
+Current:
+
+- We calculate fallback sizes but do not enforce all invalid combinations.
+
+Needed:
+
+- Validate pending state at commit/configure time.
+
+### 1.5 Exclusive zones / struts
+
+Current:
+
+- `exclusive_zone` is stored only.
+- No work-area reservation.
+- Maximized/tiled windows do not avoid panels.
+
+Needed:
+
+- Core per-window/plugin strut API or safe aggregate strut API.
+- Convert layer-shell exclusive zones to Mutter work-area struts.
+- Clear/update struts on unmap/destroy/output changes/state changes.
+
+### 1.6 Exclusive edge v5 semantics
+
+Current:
+
+- We validate only basic bit validity.
+
+Needed:
+
+- `set_exclusive_edge(edge)` must be exactly one edge bit.
+- Edge must be included in current anchors.
+- Infer edge when possible.
+- Error on invalid/ambiguous states.
+
+### 1.7 Arrangement algorithm
+
+Current:
+
+- Each surface is placed independently on primary monitor.
+- No per-output/per-layer arrangement pass.
+- No interaction with exclusive zones or other layer surfaces.
+
+Needed:
+
+- Per-output arrangement lists.
+- Arrange by layer and exclusivity.
+- Maintain usable area.
+- Correctly handle margins, anchors, requested sizes, configured sizes, `exclusive_zone == 0`, `> 0`, and `-1`.
+
+### 1.8 Stacking
+
+Current:
+
+- Layer value is stored but does not map to a real Mutter stack layer.
+- Layer-shell windows are still mostly normal managed Wayland windows.
+
+Needed:
+
+- Core stack-layer override API or role vfunc.
+- Correct order:
+  1. background
+  2. bottom
+  3. normal windows
+  4. top
+  5. overlay
+- Define fullscreen interaction policy.
+
+### 1.9 Keyboard interactivity
+
+Current:
+
+- `keyboard_interactivity` is stored but not enforced.
+
+Needed:
+
+- `NONE`: no keyboard focus, pointer input still works.
+- `ON_DEMAND`: regular/click focus semantics.
+- `EXCLUSIVE`: topmost eligible layer surface receives exclusive keyboard focus according to layer/ordering.
+- Likely needs core focus-policy API.
+
+### 1.10 Pointer/touch/tablet policy
+
+Current:
+
+- Basic pointer input works for simple demos, but focus/grab behavior is not final.
+- Current workaround marks layer-parented popups as external-parent popups while preserving normal xdg popup grabs.
+
+Needed:
+
+- Correct pointer/touch/tablet focus for all layer modes.
+- Correct input regions.
+- No normal-window focus/raise side effects unless policy says so.
+- Proper popup dismissal without stuck grabs.
+
+### 1.11 XDG popup parenting
+
+Current:
+
+- `get_popup` is wired to a core helper.
+- Mutter allows xdg popups with initially null parent so layer-shell can adopt them.
+- Explicit popup grabs are enabled again for external/layer parents, but this path remains under validation.
+
+Needed:
+
+- Validate popup was created with `parent = NULL`.
+- Validate `get_popup` happens before initial popup commit.
+- Correct placement/constraining relative to layer surface.
+- Confirm popup grabs and dismissal do not wedge pointer input.
+- Remove warnings like:
 
 ```text
-zwlr_layer_shell_v1.get_layer_surface(wl_surface, output, layer, namespace)
+Buggy client caused popup to be placed outside of parent window
 ```
 
-we must make Mutter understand that this `wl_surface` has a shell role and should
-become a managed Wayland window. Today, that requires internal APIs such as:
+### 1.12 Window-management integration
 
-- `meta_wayland_surface_assign_role()`
-- `MetaWaylandShellSurface`
-- `meta_wayland_shell_surface_set_window()`
-- `meta_window_wayland_new()`
-- shell-surface commit/configure/map lifecycle hooks
+Current:
 
-Those are not part of the normal `MetaPlugin` API. Mutter's struts solve only
-`exclusive_zone -> work area`; they do not solve `wl_surface -> shell role ->
-MetaWindowWayland`.
+- Layer surfaces are regular managed Wayland windows from many Mutter perspectives.
 
-So the design needs a small core patch.
+Needed:
+
+- No decorations.
+- Skip taskbar/window switcher/pager.
+- Sticky/all-workspaces.
+- No normal placement algorithms.
+- No normal interactive move/resize.
+- No accidental raise-on-click behavior for background/bottom/top where inappropriate.
+
+### 1.13 Access control
+
+Current:
+
+- Global is advertised to all clients when plugin is loaded.
+
+Needed:
+
+- Decide policy:
+  - dev-only
+  - env gate
+  - experimental feature
+  - allowlist
+  - portal/security integration
+- For dev branch, open access is acceptable; for production, not final.
+
+### 1.14 Tests
+
+Current:
+
+- Manual nested devkit testing only.
+
+Needed:
+
+- Protocol lifecycle tests.
+- Geometry/arrangement tests.
+- Exclusive-zone/work-area tests.
+- Popup/input regression tests.
+- Multi-output tests.
+- Error-condition tests.
 
 ---
 
-## 3. Minimal Mutter patch: desired generic API
+## 2. Core APIs still needed or likely needed
 
-Avoid adding layer-shell-specific code to Mutter core where possible. Add generic
-extension points that a plugin can use.
+### 2.1 Surface state inspection API
 
-### 3.1 External Wayland shell role API
+Needed for protocol errors and lifecycle validation.
 
-Needed capability:
-
-- claim a `MetaWaylandSurface` for a plugin-defined role
-- receive surface commit/map/unmap callbacks
-- send configure events through plugin code
-- associate the role with a managed `MetaWindowWayland`
-
-Possible shape, names TBD:
+Candidate:
 
 ```c
-typedef struct _MetaWaylandExternalShellRole MetaWaylandExternalShellRole;
-
-typedef struct
-{
-  void (*commit)    (MetaWaylandExternalShellRole *role,
-                     MetaWaylandSurfaceState      *pending);
-  void (*map)       (MetaWaylandExternalShellRole *role);
-  void (*unmap)     (MetaWaylandExternalShellRole *role);
-  void (*destroy)   (MetaWaylandExternalShellRole *role);
-  void (*configure) (MetaWaylandExternalShellRole *role,
-                     MetaWaylandWindowConfiguration *configuration);
-} MetaWaylandExternalShellRoleVTable;
-
-MetaWaylandExternalShellRole *
-meta_wayland_external_shell_role_assign (MetaWaylandSurface                 *surface,
-                                         const MetaWaylandExternalShellRoleVTable *vtable,
-                                         gpointer                            user_data,
-                                         GDestroyNotify                      destroy);
-
-MetaWindow *
-meta_wayland_external_shell_role_create_window (MetaWaylandExternalShellRole *role,
-                                                MetaWindowType                type);
+gboolean meta_wayland_surface_has_buffer (MetaWaylandSurface *surface);
+gboolean meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface);
 ```
 
-This is conceptual. The actual implementation may instead expose a restricted
-subclassing path for `MetaWaylandShellSurface`.
+Alternative: expose this through `MetaWaylandExternalShellRole` commit context.
 
-### 3.2 Managed Wayland window creation
+### 2.2 Per-window/plugin strut API
 
-The plugin needs to create a `MetaWindowWayland` for its role without directly
-including private headers.
+Needed for `exclusive_zone`.
 
-Minimum API should allow:
-
-- create a Wayland-backed `MetaWindow`
-- set `MetaWindowType` before/while managing if possible
-- set title/namespace for debugging
-- stick window to all workspaces
-- move/resize it from compositor arrangement
-- close/unmanage it on protocol destroy or output removal
-
-Existing public APIs already cover some of this:
-
-- `meta_window_set_type()` is exported
-- `meta_window_stick()` is exported
-- `meta_window_move_resize_frame()` is exported
-
-But the creation/role attachment path is still internal.
-
-### 3.3 Strut/work-area API
-
-For minimal layer-shell, `exclusive_zone` should be implemented using Mutter's
-existing work-area machinery.
-
-Preferred: per-window struts owned by each layer surface.
-
-Needed API, conceptually:
+Candidate:
 
 ```c
 void meta_window_set_plugin_struts (MetaWindow *window,
@@ -203,404 +320,562 @@ void meta_window_set_strut_provider (MetaWindow              *window,
                                      GDestroyNotify           destroy);
 ```
 
-Fallback: plugin computes aggregate struts and calls
-`meta_workspace_set_builtin_struts()`. This is less ideal because GNOME Shell or
-other shell code may already use builtin struts. If using builtin struts, avoid
-clobbering existing shell-owned struts.
+### 2.3 Stack-layer override API
 
-### 3.4 Optional stack-layer API
+Needed for `background`, `bottom`, `top`, `overlay`.
 
-For the first milestone, `META_WINDOW_DESKTOP` and `META_WINDOW_DOCK` may be
-enough.
-
-Later, exact layer-shell stacking likely needs either:
+Candidate:
 
 ```c
-void meta_window_set_plugin_stack_layer (MetaWindow     *window,
-                                         MetaStackLayer  layer);
+typedef enum
+{
+  META_PLUGIN_STACK_LAYER_BACKGROUND,
+  META_PLUGIN_STACK_LAYER_BOTTOM,
+  META_PLUGIN_STACK_LAYER_NORMAL,
+  META_PLUGIN_STACK_LAYER_TOP,
+  META_PLUGIN_STACK_LAYER_OVERLAY,
+} MetaPluginStackLayer;
+
+void meta_window_set_plugin_stack_layer (MetaWindow           *window,
+                                         MetaPluginStackLayer  layer);
 ```
 
-or a shell-role vfunc similar to the previous implementation's
-`get_stack_layer` hook.
+### 2.4 Focus-policy API
 
-Without this, `OVERLAY` above fullscreen and exact `BOTTOM`/`TOP` semantics will
-be incomplete.
+Needed for keyboard interactivity and avoiding pointer focus regressions.
 
-### 3.5 Optional focus policy API
+Candidate policy knobs:
 
-Defer initially. Needed later for:
+- accepts keyboard focus
+- accepts pointer focus
+- may activate
+- may raise on click
+- participates in MRU/window switcher
+- exclusive keyboard focus request
 
-- `keyboard_interactivity = none`
-- `keyboard_interactivity = on_demand`
-- `keyboard_interactivity = exclusive`
+### 2.5 Output mapping API
 
-Exact exclusive keyboard focus probably requires a core focus-policy hook in or
-near `meta_display_set_input_focus()` / `meta_window_focus()`.
+Needed to honor `wl_output`.
 
-### 3.6 Optional xdg-popup parent API
-
-Defer initially. Needed for `zwlr_layer_surface_v1.get_popup`.
-
-Previous plan required relaxing Mutter's xdg-popup parent checks to allow a
-popup created with NULL parent to later be parented by another shell protocol.
-That still likely needs core changes.
-
----
-
-## 4. Plugin responsibilities
-
-The plugin owns all layer-shell-specific code:
-
-- protocol XML and generated `wlr-layer-shell-unstable-v1` server bindings
-- global registration
-- per-client resources
-- `MetaLayerShell` / `LayerSurface` state
-- request validation
-- double-buffered pending/current state
-- configure serial tracking
-- arrangement algorithm
-- conversion from exclusive zones to struts
-- output/monitor tracking
-- environment/debug gating
-
-Suggested plugin state:
+Candidate:
 
 ```c
-typedef struct
-{
-  MetaPlugin *plugin;
-  MetaDisplay *display;
-  MetaContext *context;
-  MetaWaylandCompositor *wayland_compositor;
-  struct wl_global *global;
-
-  GList *surfaces; /* LayerSurface */
-} LayerShellPlugin;
-
-typedef struct
-{
-  LayerShellPlugin *shell;
-  struct wl_resource *resource;
-  MetaWaylandExternalShellRole *role;
-  MetaWindow *window;
-  MetaLogicalMonitor *logical_monitor;
-
-  char *namespace;
-  LayerSurfaceState pending;
-  LayerSurfaceState current;
-
-  gboolean initial_commit_done;
-  gboolean configured;
-  gboolean mapped;
-  gboolean closed;
-  MtkRectangle arranged_rect;
-} LayerSurface;
+MetaWaylandOutput * meta_wayland_output_from_resource (struct wl_resource *resource);
+int meta_wayland_output_get_monitor_number (MetaWaylandOutput *output);
 ```
 
-Names are illustrative; keep final names consistent with Mutter style.
+or a direct logical-monitor getter.
 
----
+### 2.6 Robust xdg-popup external parent API
 
-## 5. Layer-surface state
+Current helper is minimal.
 
-Layer-shell state is double-buffered. Keep `pending` and `current`:
+Needed eventual shape:
 
 ```c
-typedef struct
-{
-  uint32_t committed;
-
-  uint32_t desired_width;
-  uint32_t desired_height;
-  uint32_t anchor;
-  int32_t exclusive_zone;
-  int32_t margin_top;
-  int32_t margin_right;
-  int32_t margin_bottom;
-  int32_t margin_left;
-  uint32_t keyboard_interactivity;
-  uint32_t layer;
-  uint32_t exclusive_edge; /* v5 */
-} LayerSurfaceState;
+gboolean meta_wayland_xdg_popup_set_external_parent (struct wl_resource *popup_resource,
+                                                     MetaWaylandSurface *parent_surface,
+                                                     GError            **error);
 ```
 
-On `wl_surface.commit`:
+Should validate:
 
-1. If closed, ignore or send protocol error depending on stage.
-2. Merge pending fields into current.
-3. Validate state needed for configure/map.
-4. If initial empty commit: arrange and send configure.
-5. If buffer attached after configure ack: map/show window.
-6. If null buffer: unmap and clear struts.
-7. If geometry-affecting state changed: rearrange monitor and update struts.
+- resource is an xdg popup
+- popup has no prior parent
+- popup is not mapped/committed yet
+- parent surface is mapped
+- parent role is allowed
 
 ---
 
-## 6. Arrangement algorithm
+## 3. Phased plan to 100% compliance
 
-Use wlroots/labwc/dwl as reference, but keep first pass simple.
-
-For each logical monitor:
-
-1. Start with full monitor rect in stage/logical coordinates.
-2. Start `usable_area = full_area`.
-3. Arrange exclusive surfaces first, then non-exclusive surfaces.
-4. For each mapped/configured layer surface on the monitor:
-   - choose bounds: full area if `exclusive_zone == -1`, otherwise usable area
-   - compute rectangle from anchor, desired size, margins
-   - move/resize the `MetaWindow`
-   - if `exclusive_zone > 0`, add/update strut and shrink usable area for later
-     layer surfaces
-
-Initial simplified order:
-
-```text
-BACKGROUND, BOTTOM, TOP, OVERLAY
-```
-
-But only `BACKGROUND`, `BOTTOM`, and `TOP` need to be correct initially.
+Each phase should end with a build, a manual demo check, and at least one focused automated or semi-automated validation where practical.
 
 ---
 
-## 7. Exclusive zone via struts
+### Phase 0 — Baseline stabilization
 
-Convert a positive exclusive zone to one `MetaStrut` on the selected monitor.
+Status: pointer/focus wedge root-caused and fixed (headless repro passes); awaiting manual confirmation in the devkit. Build and demo smoke tests pass. Popup creation works after the focused popup-grab/crash fix.
 
-Example for a top panel:
+Root cause of the pointer/focus wedge: layer surfaces never answered Mutter's is-alive ping. `MetaWaylandExternalShellRole` forwards pings to `vtable->ping`, but the layer-shell plugin had no handler, so pings were silently dropped. After `check-alive-timeout` (5000 ms by default) `meta_display_ping_timeout()` marks the window not alive, and `meta_wayland_pointer_focus_surface()` then refuses pointer focus to it: the client gets `wl_pointer.leave` and never another `enter`, so every later click goes nowhere and an open popup can never be dismissed. Symptom: clicking works for a few seconds, then stops.
 
-```text
-monitor rect: 0,0 1920x1080
-exclusive_zone: 32
-margin_top: 0
+Fix:
+- `meta_wayland_xdg_shell_ping_client()` (core, xdg-shell): pings a client through its bound `xdg_wm_base`; the existing `xdg_wm_base.pong` handler completes the ping. This is how wlroots-based compositors handle layer-shell clients.
+- `meta_wayland_external_shell_role_pong()` (core, external role): completes a ping on a role's behalf. Roles without a `ping` vtable entry now pong immediately instead of being declared dead.
+- Layer-shell plugin `role_ping`: pings via the client's `xdg_wm_base`, falling back to an immediate pong if the client never bound it.
 
-strut rect: 0,0 1920x32
-side: META_SIDE_TOP
-```
+Earlier misattribution: an initial report said the wedge also happened without the layer-shell plugin; the real-session trace showed the client was `gtk4-layer-demo` (layer surface `W0`/`W4` plus dropdown popups `W1`..`W9`). Speculative window-property workarounds in `layer-shell.c` were reverted.
 
-General shape:
+Goals:
 
-```text
-TOP:
-  rect = { mon.x, mon.y, mon.width, zone + margin_top }
-  side = META_SIDE_TOP
+- Keep current minimal layer-shell plugin building.
+- Keep `agents/test-run.sh` working.
+- `gtk4-layer-demo` starts and does not crash.
+- Pointer does not wedge after basic clicks/dropdowns.
 
-BOTTOM:
-  rect = { mon.x, mon.y + mon.height - zone - margin_bottom,
-           mon.width, zone + margin_bottom }
-  side = META_SIDE_BOTTOM
+Tasks:
 
-LEFT:
-  rect = { mon.x, mon.y, zone + margin_left, mon.height }
-  side = META_SIDE_LEFT
-
-RIGHT:
-  rect = { mon.x + mon.width - zone - margin_right, mon.y,
-           zone + margin_right, mon.height }
-  side = META_SIDE_RIGHT
-```
-
-Rules:
-
-- ignore `exclusive_zone <= 0` for work-area reservation
-- choose exclusive edge from `set_exclusive_edge` if valid, otherwise infer from
-  anchor
-- if edge cannot be inferred, no strut for minimal implementation
-- clear struts when surface unmaps/destroys/closes
-
----
-
-## 8. Mapping layer-shell layers to Mutter
-
-First-pass mapping:
-
-| layer-shell layer | Mutter type | Notes |
-|---|---|---|
-| `BACKGROUND` | `META_WINDOW_DESKTOP` | Good enough for `swaybg`-style clients. |
-| `BOTTOM` | `META_WINDOW_DOCK` | May not be truly below normal windows without stack hook. |
-| `TOP` | `META_WINDOW_DOCK` | Good enough for panels. Existing dock behavior handles fullscreen somewhat. |
-| `OVERLAY` | `META_WINDOW_DOCK` initially | Exact above-fullscreen behavior deferred. |
-
-If this is insufficient, add the optional stack-layer override hook.
-
----
-
-## 9. Access control
-
-Layer-shell is privileged: arbitrary clients can draw panels/overlays and may
-request keyboard behavior. Do not expose it unconditionally in a normal session
-without a policy decision.
-
-Initial gate options:
-
-- environment variable: `MUTTER_ENABLE_LAYER_SHELL_PLUGIN=1`
-- debug setting / experimental feature
-- later: integrate with `MetaWaylandFilterManager` so unauthorized clients do
-  not see the global
-
-For development, env var is enough.
-
----
-
-## 10. Proposed milestones
-
-### Milestone 1: planning + branch setup
-
-- Branch `layer-shell` starts from `bc3494b67a`.
-- Add this document.
-- No code changes yet.
-
-### Milestone 2: protocol global from plugin
-
-- Add plugin skeleton.
-- Generate/include `wlr-layer-shell-unstable-v1` bindings in plugin build.
-- Register global from plugin startup.
-- Verify a client can bind the global.
+- Finish validating recent popup-grab workaround.
+- Commit or revise popup/input fix.
+- Keep `agents/LAYER_SHELL.md` updated as living tracker.
 
 Validation:
 
 ```sh
-WAYLAND_DEBUG=1 <small layer-shell test client>
+meson compile -C build
+agents/test-run.sh test-layer-shell-display
+WAYLAND_DISPLAY=test-layer-shell-display ~/Developer/gnome/gtk4-layer-shell/build/examples/gtk4-layer-demo
 ```
 
-Expected: client sees and binds `zwlr_layer_shell_v1`.
+Latest validation (2026-11-18):
 
-### Milestone 3: minimal core external shell-role API
+- `meson compile -C build`: passed (`ninja: no work to do`).
+- `agents/test-run.sh test-layer-shell-display`: nested Mutter/devkit starts and remains running until closed/timeout.
+- `gtk4-layer-demo` against `test-layer-shell-display`: stayed running for 60 seconds with `GDK_DEBUG` unset; no compositor crash or protocol disconnect observed.
+- Manual result: popup creation works after the popup fix, but repeated pointer clicks still fail with or without popups; client appears to keep tracking/pressed state after the first or second click.
+- Popup fix validation: `meson compile -C build` passes; `gtk4-layer-demo` startup smoke stayed running for 20 seconds after re-enabling popup grabs for external-parent popups and adding null-parent/placement guards.
+- Discarded pointer workarounds: marking layer-shell windows dock-like broke keyboard/Tab focus (Mutter does not click-focus dock windows); skip-taskbar/no-move-resize tweaks had no effect. Both were reverted once the real cause (missing ping/pong) was found.
+- Input chain trace (automated, synthetic input via `org.gnome.Mutter.RemoteDesktop`): core Mutter, EIS server, libei and the `mutter-devkit` viewer all delivered every press/release pair and key, with plain Mutter and headless GNOME Shell 50.6 as the outer host, with and without Xwayland. The viewer kept receiving frames throughout. The only anomaly: with GNOME Shell as host, the first click into the viewer never reached it.
+- Ruled out (viewer side): the real-session `TRACE=1` log showed the viewer forwarded every press/release and every motion (327 motions / 62 button events emitted, exactly 327 / 62 dispatched by Mutter's EIS server), with correct, changing coordinates. Automated A/B tests also passed across host type, Xwayland, viewer resize and fractional/changing outer scale. `mdk/mdk-monitor.c` keeps debug logging for received/dropped GDK button events.
+- Diagnosis from the real-session trace: the client's damage regions showed the dropdown opening/closing until popup `W9` was never dismissed; Mutter's `display` debug topic then showed `Ping … on window W0 timed out` exactly 5000 ms after the first ping to the layer surface, followed by `wl_pointer.leave` with no new `enter`.
+- Headless repro: `build/input-repro/driver-layer.py` (untracked) drives `gtk4-layer-demo` on headless nested Mutter via `org.gnome.Mutter.RemoteDesktop`, clicking the same dropdown spot repeatedly. Before the fix it wedged deterministically at click 9 (5 s ping timeout). After the fix: 0 ping timeouts, every ping answered within ~1 ms, 30/30 clicks with 15 popups opened and dismissed. The no-`ping`-handler fallback (immediate pong) was also verified: 0 timeouts over 20 clicks.
+- Regression check: `build/input-repro/driver-popup.py` (plain xdg-toplevel GTK4 app with a dropdown): 10/10 A/B clicks land correctly after outside-click, Escape, keyboard-select and pointer-select popup dismissal.
+- To trace a real-session failure: `TRACE=1 agents/test-run.sh test-layer-shell-display`, reproduce, then inspect `/tmp/mutter-devkit-trace.log` for `Received GDK button`, `Dropping button event`, `Emit pointer button`, `Emit absolute pointer motion`, `Dropping pointer motion`, `New region` and `mdk-CRITICAL` lines.
+- Host setting to keep in mind: the user's session uses `focus-mode 'sloppy'`, which the nested Mutter also reads (focus follows pointer entry, not clicks).
+- Note: inherited `GDK_DEBUG=gl-no-fractional` makes this GTK build exit before connecting; unset `GDK_DEBUG` for this validation.
+- Manual repeated-click and popup/dropdown retest in the devkit: pending user confirmation.
 
-- Add the smallest Mutter core patch needed to let plugin claim a `wl_surface`
-  as an external shell role.
-- Plugin can create a managed `MetaWindowWayland` for the role.
-- Initial empty commit sends configure.
+Manual checks:
 
-Validation:
+- Click buttons/switches repeatedly.
+- Open/close dropdowns/popovers.
+- Verify keyboard still works.
+- Verify pointer still works after popup open/close.
 
-- simple custom test client creates layer surface and receives configure
-- Mutter does not crash on client disconnect/destroy
+Exit criteria:
 
-### Milestone 4: background surface
-
-- Implement enough map/configure to show `BACKGROUND` full-monitor surface.
-
-Validation:
-
-```sh
-WAYLAND_DISPLAY=<nested-display> swaybg -c '#336699'
-```
-
-Expected: background-like surface appears.
-
-### Milestone 5: top panel without struts
-
-- Implement anchor/margin/size arrangement.
-- Show a top panel at monitor edge.
-
-Validation:
-
-- custom test client or simple gtk-layer-shell app
-- check `MetaWindow` frame rect
-
-### Milestone 6: exclusive-zone struts
-
-- Add per-window plugin strut API or safe builtin-strut aggregator.
-- Convert exclusive zones to struts.
-- Maximized normal windows avoid the panel.
-
-Validation:
-
-- top panel `exclusive_zone=30`
-- maximize normal window; it starts below panel
-- unmap panel; work area returns to full monitor
-
-### Milestone 7: cleanup compliance
-
-- stricter request validation
-- monitor change handling
-- output removal sends `closed`
-- set_layer rearranges/retypes window
-- basic automated tests
-
-### Later milestones
-
-- exact stacking / `OVERLAY`
-- keyboard interactivity
-- popup parenting
-- access-control policy
-- broader compatibility with `waybar`, `fuzzel`, gtk-layer-shell apps
+- Demo stays usable for basic interactions.
+- No compositor crash.
+- No protocol disconnect.
 
 ---
 
-## 11. Files likely involved
+### Phase 1 — Protocol lifecycle correctness
 
-### Mutter core patch candidates
+Goal: make create/configure/ack/map/unmap/destroy lifecycle correct before deeper geometry work.
 
-| File | Possible change |
-|---|---|
-| `src/meta/meta-wayland-compositor.h` | Already exposes Wayland display access; maybe enough for global registration. |
-| `src/wayland/meta-wayland-surface-private.h` or new public/internal header | Expose controlled external role assignment API. |
-| `src/wayland/meta-wayland-shell-surface.{c,h}` | Possible generic external shell role / vfunc bridge. |
-| `src/wayland/meta-window-wayland.{c,h}` | Controlled API for creating a Wayland-backed `MetaWindow`. |
-| `src/core/window.{c,h}` / `src/meta/window.h` | Plugin strut provider or explicit strut setter. |
-| `src/core/workspace.c` | Only if builtin strut aggregation needs support. |
-| `src/meson.build` | Export/install any new private plugin-facing header if needed. |
+Tasks:
 
-### Plugin files, names TBD
+1. Add safe core surface-state inspection or external-role commit context.
+2. Enforce `already_constructed` in `get_layer_surface`.
+3. Enforce initial empty commit.
+4. Enforce buffer only after configure + ack.
+5. Track configure serials properly.
+6. Reject invalid/unknown configure acks where required.
+7. Implement exact null-buffer unmap/remap lifecycle:
+   - clear mapped state
+   - clear geometry/struts later
+   - require empty commit/configure/ack before remap
+8. Harden resource/surface/window lifetime:
+   - client disconnect
+   - wl_surface destroy
+   - layer_surface destroy
+   - window unmanage
+   - plugin shutdown
 
-Possible location depends on how we want to package it. Options:
+Validation:
 
-- in-tree experimental plugin under `src/compositor/plugins/layer-shell/`
-- separate top-level `plugins/layer-shell/`
-- out-of-tree module built against Mutter headers
+- Custom test client:
+  - valid lifecycle succeeds
+  - buffer-before-configure errors
+  - ack unknown serial errors
+  - unmap/remap succeeds
+- `gtk4-layer-demo` still starts.
 
-Expected plugin files:
+Exit criteria:
 
-| File | Purpose |
-|---|---|
-| `layer-shell-plugin.c` | `MetaPlugin` subclass and startup/shutdown. |
-| `layer-shell-protocol.c/h` | Wayland global, bind, request handlers. |
-| `layer-shell-surface.c/h` | Per-surface state, configure, map/unmap. |
-| `layer-shell-arrange.c/h` | Arrangement and strut calculation. |
-| `protocol/wlr-layer-shell-unstable-v1.xml` | Protocol XML. |
-| `meson.build` | Build generated protocol and plugin module. |
+- Basic protocol lifecycle is spec-correct.
 
 ---
 
-## 12. Reference from previous implementation
+### Phase 2 — Validation of state requests
 
-Useful pieces from `95c0f8f677`:
+Goal: all state-setting requests are double-buffered and validated correctly.
 
-- `src/wayland/meta-wayland-layer-shell.c`
-  - protocol request handlers
-  - double-buffered state
-  - configure/ack bookkeeping
-  - arrangement helpers
-  - monitor selection logic
+Tasks:
+
+1. Audit pending/current state application.
+2. Validate `set_size` + anchors:
+   - width `0` requires left+right
+   - height `0` requires top+bottom
+3. Validate `set_anchor` bitfield.
+4. Validate `set_keyboard_interactivity` values.
+5. Validate `set_layer` values.
+6. Validate `set_exclusive_edge`:
+   - exactly one edge bit
+   - edge is anchored
+   - only meaningful when needed
+7. Implement exclusive-edge inference helper.
+8. Ensure invalid state posts the correct protocol error.
+
+Validation:
+
+- Negative protocol tests for every error enum:
+  - `invalid_size`
+  - `invalid_anchor`
+  - `invalid_keyboard_interactivity`
+  - `invalid_exclusive_edge`
+  - `invalid_layer`
+
+Exit criteria:
+
+- Request/state validation matches protocol v5.
+
+---
+
+### Phase 3 — Output and multi-monitor support
+
+Goal: honor `wl_output` and handle monitor changes.
+
+Tasks:
+
+1. Add output-resource-to-monitor API.
+2. Store output/logical monitor per layer surface.
+3. Honor explicit `wl_output` in `get_layer_surface`.
+4. Implement output-null selection policy.
+5. Rearrange surfaces on monitor changes.
+6. Handle output removal:
+   - send `closed`, or
+   - reassign if null-output policy allows
+7. Account for monitor scale/transform where needed.
+
+Validation:
+
+- Nested devkit virtual monitor tests.
+- Test explicit output selection.
+- Test output removal if practical.
+
+Exit criteria:
+
+- Correct monitor chosen and surfaces move/close on output changes.
+
+---
+
+### Phase 4 — Arrangement engine
+
+Goal: correct geometry for layers, anchors, margins, configured sizes, and multiple surfaces.
+
+Tasks:
+
+1. Maintain per-output surface lists.
+2. Maintain per-layer lists:
+   - background
+   - bottom
+   - top
+   - overlay
+3. Add arrangement pass:
+   - full monitor area
+   - usable area
+   - exclusive pass
+   - non-exclusive pass
+4. Distinguish:
+   - desired size
+   - configured size
+   - committed buffer size
+   - arranged rectangle
+5. Handle `exclusive_zone == -1` geometry behavior.
+6. Reconfigure when arrangement changes.
+7. Avoid feedback loops.
+
+Validation:
+
+- Test top/bottom/left/right anchors.
+- Test margins.
+- Test centered no-anchor surfaces.
+- Test width/height `0` stretch behavior.
+- Test multiple surfaces on one output.
+
+Exit criteria:
+
+- Geometry matches wlroots/labwc-like expectations for non-strut cases.
+
+---
+
+### Phase 5 — Exclusive zones and work areas
+
+Goal: implement `exclusive_zone` correctly and make normal windows avoid reserved areas.
+
+Tasks:
+
+1. Add per-window/plugin strut API in core.
+2. Convert exclusive zones to struts.
+3. Apply margin-inclusive strut geometry.
+4. Clear struts on unmap/destroy/closed/output change.
+5. Recalculate work areas after strut changes.
+6. Ensure maximized/tiled normal windows avoid panels.
+7. Implement interaction among multiple exclusive surfaces.
+
+Validation:
+
+- Top panel with `exclusive_zone=30`.
+- Maximize normal window; it starts below panel.
+- Unmap/destroy panel; work area returns to full output.
+- Test left/right/bottom panels.
+
+Exit criteria:
+
+- Work-area behavior is correct and stable.
+
+---
+
+### Phase 6 — Stacking and shell-window behavior
+
+Goal: layer-shell surfaces are not normal app windows and stack correctly.
+
+Tasks:
+
+1. Add core stack-layer override API.
+2. Map protocol layers:
+
+   | layer-shell | target behavior |
+   |---|---|
+   | background | below normal windows |
+   | bottom | above background, below normal windows |
+   | top | above normal windows |
+   | overlay | above top; define fullscreen policy |
+
+3. Make layer windows:
+   - undecorated
+   - sticky/all-workspaces
+   - skipped by task switcher/pager
+   - not normally activatable unless focus policy allows
+   - not user-movable/resizable
+4. Implement `set_layer` restacking on commit.
+5. Define fullscreen interactions.
+
+Validation:
+
+- Background stays behind windows.
+- Bottom stays below normal windows.
+- Top stays above normal windows.
+- Overlay behavior documented and tested.
+- Alt-Tab/task switcher does not show layer surfaces.
+
+Exit criteria:
+
+- Stacking semantics match protocol expectations.
+
+---
+
+### Phase 7 — Keyboard interactivity and focus policy
+
+Goal: implement `keyboard_interactivity` modes correctly.
+
+Tasks:
+
+1. Add focus-policy API if needed.
+2. Implement `NONE`:
+   - no keyboard focus
+   - pointer input still works
+3. Implement `ON_DEMAND`:
+   - click/normal focus semantics
+   - user can unfocus
+4. Implement `EXCLUSIVE`:
+   - topmost eligible top/overlay layer receives focus
+   - bottom/background policy decided and implemented
+5. Update policy on state changes, map/unmap, layer changes.
+6. Ensure popups inherit expected keyboard behavior.
+
+Validation:
+
+- Demo keyboard mode dropdown.
+- Test text entry in layer surface when allowed.
+- Test no keyboard focus when `NONE`.
+- Test focus returns to normal windows when appropriate.
+
+Exit criteria:
+
+- Keyboard behavior follows protocol.
+
+---
+
+### Phase 8 — XDG popup compliance
+
+Goal: make `zwlr_layer_surface_v1.get_popup` fully compliant instead of approximate.
+
+Tasks:
+
+1. Formalize external popup parent API.
+2. Validate popup resource:
+   - xdg popup
+   - created with null parent
+   - not yet committed
+3. Correct popup placement relative to layer surface geometry.
+4. Correct popup constraining.
+5. Correct explicit grab behavior without pointer wedges.
+6. Correct dismissal on outside click.
+7. Correct nested popups/topmost rules.
+8. Remove current grab-suppression workaround if replaced by correct implementation.
+
+Validation:
+
+- `gtk4-layer-demo` dropdowns/popovers.
+- Repeated open/close/click tests.
+- Outside-click dismissal.
+- Nested popup if GTK creates one.
+- No pointer/keyboard focus wedge.
+
+Exit criteria:
+
+- Popups behave like normal GTK popovers/menus on layer surfaces.
+
+---
+
+### Phase 9 — Access control and production policy
+
+Goal: decide whether/how layer-shell is exposed.
+
+Tasks:
+
+1. Decide policy for this branch:
+   - always-on dev branch
+   - env var gate
+   - experimental feature
+2. If gating:
+   - do not advertise global unless enabled
+   - document how to enable
+3. Longer-term:
+   - integrate with global filtering / security policy
+   - consider portal story if needed
+
+Validation:
+
+- Unauthorized clients do not see global if policy says so.
+- Authorized/dev session works.
+
+Exit criteria:
+
+- Exposure policy is explicit and documented.
+
+---
+
+### Phase 10 — Automated tests and compliance hardening
+
+Goal: prevent regressions and demonstrate compliance.
+
+Tasks:
+
+1. Add protocol test client(s):
+   - valid lifecycle
+   - invalid lifecycle
+   - geometry
+   - exclusive zones
+   - popups
+   - output selection
+2. Add Mutter tests:
+   - configure serials
+   - work-area changes
+   - stacking
+   - focus policy
+3. Add demo smoke test instructions or script.
+4. Run broader test subset.
+
+Validation commands TBD, but likely include targeted Wayland tests under `src/tests`.
+
+Exit criteria:
+
+- Key protocol paths covered by tests.
+- Manual demo testing no longer the only validation.
+
+---
+
+## 4. Feature checklist
+
+Use this as the working punch list.
+
+| Feature | Status | Target phase |
+|---|---:|---:|
+| Global advertised | partial/done | 0 |
+| Basic role/window creation | partial/done | 0 |
+| Initial configure | partial | 1 |
+| Configure serial tracking | missing | 1 |
+| Buffer-before-configure validation | missing | 1 |
+| Already-constructed validation | missing | 1 |
+| Null-buffer unmap/remap | partial | 1 |
+| Double-buffered state | partial | 2 |
+| Size/anchor validation | partial | 2 |
+| Exclusive-edge validation | partial | 2 |
+| Output selection | missing | 3 |
+| Output hotplug/removal | missing | 3 |
+| Per-output arrangement | missing | 4 |
+| Margins/anchors full geometry | partial | 4 |
+| Multiple layer surfaces | missing/partial | 4 |
+| Exclusive zones | stored only | 5 |
+| Work-area struts | missing | 5 |
+| Stacking layers | missing | 6 |
+| Skip taskbar/switcher/pager | missing | 6 |
+| Keyboard `none` | missing | 7 |
+| Keyboard `on_demand` | missing | 7 |
+| Keyboard `exclusive` | missing | 7 |
+| Basic popups | partial | 8 |
+| Popup placement/constraining | partial/buggy | 8 |
+| Popup grabs/dismissal | workaround | 8 |
+| Access control | missing | 9 |
+| Automated tests | missing | 10 |
+
+---
+
+## 5. Current files
+
+Core/generic API:
+
+- `src/wayland/meta-wayland-external-shell-role.c`
+- `src/wayland/meta-wayland-external-shell-role.h`
+- `src/wayland/meta-wayland-xdg-shell.c`
+- `src/wayland/meta-wayland-xdg-shell.h`
+
+Plugin:
+
+- `src/compositor/plugins/default.c`
+- `src/compositor/plugins/layer-shell.c`
+- `src/compositor/plugins/layer-shell.h`
+- `src/compositor/plugins/meson.build`
+
+Protocol/build:
+
 - `src/wayland/protocol/wlr-layer-shell-unstable-v1.xml`
-- `src/tests/wayland-test-clients/layer-shell.c`
-- `src/tests/wayland-layer-shell-tests.c`
+- `src/meson.build`
 
-Important difference: move layer-shell-specific implementation to the plugin and
-replace direct core calls with the new minimal generic API.
+Testing helper:
 
-Do not re-add the large `references/dwl/` and `references/labwc/` trees to this
-branch unless needed as external notes. They are useful references but make
-rebasing onto upstream Mutter noisy.
+- `agents/test-run.sh`
 
 ---
 
-## 13. Open design questions
+## 6. Suggested next immediate steps
 
-1. Should the first plugin be in-tree to simplify access to private headers, then
-   move out-of-tree later?
-2. Is a generic external shell role API acceptable, or is a smaller
-   layer-shell-specific shim faster for experimentation?
-3. Can `meta_workspace_set_builtin_struts()` be used safely for first pass, or
-   should we immediately add a per-window/plugin strut API?
-4. How much exact stacking is required for target clients?
-5. Which client is the first compatibility target: `swaybg`, `waybar`, a custom
-   test client, or gtk-layer-shell demo?
+Recommended order from the current state:
 
-Initial recommendation:
+1. **Finish Phase 0**
+   - Confirm mouse/pointer responsiveness in `gtk4-layer-demo` after popup/dropdown interactions.
+   - If fixed, commit the popup/input patch.
 
-- start in-tree for speed
-- add smallest generic shell-role bridge
-- use builtin struts only if per-window strut API is too invasive
-- target `swaybg` + one simple top-panel test before `waybar`
+2. **Phase 1: lifecycle correctness**
+   - Add safe surface buffer/commit inspection.
+   - Restore strict initial empty-commit and already-constructed validation.
+   - Add configure serial queue.
+
+3. **Phase 2: validation**
+   - Implement invalid size and exclusive-edge errors.
+
+4. **Phase 8 mini-slice: popup placement**
+   - Even before full popup compliance, fix the placement warning and make GTK popovers robust.
+
+5. **Phase 3/4: output + arrangement**
+   - Honor output selection and implement a real arrange pass.
+
+6. **Phase 5/6: struts + stacking**
+   - Add core APIs for work areas and stacking.
+
+This order keeps the demo usable while steadily replacing approximations with compliant behavior.

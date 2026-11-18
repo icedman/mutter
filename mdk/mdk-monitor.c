@@ -394,8 +394,16 @@ handle_button_event (MdkMonitor *monitor,
   if (!gtk_widget_has_focus (GTK_WIDGET (monitor)))
     gtk_widget_grab_focus (GTK_WIDGET (monitor));
 
+  g_debug ("Received GDK button %u %s",
+           gdk_button_event_get_button (event),
+           gdk_event_get_event_type (event) == GDK_BUTTON_PRESS ?
+           "press" : "release");
+
   if (!calc_event_widget_coordinates (event, &x, &y, GTK_WIDGET (monitor)))
-    return;
+    {
+      g_debug ("Dropping button event: failed to calculate coordinates");
+      return;
+    }
 
   gtk_button_code = gdk_button_event_get_button (event);
 
