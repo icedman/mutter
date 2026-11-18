@@ -29,6 +29,7 @@
 #include "core/meta-window-config-private.h"
 #include "core/window-private.h"
 #include "meta/meta-window-config.h"
+#include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-popup.h"
 #include "wayland/meta-wayland-private.h"
@@ -138,6 +139,7 @@ struct _MetaWaylandXdgPopup
   MetaWaylandPopup *popup;
 
   gboolean dismissed_by_client;
+  gboolean external_parent;
 
   struct {
     MetaWaylandSurface *parent_surface;
@@ -146,6 +148,7 @@ struct _MetaWaylandXdgPopup
 
     MetaWaylandSeat *grab_seat;
     uint32_t grab_serial;
+    gboolean external_parent;
   } setup;
 };
 
@@ -578,6 +581,8 @@ meta_wayland_xdg_popup_unmap (MetaWaylandXdgPopup *xdg_popup)
       xdg_popup->parent_surface = NULL;
     }
 
+  xdg_popup->external_parent = FALSE;
+
   meta_wayland_shell_surface_destroy_window (shell_surface);
 }
 
@@ -659,6 +664,9 @@ xdg_popup_reposition (struct wl_client   *client,
   if (!meta_wayland_surface_get_window (surface))
     return;
 
+  if (!xdg_popup->parent_surface)
+    return;
+
   xdg_positioner = g_memdup2 (wl_resource_get_user_data (positioner_resource),
                               sizeof (MetaWaylandXdgPositioner));
 
@@ -674,6 +682,33 @@ static const struct xdg_popup_interface meta_wayland_xdg_popup_interface = {
   xdg_popup_grab,
   xdg_popup_reposition,
 };
+
+gboolean
+meta_wayland_xdg_popup_set_parent_surface (struct wl_resource *popup_resource,
+                                           MetaWaylandSurface *parent_surface)
+{
+  MetaWaylandXdgPopup *xdg_popup;
+
+  g_return_val_if_fail (parent_surface != NULL, FALSE);
+
+  if (!wl_resource_instance_of (popup_resource,
+                                &xdg_popup_interface,
+                                &meta_wayland_xdg_popup_interface))
+    return FALSE;
+
+  xdg_popup = wl_resource_get_user_data (popup_resource);
+  if (!META_IS_WAYLAND_XDG_POPUP (xdg_popup))
+    return FALSE;
+
+  if (!meta_wayland_surface_get_window (parent_surface))
+    return FALSE;
+
+  xdg_popup->setup.parent_surface = parent_surface;
+  xdg_popup->setup.external_parent =
+    META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (parent_surface->role);
+
+  return TRUE;
+}
 
 static void
 on_parent_surface_unmapped (MetaWaylandSurface  *parent_surface,
@@ -1302,6 +1337,7 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
   MetaWaylandSurface *parent_surface;
   MetaWaylandSeat *seat;
   uint32_t serial;
+  gboolean external_parent;
   MetaDisplay *display = display_from_surface (surface);
   MetaWindow *window;
   MetaWindow *parent_window;
@@ -1310,9 +1346,25 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
   parent_surface = xdg_popup->setup.parent_surface;
   seat = xdg_popup->setup.grab_seat;
   serial = xdg_popup->setup.grab_serial;
+  external_parent = xdg_popup->setup.external_parent;
+
+  if (!parent_surface)
+    {
+      if (xdg_popup->resource)
+        {
+          wl_resource_post_error (xdg_wm_base_resource,
+                                  XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                                  "xdg_popup committed without a parent surface");
+        }
+
+      return;
+    }
 
   xdg_popup->setup.parent_surface = NULL;
   xdg_popup->setup.grab_seat = NULL;
+  xdg_popup->setup.external_parent = FALSE;
+
+  xdg_popup->external_parent = external_parent;
   xdg_popup->dismissed_by_client = FALSE;
 
   if (!meta_wayland_surface_get_window (parent_surface))
@@ -1403,7 +1455,7 @@ finish_popup_setup (MetaWaylandXdgPopup *xdg_popup)
        *
        * See https://bugzilla.gnome.org/show_bug.cgi?id=771694#c24
        */
-      window->input = FALSE;
+      window->input = external_parent;
     }
 }
 
@@ -1484,7 +1536,13 @@ meta_wayland_xdg_popup_apply_state (MetaWaylandSurfaceRole  *surface_role,
       MetaWindow *window, *parent_window;
       MetaPlacementRule placement_rule;
 
+      if (!xdg_popup->parent_surface)
+        return;
+
       parent_window = meta_wayland_surface_get_window (xdg_popup->parent_surface);
+      if (!parent_window)
+        return;
+
       placement_rule =
         meta_wayland_xdg_positioner_to_placement (pending->xdg_positioner,
                                                   parent_window);
@@ -1553,7 +1611,16 @@ meta_wayland_xdg_popup_post_apply_state (MetaWaylandSurfaceRole  *surface_role,
       pending->has_acked_configure_serial)
     meta_window_wayland_finish_move_resize (window, window_geometry, pending);
 
+  if (xdg_popup->external_parent)
+    return;
+
+  if (!xdg_popup->parent_surface)
+    return;
+
   parent_window = meta_wayland_surface_get_window (xdg_popup->parent_surface);
+  if (!parent_window)
+    return;
+
   meta_window_get_buffer_rect (window, &buffer_rect);
   meta_window_get_buffer_rect (parent_window, &parent_buffer_rect);
   if (!mtk_rectangle_overlap (&buffer_rect, &parent_buffer_rect) &&
@@ -1596,8 +1663,7 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
 {
   MetaWaylandXdgPopup *xdg_popup = META_WAYLAND_XDG_POPUP (shell_surface);
   MetaWaylandXdgSurface *xdg_surface = META_WAYLAND_XDG_SURFACE (xdg_popup);
-  MetaWindow *parent_window =
-    meta_wayland_surface_get_window (xdg_popup->parent_surface);
+  MetaWindow *parent_window;
   MetaWaylandSurfaceRole *surface_role = META_WAYLAND_SURFACE_ROLE (xdg_popup);
   MetaWaylandSurface *surface =
     meta_wayland_surface_role_get_surface (surface_role);
@@ -1609,6 +1675,11 @@ meta_wayland_xdg_popup_configure (MetaWaylandShellSurface        *shell_surface,
 
   if (!surface->resource)
     return;
+
+  if (!xdg_popup->parent_surface)
+    return;
+
+  parent_window = meta_wayland_surface_get_window (xdg_popup->parent_surface);
 
   /* If the parent surface was destroyed, its window will be destroyed
    * before the popup receives the parent-destroy signal. This means that
@@ -2313,32 +2384,29 @@ xdg_surface_constructor_get_popup (struct wl_client   *client,
   MetaWaylandXdgPopup *xdg_popup;
   MetaWaylandXdgSurface *xdg_surface;
 
-  if (!parent_resource)
+  if (parent_resource)
     {
-      wl_resource_post_error (xdg_wm_base_resource,
-                              XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
-                              "Parent surface is null but Mutter does not yet "
-                              "support specifying parent surfaces via other "
-                              "protocols");
-      return;
-    }
+      parent_surface = surface_from_xdg_surface_resource (parent_resource);
+      if (!parent_surface || !META_IS_WAYLAND_XDG_SURFACE (parent_surface->role))
+        {
+          wl_resource_post_error (xdg_wm_base_resource,
+                                  XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                                  "Invalid popup parent role");
+          return;
+        }
 
-  parent_surface = surface_from_xdg_surface_resource (parent_resource);
-  if (!parent_surface || !META_IS_WAYLAND_XDG_SURFACE (parent_surface->role))
-    {
-      wl_resource_post_error (xdg_wm_base_resource,
-                              XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
-                              "Invalid popup parent role");
-      return;
+      parent_window = meta_wayland_surface_get_window (parent_surface);
+      if (!parent_window)
+        {
+          wl_resource_post_error (xdg_wm_base_resource,
+                                  XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
+                                  "Invalid popup parent window");
+          return;
+        }
     }
-
-  parent_window = meta_wayland_surface_get_window (parent_surface);
-  if (!parent_window)
+  else
     {
-      wl_resource_post_error (xdg_wm_base_resource,
-                              XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
-                              "Invalid popup parent window");
-      return;
+      parent_surface = NULL;
     }
 
   if (!meta_wayland_surface_assign_role (surface,
@@ -2370,6 +2438,7 @@ xdg_surface_constructor_get_popup (struct wl_client   *client,
   xdg_positioner = wl_resource_get_user_data (positioner_resource);
   xdg_popup->setup.xdg_positioner = *xdg_positioner;
   xdg_popup->setup.parent_surface = parent_surface;
+  xdg_popup->setup.external_parent = FALSE;
 
   meta_wayland_xdg_surface_reset (xdg_surface);
 }
@@ -2824,6 +2893,54 @@ static const struct xdg_wm_base_interface meta_wayland_xdg_wm_base_interface = {
   xdg_wm_base_get_xdg_surface,
   xdg_wm_base_pong,
 };
+
+typedef struct
+{
+  struct wl_resource *wm_base_resource;
+} FindWmBaseData;
+
+static enum wl_iterator_result
+find_wm_base_resource (struct wl_resource *resource,
+                       void               *user_data)
+{
+  FindWmBaseData *data = user_data;
+
+  if (!wl_resource_instance_of (resource,
+                                &xdg_wm_base_interface,
+                                &meta_wayland_xdg_wm_base_interface))
+    return WL_ITERATOR_CONTINUE;
+
+  data->wm_base_resource = resource;
+  return WL_ITERATOR_STOP;
+}
+
+/**
+ * meta_wayland_xdg_shell_ping_client:
+ * @client: a Wayland client
+ * @serial: the ping serial
+ *
+ * Pings @client through its xdg_wm_base, so that surfaces owned by other
+ * shell protocols (e.g. layer-shell, which has no ping request of its own)
+ * can take part in Mutter's is-alive checking. The pong is handled by the
+ * regular xdg_wm_base.pong path.
+ *
+ * Returns: %TRUE if the client has bound xdg_wm_base and was pinged.
+ */
+gboolean
+meta_wayland_xdg_shell_ping_client (struct wl_client *client,
+                                    uint32_t          serial)
+{
+  FindWmBaseData data = { 0 };
+
+  g_return_val_if_fail (client != NULL, FALSE);
+
+  wl_client_for_each_resource (client, find_wm_base_resource, &data);
+  if (!data.wm_base_resource)
+    return FALSE;
+
+  xdg_wm_base_send_ping (data.wm_base_resource, serial);
+  return TRUE;
+}
 
 static void
 meta_wayland_xdg_shell_client_destroy (MetaWaylandXdgShellClient *shell_client)

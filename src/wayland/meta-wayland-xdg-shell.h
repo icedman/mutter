@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "meta/common.h"
 #include "wayland/meta-wayland-shell-surface.h"
 
 #define META_TYPE_WAYLAND_XDG_SURFACE (meta_wayland_xdg_surface_get_type ())
@@ -50,6 +51,14 @@ void meta_wayland_xdg_shell_init (MetaWaylandCompositor *compositor);
 struct wl_resource * meta_wayland_xdg_toplevel_get_resource (MetaWaylandXdgToplevel *xdg_toplevel);
 
 void meta_wayland_xdg_toplevel_set_hint_restored (MetaWaylandXdgToplevel *xdg_toplevel);
+
+META_EXPORT
+gboolean meta_wayland_xdg_popup_set_parent_surface (struct wl_resource  *popup_resource,
+                                                    MetaWaylandSurface  *parent_surface);
+
+META_EXPORT
+gboolean meta_wayland_xdg_shell_ping_client (struct wl_client *client,
+                                             uint32_t          serial);
 
 MtkRectangle
 meta_wayland_xdg_surface_get_window_geometry (MetaWaylandXdgSurface *xdg_surface);

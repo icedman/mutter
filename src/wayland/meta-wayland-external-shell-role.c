@@ -19,6 +19,7 @@
 
 #include "wayland/meta-wayland-external-shell-role.h"
 
+#include "core/display-private.h"
 #include "wayland/meta-wayland-actor-surface.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland.h"
@@ -204,6 +205,9 @@ meta_wayland_external_shell_role_ping (MetaWaylandShellSurface *shell_surface,
 
   if (role->vtable && role->vtable->ping)
     role->vtable->ping (role, serial);
+  else
+    /* No way to reach the client; never let the window be declared dead. */
+    meta_wayland_external_shell_role_pong (role, serial);
 }
 
 static void
@@ -316,6 +320,25 @@ meta_wayland_external_shell_role_get_surface (MetaWaylandExternalShellRole *role
   g_return_val_if_fail (META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (role), NULL);
 
   return meta_wayland_surface_role_get_surface (META_WAYLAND_SURFACE_ROLE (role));
+}
+
+/**
+ * meta_wayland_external_shell_role_pong:
+ * @role: an external shell role
+ * @serial: the serial of the ping being answered
+ *
+ * Completes a ping on behalf of @role, marking its window as alive.
+ */
+void
+meta_wayland_external_shell_role_pong (MetaWaylandExternalShellRole *role,
+                                       uint32_t                      serial)
+{
+  MetaWaylandSurface *surface;
+
+  g_return_if_fail (META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (role));
+
+  surface = meta_wayland_surface_role_get_surface (META_WAYLAND_SURFACE_ROLE (role));
+  meta_display_pong_for_serial (display_from_surface (surface), serial);
 }
 
 gpointer

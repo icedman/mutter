@@ -19,6 +19,7 @@
 #include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-window-configuration.h"
+#include "wayland/meta-wayland-xdg-shell.h"
 
 #include "wlr-layer-shell-unstable-v1-server-protocol.h"
 
@@ -300,6 +301,25 @@ role_managed (MetaWaylandExternalShellRole *role,
 }
 
 static void
+role_ping (MetaWaylandExternalShellRole *role,
+           uint32_t                      serial)
+{
+  LayerSurface *layer_surface =
+    meta_wayland_external_shell_role_get_user_data (role);
+  struct wl_client *client = NULL;
+
+  /* zwlr_layer_shell_v1 has no ping request; use the client's xdg_wm_base
+   * like wlroots-based compositors do. Without a reply, Mutter's is-alive
+   * check marks the window dead after check-alive-timeout and then refuses
+   * pointer focus to it. */
+  if (layer_surface->resource)
+    client = wl_resource_get_client (layer_surface->resource);
+
+  if (!client || !meta_wayland_xdg_shell_ping_client (client, serial))
+    meta_wayland_external_shell_role_pong (role, serial);
+}
+
+static void
 role_close (MetaWaylandExternalShellRole *role)
 {
   LayerSurface *layer_surface =
@@ -315,6 +335,7 @@ static const MetaWaylandExternalShellRoleVTable role_vtable = {
   .unmap = role_unmap,
   .configure = role_configure,
   .managed = role_managed,
+  .ping = role_ping,
   .close = role_close,
 };
 
@@ -398,7 +419,17 @@ layer_surface_get_popup (struct wl_client   *client,
                          struct wl_resource *resource,
                          struct wl_resource *popup)
 {
-  /* xdg-popup parenting is intentionally deferred for the minimal core. */
+  LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+  MetaWaylandSurface *surface;
+
+  surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
+  if (!meta_wayland_xdg_popup_set_parent_surface (popup, surface))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
+                              "invalid xdg_popup for layer surface");
+      return;
+    }
 }
 
 static void

@@ -67,4 +67,9 @@ META_EXPORT
 gpointer
 meta_wayland_external_shell_role_get_user_data (MetaWaylandExternalShellRole *role);
 
+META_EXPORT
+void
+meta_wayland_external_shell_role_pong (MetaWaylandExternalShellRole *role,
+                                       uint32_t                      serial);
+
 G_END_DECLS
