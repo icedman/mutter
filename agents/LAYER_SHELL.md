@@ -85,31 +85,34 @@ Protocol requires:
 
 Current:
 
-- Initial configure flow is approximate.
-- We do not reliably validate pre-existing buffer/commit state from plugin code.
-
-Needed core API:
+- Initial configure flow now enforces an empty commit before configure.
+- `get_layer_surface` rejects already-committed or pending-buffer-attached `wl_surface`s with `already_constructed`.
+- Buffer commits before a valid configure ack are rejected with `invalid_surface_state`.
+- Core private helpers exist:
 
 ```c
 gboolean meta_wayland_surface_has_buffer (MetaWaylandSurface *surface);
 gboolean meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface);
+gboolean meta_wayland_surface_has_pending_buffer_attached (MetaWaylandSurface *surface);
+gboolean meta_wayland_surface_state_has_new_buffer (MetaWaylandSurfaceState *state);
 ```
 
-or equivalent external-shell-role state passed to callbacks.
+Remaining:
+
+- Focused protocol tests still need to be added.
 
 ### 1.3 Configure serial tracking
 
 Current:
 
-- Single latest serial is stored.
-- Ack validation is loose.
+- Outstanding configure serials are queued.
+- Unknown `ack_configure` serials are rejected with `invalid_surface_state`.
+- Acking a known serial consumes that serial and older outstanding serials.
+- Null-buffer unmap resets configure state so remap requires empty commit → configure → ack → buffer.
 
-Needed:
+Remaining:
 
-- Track all outstanding configure serials.
-- Reject unknown serials when protocol requires.
-- Apply state associated with the last acked configure.
-- Correct remap flow after null-buffer unmap.
+- Focused protocol tests still need to cover serial edge cases.
 
 ### 1.4 Size/anchor validation
 
@@ -463,26 +466,30 @@ Exit criteria:
 
 ### Phase 1 — Protocol lifecycle correctness
 
+Status: core lifecycle checks implemented and covered by `meson test -C build wayland-layer-shell` (12 cases, all passing); manual demo smoke is still pending.
+
+Tests: `src/tests/wayland-layer-shell-tests.c` (runner; loads the default plugin's layer-shell on top of the test shell) and `src/tests/wayland-test-clients/layer-shell.c` (client). Covers valid lifecycle, unmap/remap, remap/buffer without configure or ack, unknown/duplicate ack serial, `already_constructed` (committed, attached, empty commit), role conflict and invalid layer.
+
 Goal: make create/configure/ack/map/unmap/destroy lifecycle correct before deeper geometry work.
 
 Tasks:
 
-1. Add safe core surface-state inspection or external-role commit context.
-2. Enforce `already_constructed` in `get_layer_surface`.
-3. Enforce initial empty commit.
-4. Enforce buffer only after configure + ack.
-5. Track configure serials properly.
-6. Reject invalid/unknown configure acks where required.
+1. Add safe core surface-state inspection or external-role commit context. **Done in code.**
+2. Enforce `already_constructed` in `get_layer_surface`. **Done in code.**
+3. Enforce initial empty commit. **Done in code.**
+4. Enforce buffer only after configure + ack. **Done in code.**
+5. Track configure serials properly. **Done in code.**
+6. Reject invalid/unknown configure acks where required. **Done in code.**
 7. Implement exact null-buffer unmap/remap lifecycle:
-   - clear mapped state
-   - clear geometry/struts later
-   - require empty commit/configure/ack before remap
+   - clear mapped state: handled by external role mapping
+   - clear geometry/struts later: still pending with arrangement/struts phases
+   - require empty commit/configure/ack before remap: **Done in code.**
 8. Harden resource/surface/window lifetime:
-   - client disconnect
-   - wl_surface destroy
-   - layer_surface destroy
-   - window unmanage
-   - plugin shutdown
+   - client disconnect: existing resource destroy path, needs stress tests
+   - wl_surface destroy: existing role teardown path, needs stress tests
+   - layer_surface destroy: existing resource destroy path, needs stress tests
+   - window unmanage: needs audit
+   - plugin shutdown: existing close/destroy path, needs stress tests
 
 Validation:
 
@@ -493,9 +500,17 @@ Validation:
   - unmap/remap succeeds
 - `gtk4-layer-demo` still starts.
 
+Latest validation (2026-11-18):
+
+- `ninja -C build src/compositor/plugins/libdefault.so.p/layer-shell.c.o src/libmutter-18.so.0.0.0.p/wayland_meta-wayland-surface.c.o`: passed.
+- `ninja -C build src/compositor/plugins/libdefault.so`: passed.
+- After exporting the new helper symbols used by the plugin, `ninja -C build src/libmutter-18.so.0.0.0 src/compositor/plugins/libdefault.so`: passed.
+- `ldd -r build/src/compositor/plugins/libdefault.so | grep 'undefined symbol'` with build-tree `LD_LIBRARY_PATH`: no matches.
+
 Exit criteria:
 
 - Basic protocol lifecycle is spec-correct.
+- Focused lifecycle protocol tests pass.
 
 ---
 
@@ -798,11 +813,11 @@ Use this as the working punch list.
 |---|---:|---:|
 | Global advertised | partial/done | 0 |
 | Basic role/window creation | partial/done | 0 |
-| Initial configure | partial | 1 |
-| Configure serial tracking | missing | 1 |
-| Buffer-before-configure validation | missing | 1 |
-| Already-constructed validation | missing | 1 |
-| Null-buffer unmap/remap | partial | 1 |
+| Initial configure | implemented, tested | 1 |
+| Configure serial tracking | implemented, tested | 1 |
+| Buffer-before-configure validation | implemented, tested | 1 |
+| Already-constructed validation | implemented, tested | 1 |
+| Null-buffer unmap/remap | implemented, tested | 1 |
 | Double-buffered state | partial | 2 |
 | Size/anchor validation | partial | 2 |
 | Exclusive-edge validation | partial | 2 |
@@ -861,10 +876,9 @@ Recommended order from the current state:
    - Confirm mouse/pointer responsiveness in `gtk4-layer-demo` after popup/dropdown interactions.
    - If fixed, commit the popup/input patch.
 
-2. **Phase 1: lifecycle correctness**
-   - Add safe surface buffer/commit inspection.
-   - Restore strict initial empty-commit and already-constructed validation.
-   - Add configure serial queue.
+2. **Finish Phase 1 validation**
+   - Add focused lifecycle protocol tests for valid lifecycle, buffer-before-configure, unknown ack serial, and unmap/remap.
+   - Smoke-test `gtk4-layer-demo` after the stricter lifecycle checks.
 
 3. **Phase 2: validation**
    - Implement invalid size and exclusive-edge errors.

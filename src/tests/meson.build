@@ -1103,6 +1103,17 @@ wayland_test_cases = [
     ],
   },
   {
+    'name': 'wayland-layer-shell',
+    'suite': 'wayland',
+    'sources': [
+      'wayland-layer-shell-tests.c',
+      wayland_test_utils,
+    ],
+    'depends': [
+      test_client_executables.get('layer-shell'),
+    ],
+  },
+  {
     'name': 'wayland-xdg-toplevel-tag',
     'suite': 'wayland',
     'sources': [

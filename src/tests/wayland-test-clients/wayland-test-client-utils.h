@@ -11,6 +11,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "linux-dmabuf-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "single-pixel-buffer-v1-client-protocol.h"
 #include "test-driver-client-protocol.h"
 #include "viewporter-client-protocol.h"
@@ -57,6 +58,7 @@ typedef struct _WaylandDisplay
   struct wp_cursor_shape_manager_v1 *cursor_shape_mgr;
   struct wp_viewporter *viewporter;
   struct xdg_wm_base *xdg_wm_base;
+  struct zwlr_layer_shell_v1 *layer_shell;
   struct xdg_toplevel_tag_manager_v1 *toplevel_tag_manager;
   struct xdg_activation_v1 *xdg_activation;
   struct wl_seat *wl_seat;

@@ -892,6 +892,13 @@ handle_registry_global (void               *user_data,
       xdg_wm_base_add_listener (display->xdg_wm_base, &xdg_wm_base_listener,
                                 NULL);
     }
+  else if (strcmp (interface, zwlr_layer_shell_v1_interface.name) == 0)
+    {
+      display->layer_shell =
+        wl_registry_bind (registry, id,
+                          &zwlr_layer_shell_v1_interface,
+                          MIN (5, version));
+    }
   else if (strcmp (interface, wl_seat_interface.name) == 0)
     {
       g_assert_null (display->wl_seat);

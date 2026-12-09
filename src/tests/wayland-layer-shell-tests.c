@@ -1,0 +1,220 @@
+/*
+ * Copyright (C) 2026 Red Hat, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "config.h"
+
+#include <gmodule.h>
+
+#include "compositor/compositor-private.h"
+#include "compositor/meta-plugin-manager.h"
+#include "core/display-private.h"
+#include "tests/meta-wayland-test-runner.h"
+#include "tests/meta-wayland-test-utils.h"
+
+/*
+ * The test context uses the test shell plugin, which doesn't implement
+ * layer-shell. The protocol is implemented by the default plugin, so load it
+ * and instantiate only the layer-shell part of it on top of the test shell.
+ */
+typedef struct _MetaLayerShell MetaLayerShell;
+typedef MetaLayerShell * (* LayerShellNewFunc) (MetaPlugin *plugin);
+typedef void (* LayerShellFreeFunc) (MetaLayerShell *shell);
+
+static MetaLayerShell *layer_shell;
+static LayerShellFreeFunc layer_shell_free;
+
+static void
+on_before_tests (MetaContext *context)
+{
+  MetaDisplay *display = meta_context_get_display (context);
+  MetaCompositor *compositor = meta_display_get_compositor (display);
+  MetaPluginManager *plugin_manager =
+    meta_compositor_get_plugin_manager (compositor);
+  const char *plugin_path = g_getenv ("MUTTER_TEST_PLUGIN_PATH");
+  GModule *module;
+  LayerShellNewFunc layer_shell_new;
+
+  g_assert_nonnull (plugin_path);
+  module = g_module_open (plugin_path, G_MODULE_BIND_LAZY);
+  g_assert_nonnull (module);
+  g_module_make_resident (module);
+
+  g_assert_true (g_module_symbol (module, "meta_layer_shell_new",
+                                  (gpointer *) &layer_shell_new));
+  g_assert_true (g_module_symbol (module, "meta_layer_shell_free",
+                                  (gpointer *) &layer_shell_free));
+
+  layer_shell =
+    layer_shell_new (meta_plugin_manager_get_plugin (plugin_manager));
+  g_assert_nonnull (layer_shell);
+}
+
+static void
+on_after_tests (MetaContext *context)
+{
+  if (layer_shell)
+    layer_shell_free (layer_shell);
+  layer_shell = NULL;
+}
+
+static void
+run_client_ok (const char *test_case)
+{
+  MetaWaylandTestClient *wayland_test_client;
+
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            test_case,
+                                            NULL);
+  meta_wayland_test_client_finish (wayland_test_client);
+}
+
+/*
+ * The client asserts that it received the expected protocol error and exits
+ * successfully; the compositor logs the client disconnect.
+ */
+static void
+run_client_protocol_error (const char *test_case)
+{
+  MetaWaylandTestClient *wayland_test_client;
+
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            test_case,
+                                            NULL);
+  g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING,
+                         "WL: error in client communication*");
+  meta_wayland_test_client_finish (wayland_test_client);
+  g_test_assert_expected_messages ();
+}
+
+static void
+layer_shell_valid_lifecycle (void)
+{
+  run_client_ok ("valid-lifecycle");
+}
+
+static void
+layer_shell_unmap_remap (void)
+{
+  run_client_ok ("unmap-remap");
+}
+
+static void
+layer_shell_remap_without_configure (void)
+{
+  run_client_protocol_error ("remap-without-configure");
+}
+
+static void
+layer_shell_buffer_before_configure (void)
+{
+  run_client_protocol_error ("buffer-before-configure");
+}
+
+static void
+layer_shell_buffer_before_ack (void)
+{
+  run_client_protocol_error ("buffer-before-ack");
+}
+
+static void
+layer_shell_unknown_ack_serial (void)
+{
+  run_client_protocol_error ("unknown-ack-serial");
+}
+
+static void
+layer_shell_duplicate_ack_serial (void)
+{
+  run_client_protocol_error ("duplicate-ack-serial");
+}
+
+static void
+layer_shell_already_constructed_buffer (void)
+{
+  run_client_protocol_error ("already-constructed-buffer");
+}
+
+static void
+layer_shell_already_constructed_attached (void)
+{
+  run_client_protocol_error ("already-constructed-attached");
+}
+
+static void
+layer_shell_already_constructed_empty_commit (void)
+{
+  run_client_protocol_error ("already-constructed-empty-commit");
+}
+
+static void
+layer_shell_role_conflict (void)
+{
+  run_client_protocol_error ("role-conflict");
+}
+
+static void
+layer_shell_invalid_layer (void)
+{
+  run_client_protocol_error ("invalid-layer");
+}
+
+static void
+init_tests (void)
+{
+  MetaContext *context = test_context;
+
+  g_signal_connect (context, "before-tests",
+                    G_CALLBACK (on_before_tests), NULL);
+  g_signal_connect (context, "after-tests",
+                    G_CALLBACK (on_after_tests), NULL);
+
+  g_test_add_func ("/wayland/layer-shell/valid-lifecycle",
+                   layer_shell_valid_lifecycle);
+  g_test_add_func ("/wayland/layer-shell/unmap-remap",
+                   layer_shell_unmap_remap);
+  g_test_add_func ("/wayland/layer-shell/remap-without-configure",
+                   layer_shell_remap_without_configure);
+  g_test_add_func ("/wayland/layer-shell/buffer-before-configure",
+                   layer_shell_buffer_before_configure);
+  g_test_add_func ("/wayland/layer-shell/buffer-before-ack",
+                   layer_shell_buffer_before_ack);
+  g_test_add_func ("/wayland/layer-shell/unknown-ack-serial",
+                   layer_shell_unknown_ack_serial);
+  g_test_add_func ("/wayland/layer-shell/duplicate-ack-serial",
+                   layer_shell_duplicate_ack_serial);
+  g_test_add_func ("/wayland/layer-shell/already-constructed-buffer",
+                   layer_shell_already_constructed_buffer);
+  g_test_add_func ("/wayland/layer-shell/already-constructed-attached",
+                   layer_shell_already_constructed_attached);
+  g_test_add_func ("/wayland/layer-shell/already-constructed-empty-commit",
+                   layer_shell_already_constructed_empty_commit);
+  g_test_add_func ("/wayland/layer-shell/role-conflict",
+                   layer_shell_role_conflict);
+  g_test_add_func ("/wayland/layer-shell/invalid-layer",
+                   layer_shell_invalid_layer);
+}
+
+int
+main (int   argc,
+      char *argv[])
+{
+  meta_run_wayland_tests (argc, argv, init_tests);
+}
