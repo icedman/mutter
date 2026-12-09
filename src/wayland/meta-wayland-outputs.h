@@ -32,6 +32,10 @@ G_DECLARE_FINAL_TYPE (MetaWaylandOutput, meta_wayland_output,
 META_EXPORT_TEST
 const GList * meta_wayland_output_get_resources (MetaWaylandOutput *wayland_output);
 
+META_EXPORT_TEST
+MetaWaylandOutput * meta_wayland_output_from_resource (struct wl_resource *resource);
+
+META_EXPORT_TEST
 MetaMonitor * meta_wayland_output_get_monitor (MetaWaylandOutput *wayland_output);
 
 MetaMonitorMode * meta_wayland_output_get_monitor_mode (MetaWaylandOutput *wayland_output);

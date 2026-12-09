@@ -555,6 +555,15 @@ Exit criteria:
 
 ### Phase 3 — Output and multi-monitor support
 
+Status: explicit `wl_output`, default-output selection, monitor change handling and output removal are implemented and tested (`output-*` cases in `wayland-layer-shell`). Not done: per-output arrangement lists (Phase 4) and scale/transform review.
+
+Notes:
+- Core: `meta_wayland_output_from_resource()` (new) and `meta_wayland_output_get_monitor()` are exported for the plugin.
+- A surface stores the monitor's *connector*, not a `MetaMonitor`, because monitor objects are replaced on reconfiguration; the logical monitor index is looked up on every configure/arrange.
+- No output given: pick the pointer's monitor (fallback primary) once at creation and pin it. If that monitor disappears, the surface moves to a new default and is reconfigured.
+- Explicit output: if it disappears (or was already gone at `get_layer_surface`), `closed` is sent and the window destroyed; the client must destroy the layer surface.
+- On every `monitors-changed`, mapped surfaces get a fresh configure and are re-arranged.
+
 Goal: honor `wl_output` and handle monitor changes.
 
 Tasks:
@@ -825,8 +834,8 @@ Use this as the working punch list.
 | Double-buffered state | implemented, tested | 2 |
 | Size/anchor validation | implemented, tested | 2 |
 | Exclusive-edge validation | implemented, tested | 2 |
-| Output selection | missing | 3 |
-| Output hotplug/removal | missing | 3 |
+| Output selection | implemented, tested | 3 |
+| Output hotplug/removal | implemented, tested | 3 |
 | Per-output arrangement | missing | 4 |
 | Margins/anchors full geometry | partial | 4 |
 | Multiple layer surfaces | missing/partial | 4 |

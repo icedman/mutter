@@ -23,14 +23,23 @@
 
 #include "wayland-test-client-utils.h"
 
+#define ANCHOR_ALL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+
 typedef struct _LayerClient
 {
   WaylandDisplay *display;
   struct wl_surface *surface;
   struct zwlr_layer_surface_v1 *layer_surface;
   struct wl_buffer *buffer;
+  struct wl_output *output;
   uint32_t last_serial;
   int n_configures;
+  uint32_t width;
+  uint32_t height;
+  gboolean closed;
 } LayerClient;
 
 static void
@@ -43,6 +52,8 @@ layer_surface_configure (void                         *data,
   LayerClient *client = data;
 
   client->last_serial = serial;
+  client->width = width;
+  client->height = height;
   client->n_configures++;
 }
 
@@ -50,6 +61,9 @@ static void
 layer_surface_closed (void                         *data,
                       struct zwlr_layer_surface_v1 *layer_surface)
 {
+  LayerClient *client = data;
+
+  client->closed = TRUE;
 }
 
 static const struct zwlr_layer_surface_v1_listener layer_surface_listener = {
@@ -79,7 +93,7 @@ layer_client_create_layer_surface (LayerClient *client)
   client->layer_surface =
     zwlr_layer_shell_v1_get_layer_surface (client->display->layer_shell,
                                            client->surface,
-                                           NULL,
+                                           client->output,
                                            ZWLR_LAYER_SHELL_V1_LAYER_TOP,
                                            "mutter-test");
   zwlr_layer_surface_v1_add_listener (client->layer_surface,
@@ -654,6 +668,257 @@ test_invalid_layer_set (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/* Outputs, tracked with a registry of our own. */
+
+typedef struct _OutputInfo
+{
+  struct wl_output *output;
+  int32_t width;
+  int32_t height;
+} OutputInfo;
+
+static GPtrArray *outputs;
+
+static void
+output_geometry (void             *data,
+                 struct wl_output *wl_output,
+                 int32_t           x,
+                 int32_t           y,
+                 int32_t           physical_width,
+                 int32_t           physical_height,
+                 int32_t           subpixel,
+                 const char       *make,
+                 const char       *model,
+                 int32_t           transform)
+{
+}
+
+static void
+output_mode (void             *data,
+             struct wl_output *wl_output,
+             uint32_t          flags,
+             int32_t           width,
+             int32_t           height,
+             int32_t           refresh)
+{
+  OutputInfo *info = data;
+
+  if (flags & WL_OUTPUT_MODE_CURRENT)
+    {
+      info->width = width;
+      info->height = height;
+    }
+}
+
+static void
+output_done (void             *data,
+             struct wl_output *wl_output)
+{
+}
+
+static void
+output_scale (void             *data,
+              struct wl_output *wl_output,
+              int32_t           factor)
+{
+}
+
+static const struct wl_output_listener output_listener = {
+  output_geometry,
+  output_mode,
+  output_done,
+  output_scale,
+};
+
+static void
+registry_global (void               *data,
+                 struct wl_registry *registry,
+                 uint32_t            id,
+                 const char         *interface,
+                 uint32_t            version)
+{
+  OutputInfo *info;
+
+  if (strcmp (interface, wl_output_interface.name) != 0)
+    return;
+
+  info = g_new0 (OutputInfo, 1);
+  info->output = wl_registry_bind (registry, id, &wl_output_interface, 2);
+  wl_output_add_listener (info->output, &output_listener, info);
+  g_ptr_array_add (outputs, info);
+}
+
+static void
+registry_global_remove (void               *data,
+                        struct wl_registry *registry,
+                        uint32_t            id)
+{
+}
+
+static const struct wl_registry_listener output_registry_listener = {
+  registry_global,
+  registry_global_remove,
+};
+
+static void
+collect_outputs (WaylandDisplay *display)
+{
+  struct wl_registry *registry;
+
+  outputs = g_ptr_array_new_with_free_func (g_free);
+  registry = wl_display_get_registry (display->display);
+  wl_registry_add_listener (registry, &output_registry_listener, NULL);
+  wl_display_roundtrip (display->display);
+  wl_display_roundtrip (display->display);
+}
+
+static OutputInfo *
+find_output_by_width (int32_t width)
+{
+  int i;
+
+  for (i = 0; i < outputs->len; i++)
+    {
+      OutputInfo *info = g_ptr_array_index (outputs, i);
+
+      if (info->width == width)
+        return info;
+    }
+
+  return NULL;
+}
+
+static void
+layer_client_create_stretched (LayerClient *client)
+{
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 0);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface, ANCHOR_ALL);
+}
+
+/*
+ * The compositor has two virtual monitors, 640x480 and 800x600. A stretched
+ * surface requested on each output is configured with that output's size.
+ */
+static int
+test_output_explicit (WaylandDisplay *display)
+{
+  int i;
+
+  collect_outputs (display);
+  g_assert_cmpint (outputs->len, ==, 2);
+  g_assert_nonnull (find_output_by_width (640));
+  g_assert_nonnull (find_output_by_width (800));
+
+  for (i = 0; i < outputs->len; i++)
+    {
+      OutputInfo *info = g_ptr_array_index (outputs, i);
+      LayerClient *client = layer_client_new (display);
+
+      client->output = info->output;
+      layer_client_create_stretched (client);
+      layer_client_wait_for_configure (client);
+      g_assert_cmpuint (client->width, ==, info->width);
+      g_assert_cmpuint (client->height, ==, info->height);
+      layer_client_ack_configure (client);
+      layer_client_commit_buffer (client);
+      assert_no_error (client);
+      layer_client_free (client);
+    }
+
+  return EXIT_SUCCESS;
+}
+
+/* Without an output, the compositor picks one of the existing ones. */
+static int
+test_output_default (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  collect_outputs (display);
+
+  layer_client_create_stretched (client);
+  layer_client_wait_for_configure (client);
+  g_assert_nonnull (find_output_by_width (client->width));
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+  g_assert_false (client->closed);
+  layer_client_free (client);
+
+  return EXIT_SUCCESS;
+}
+
+/*
+ * When the output a surface explicitly asked for is removed, the surface is
+ * closed. Surfaces that left the choice to the compositor are not.
+ */
+static int
+test_output_removed (WaylandDisplay *display)
+{
+  LayerClient *explicit_client = layer_client_new (display);
+  LayerClient *default_client = layer_client_new (display);
+  OutputInfo *removed;
+
+  collect_outputs (display);
+  removed = find_output_by_width (800);
+  g_assert_nonnull (removed);
+
+  explicit_client->output = removed->output;
+  layer_client_create_stretched (explicit_client);
+  layer_client_wait_for_configure (explicit_client);
+  layer_client_ack_configure (explicit_client);
+  layer_client_commit_buffer (explicit_client);
+
+  layer_client_create_stretched (default_client);
+  layer_client_wait_for_configure (default_client);
+  layer_client_ack_configure (default_client);
+  layer_client_commit_buffer (default_client);
+  assert_no_error (explicit_client);
+  g_assert_false (explicit_client->closed);
+
+  /* The compositor removes the 800x600 monitor. */
+  test_driver_sync_point (display->test_driver, 0, NULL);
+  wait_for_sync_event (display, 0);
+
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_true (explicit_client->closed);
+  g_assert_false (default_client->closed);
+
+  /* Closed surfaces can still be destroyed cleanly. */
+  layer_client_free (explicit_client);
+  layer_client_free (default_client);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpint (wl_display_get_error (display->display), ==, 0);
+
+  return EXIT_SUCCESS;
+}
+
+/* Asking for an output that was already removed closes the surface at once. */
+static int
+test_output_already_removed (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+  OutputInfo *removed;
+
+  collect_outputs (display);
+  removed = find_output_by_width (800);
+  g_assert_nonnull (removed);
+
+  test_driver_sync_point (display->test_driver, 0, NULL);
+  wait_for_sync_event (display, 0);
+
+  client->output = removed->output;
+  layer_client_create_stretched (client);
+  layer_client_commit_empty (client);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_true (client->closed);
+  g_assert_cmpint (wl_display_get_error (display->display), ==, 0);
+  layer_client_free (client);
+
+  return EXIT_SUCCESS;
+}
+
 static const struct
 {
   const char *name;
@@ -671,6 +936,10 @@ static const struct
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
   { "invalid-layer", test_invalid_layer },
+  { "output-explicit", test_output_explicit },
+  { "output-default", test_output_default },
+  { "output-removed", test_output_removed },
+  { "output-already-removed", test_output_already_removed },
   { "invalid-size-width", test_invalid_size_width },
   { "invalid-size-height", test_invalid_size_height },
   { "invalid-size-default", test_invalid_size_default },
@@ -698,7 +967,7 @@ main (int    argc,
   if (argc != 2)
     return EXIT_FAILURE;
 
-  display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_NONE);
+  display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
 
   for (i = 0; i < G_N_ELEMENTS (test_cases); i++)
     {

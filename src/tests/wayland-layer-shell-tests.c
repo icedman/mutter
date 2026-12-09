@@ -19,10 +19,12 @@
 
 #include <gmodule.h>
 
+#include "backends/meta-backend-private.h"
 #include "compositor/compositor-private.h"
 #include "compositor/meta-plugin-manager.h"
 #include "core/display-private.h"
 #include "tests/meta-wayland-test-runner.h"
+#include "tests/meta-test-utils.h"
 #include "tests/meta-wayland-test-utils.h"
 
 /*
@@ -267,6 +269,74 @@ layer_shell_invalid_layer_set (void)
 }
 
 static void
+reload_monitors (void)
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+
+  meta_monitor_manager_reload (meta_backend_get_monitor_manager (backend));
+}
+
+static void
+layer_shell_output_explicit (void)
+{
+  MetaVirtualMonitor *monitor;
+
+  monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
+  run_client_ok ("output-explicit");
+  g_object_unref (monitor);
+  reload_monitors ();
+}
+
+static void
+layer_shell_output_default (void)
+{
+  MetaVirtualMonitor *monitor;
+
+  monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
+  run_client_ok ("output-default");
+  g_object_unref (monitor);
+  reload_monitors ();
+}
+
+static void
+layer_shell_output_removed (void)
+{
+  MetaWaylandTestClient *wayland_test_client;
+  MetaVirtualMonitor *monitor;
+
+  monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            "output-removed",
+                                            NULL);
+  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
+  g_object_unref (monitor);
+  reload_monitors ();
+  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
+  meta_wayland_test_client_finish (wayland_test_client);
+}
+
+static void
+layer_shell_output_already_removed (void)
+{
+  MetaWaylandTestClient *wayland_test_client;
+  MetaVirtualMonitor *monitor;
+
+  monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            "output-already-removed",
+                                            NULL);
+  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
+  g_object_unref (monitor);
+  reload_monitors ();
+  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
+  meta_wayland_test_client_finish (wayland_test_client);
+}
+
+static void
 init_tests (void)
 {
   MetaContext *context = test_context;
@@ -329,7 +399,14 @@ init_tests (void)
   g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-not-anchored",
                    layer_shell_invalid_exclusive_edge_not_anchored);
   g_test_add_func ("/wayland/layer-shell/invalid-layer-set",
-                   layer_shell_invalid_layer_set);
+                   layer_shell_invalid_layer_set);  g_test_add_func ("/wayland/layer-shell/output-explicit",
+                   layer_shell_output_explicit);
+  g_test_add_func ("/wayland/layer-shell/output-default",
+                   layer_shell_output_default);
+  g_test_add_func ("/wayland/layer-shell/output-removed",
+                   layer_shell_output_removed);
+  g_test_add_func ("/wayland/layer-shell/output-already-removed",
+                   layer_shell_output_already_removed);
 }
 
 int

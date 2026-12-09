@@ -13,10 +13,17 @@
 
 #include <wayland-server-core.h>
 
+#include "backends/meta-monitor-private.h"
 #include "meta/display.h"
+#include "meta/meta-backend.h"
+#include "meta/meta-context.h"
+#include "meta/meta-logical-monitor.h"
+#include "meta/meta-monitor-manager.h"
+#include "meta/meta-monitor.h"
 #include "meta/meta-wayland-compositor.h"
 #include "meta/window.h"
 #include "wayland/meta-wayland-external-shell-role.h"
+#include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-window-configuration.h"
 #include "wayland/meta-wayland-xdg-shell.h"
@@ -57,6 +64,8 @@ struct _MetaLayerShell
   struct wl_display *wl_display;
   struct wl_global *global;
   GList *surfaces;
+  MetaMonitorManager *monitor_manager;
+  gulong monitors_changed_id;
 };
 
 struct _LayerSurface
@@ -66,6 +75,13 @@ struct _LayerSurface
   MetaWaylandExternalShellRole *role;
   MetaWindow *window;
   char *namespace;
+
+  /* Connector of the monitor this surface lives on. Looked up again on
+   * every use, as monitor objects are replaced on reconfiguration. */
+  char *output_connector;
+  /* The client picked the output; if it goes away the surface is closed
+   * instead of moved elsewhere. */
+  gboolean output_explicit;
 
   LayerSurfaceState pending;
   LayerSurfaceState current;
@@ -250,18 +266,95 @@ consume_configure_serial (LayerSurface *layer_surface,
   return TRUE;
 }
 
-static int
-get_primary_monitor (LayerSurface *layer_surface)
+static MetaMonitor *
+find_monitor_by_connector (LayerSurface *layer_surface,
+                           const char   *connector)
 {
-  int monitor;
+  GList *l;
 
-  monitor = meta_display_get_primary_monitor (layer_surface->shell->display);
-  if (monitor < 0)
-    monitor = meta_display_get_current_monitor (layer_surface->shell->display);
-  if (monitor < 0)
-    monitor = 0;
+  if (!connector)
+    return NULL;
 
-  return monitor;
+  for (l = meta_monitor_manager_get_monitors (layer_surface->shell->monitor_manager);
+       l; l = l->next)
+    {
+      MetaMonitor *monitor = l->data;
+
+      if (g_strcmp0 (meta_monitor_get_connector (monitor), connector) == 0)
+        return monitor;
+    }
+
+  return NULL;
+}
+
+static int
+get_monitor_index (MetaMonitor *monitor)
+{
+  MetaLogicalMonitor *logical_monitor;
+
+  logical_monitor = meta_monitor_get_logical_monitor (monitor);
+  if (!logical_monitor)
+    return -1;
+
+  return meta_logical_monitor_get_number (logical_monitor);
+}
+
+/* Default output when the client doesn't pick one: the monitor the pointer
+ * is on, falling back to the primary. */
+static MetaMonitor *
+choose_default_monitor (LayerSurface *layer_surface)
+{
+  MetaDisplay *display = layer_surface->shell->display;
+  int index;
+  GList *l;
+
+  index = meta_display_get_current_monitor (display);
+  if (index < 0)
+    index = meta_display_get_primary_monitor (display);
+
+  for (l = meta_monitor_manager_get_monitors (layer_surface->shell->monitor_manager);
+       l; l = l->next)
+    {
+      MetaMonitor *monitor = l->data;
+
+      if (get_monitor_index (monitor) == index)
+        return monitor;
+    }
+
+  for (l = meta_monitor_manager_get_monitors (layer_surface->shell->monitor_manager);
+       l; l = l->next)
+    {
+      if (get_monitor_index (l->data) >= 0)
+        return l->data;
+    }
+
+  return NULL;
+}
+
+static void
+set_output_monitor (LayerSurface *layer_surface,
+                    MetaMonitor  *monitor)
+{
+  g_free (layer_surface->output_connector);
+  layer_surface->output_connector =
+    monitor ? g_strdup (meta_monitor_get_connector (monitor)) : NULL;
+}
+
+/*
+ * Index of the logical monitor the surface should be placed on, or -1 if
+ * its monitor is gone or inactive.
+ */
+static int
+get_target_monitor (LayerSurface *layer_surface)
+{
+  MetaMonitor *monitor;
+
+  monitor = find_monitor_by_connector (layer_surface,
+                                       layer_surface->output_connector);
+  if (!monitor)
+    return -1;
+
+  return get_monitor_index (monitor);
 }
 
 static void
@@ -272,8 +365,17 @@ calculate_configure_size (LayerSurface *layer_surface,
   LayerSurfaceState *state = &layer_surface->pending;
   MtkRectangle monitor_rect;
 
+  int monitor = get_target_monitor (layer_surface);
+
+  if (monitor < 0)
+    {
+      *width = state->desired_width;
+      *height = state->desired_height;
+      return;
+    }
+
   meta_display_get_monitor_geometry (layer_surface->shell->display,
-                                     get_primary_monitor (layer_surface),
+                                     monitor,
                                      &monitor_rect);
 
   if (state->desired_width > 0)
@@ -326,14 +428,20 @@ arrange_layer_surface (LayerSurface *layer_surface)
   int height;
   int x;
   int y;
+  int monitor;
 
-  if (!layer_surface->window || !layer_surface->configured)
+  if (!layer_surface->window || !layer_surface->configured ||
+      layer_surface->closed)
+    return;
+
+  monitor = get_target_monitor (layer_surface);
+  if (monitor < 0)
     return;
 
   surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
 
   meta_display_get_monitor_geometry (layer_surface->shell->display,
-                                     get_primary_monitor (layer_surface),
+                                     monitor,
                                      &monitor_rect);
 
   surface_width = meta_wayland_surface_get_width (surface);
@@ -381,6 +489,74 @@ arrange_layer_surface (LayerSurface *layer_surface)
                                  y,
                                  width,
                                  height);
+}
+
+static void
+close_layer_surface (LayerSurface *layer_surface)
+{
+  if (layer_surface->closed)
+    return;
+
+  layer_surface->closed = TRUE;
+  g_queue_clear (&layer_surface->configure_serials);
+
+  if (layer_surface->resource)
+    zwlr_layer_surface_v1_send_closed (layer_surface->resource);
+
+  if (layer_surface->role && layer_surface->window)
+    {
+      layer_surface->window = NULL;
+      meta_wayland_external_shell_role_destroy_window (layer_surface->role);
+    }
+}
+
+/*
+ * Re-evaluate the monitor of a surface after the monitor layout changed.
+ * Surfaces whose explicitly requested output is gone are closed; the others
+ * are moved to a default output if needed and arranged again.
+ */
+static void
+update_layer_surface_output (LayerSurface *layer_surface)
+{
+  if (layer_surface->closed)
+    return;
+
+  if (get_target_monitor (layer_surface) < 0)
+    {
+      if (layer_surface->output_explicit)
+        {
+          close_layer_surface (layer_surface);
+          return;
+        }
+
+      set_output_monitor (layer_surface,
+                          choose_default_monitor (layer_surface));
+      if (get_target_monitor (layer_surface) < 0)
+        return;
+    }
+
+  if (layer_surface->configured)
+    {
+      /* The usable size may have changed with the monitor layout. */
+      send_configure (layer_surface);
+      arrange_layer_surface (layer_surface);
+    }
+}
+
+static void
+on_monitors_changed (MetaMonitorManager *monitor_manager,
+                     MetaLayerShell     *shell)
+{
+  GList *l, *surfaces;
+
+  /* Closing may remove a surface from the list. */
+  surfaces = g_list_copy (shell->surfaces);
+  for (l = surfaces; l; l = l->next)
+    {
+      if (g_list_find (shell->surfaces, l->data))
+        update_layer_surface_output (l->data);
+    }
+  g_list_free (surfaces);
 }
 
 static void
@@ -701,6 +877,7 @@ layer_surface_destroy (LayerSurface *layer_surface)
 
   g_queue_clear (&layer_surface->configure_serials);
   g_clear_pointer (&layer_surface->namespace, g_free);
+  g_clear_pointer (&layer_surface->output_connector, g_free);
   g_free (layer_surface);
 }
 
@@ -748,6 +925,24 @@ layer_shell_get_layer_surface (struct wl_client   *client,
   layer_surface = g_new0 (LayerSurface, 1);
   layer_surface->shell = shell;
   layer_surface->namespace = g_strdup (namespace);
+
+  if (output_resource)
+    {
+      MetaWaylandOutput *wayland_output;
+      MetaMonitor *monitor = NULL;
+
+      wayland_output = meta_wayland_output_from_resource (output_resource);
+      if (wayland_output)
+        monitor = meta_wayland_output_get_monitor (wayland_output);
+
+      layer_surface->output_explicit = TRUE;
+      set_output_monitor (layer_surface, monitor);
+    }
+  else
+    {
+      set_output_monitor (layer_surface, choose_default_monitor (layer_surface));
+    }
+
   g_queue_init (&layer_surface->configure_serials);
   layer_surface_state_init (&layer_surface->pending, layer);
   layer_surface_state_init (&layer_surface->current, layer);
@@ -764,6 +959,7 @@ layer_shell_get_layer_surface (struct wl_client   *client,
                               "wl_surface@%d already has another role",
                               wl_resource_get_id (surface_resource));
       g_free (layer_surface->namespace);
+      g_free (layer_surface->output_connector);
       g_free (layer_surface);
       return;
     }
@@ -782,6 +978,10 @@ layer_shell_get_layer_surface (struct wl_client   *client,
     meta_wayland_external_shell_role_create_window (layer_surface->role);
 
   shell->surfaces = g_list_prepend (shell->surfaces, layer_surface);
+
+  /* The requested wl_output is already gone or inactive. */
+  if (layer_surface->output_explicit && get_target_monitor (layer_surface) < 0)
+    close_layer_surface (layer_surface);
 }
 
 static void
@@ -833,6 +1033,8 @@ meta_layer_shell_new (MetaPlugin *plugin)
       return NULL;
     }
 
+  shell->monitor_manager =
+    meta_backend_get_monitor_manager (meta_context_get_backend (context));
   shell->wl_display =
     meta_wayland_compositor_get_wayland_display (shell->compositor);
   shell->global = wl_global_create (shell->wl_display,
@@ -847,6 +1049,10 @@ meta_layer_shell_new (MetaPlugin *plugin)
       return NULL;
     }
 
+  shell->monitors_changed_id =
+    g_signal_connect (shell->monitor_manager, "monitors-changed",
+                      G_CALLBACK (on_monitors_changed), shell);
+
   return shell;
 }
 
@@ -858,6 +1064,7 @@ meta_layer_shell_free (MetaLayerShell *shell)
   if (!shell)
     return;
 
+  g_clear_signal_handler (&shell->monitors_changed_id, shell->monitor_manager);
   g_clear_pointer (&shell->global, wl_global_destroy);
 
   for (l = shell->surfaces; l; l = l->next)

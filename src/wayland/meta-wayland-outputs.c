@@ -125,6 +125,25 @@ static const struct wl_output_interface meta_wl_output_interface = {
   meta_wl_output_release,
 };
 
+/**
+ * meta_wayland_output_from_resource:
+ * @resource: a resource
+ *
+ * Returns: (nullable): the #MetaWaylandOutput backing a wl_output @resource,
+ *   or %NULL if @resource isn't a live wl_output resource.
+ */
+MetaWaylandOutput *
+meta_wayland_output_from_resource (struct wl_resource *resource)
+{
+  if (!resource ||
+      !wl_resource_instance_of (resource,
+                                &wl_output_interface,
+                                &meta_wl_output_interface))
+    return NULL;
+
+  return wl_resource_get_user_data (resource);
+}
+
 static enum wl_output_subpixel
 meta_subpixel_order_to_wl_output_subpixel (MetaSubpixelOrder subpixel_order)
 {
