@@ -40,6 +40,15 @@ typedef struct _LayerSurfaceState
   uint32_t exclusive_edge;
 } LayerSurfaceState;
 
+#define ANCHOR_ALL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | \
+                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+#define ANCHOR_HORIZONTAL (ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | \
+                           ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+#define ANCHOR_VERTICAL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
+                         ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
+
 struct _MetaLayerShell
 {
   MetaPlugin *plugin;
@@ -61,6 +70,9 @@ struct _LayerSurface
   LayerSurfaceState pending;
   LayerSurfaceState current;
 
+  /* Edge the exclusive zone applies to, explicit or deduced; 0 if none. */
+  uint32_t effective_exclusive_edge;
+
   gboolean configure_sent;
   gboolean configured;
   gboolean closed;
@@ -79,16 +91,113 @@ is_valid_layer (uint32_t layer)
 static gboolean
 is_valid_anchor (uint32_t anchor)
 {
-  return (anchor & ~(ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)) == 0;
+  return (anchor & ~ANCHOR_ALL) == 0;
 }
 
 static gboolean
-is_valid_keyboard_interactivity (uint32_t keyboard_interactivity)
+is_single_edge (uint32_t edge)
 {
-  return keyboard_interactivity <= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+  return edge != 0 && (edge & (edge - 1)) == 0 && is_valid_anchor (edge);
+}
+
+static gboolean
+is_valid_keyboard_interactivity (uint32_t keyboard_interactivity,
+                                 uint32_t version)
+{
+  switch (keyboard_interactivity)
+    {
+    case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE:
+    case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE:
+      return TRUE;
+    case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND:
+      return version >= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION;
+    default:
+      return FALSE;
+    }
+}
+
+/*
+ * Deduce the edge the exclusive zone applies to from the anchors, as
+ * described by zwlr_layer_surface_v1.set_exclusive_edge. Returns 0 if the
+ * anchors are ambiguous (corners, opposite edges only, or no anchor) and no
+ * explicit edge was given.
+ */
+static uint32_t
+get_effective_exclusive_edge (const LayerSurfaceState *state)
+{
+  uint32_t anchor = state->anchor;
+
+  if (state->exclusive_edge != 0)
+    return state->exclusive_edge;
+
+  if (is_single_edge (anchor))
+    return anchor;
+
+  /* Anchored to both edges of one axis plus exactly one of the other. */
+  if ((anchor & ANCHOR_HORIZONTAL) == ANCHOR_HORIZONTAL &&
+      is_single_edge (anchor & ANCHOR_VERTICAL))
+    return anchor & ANCHOR_VERTICAL;
+
+  if ((anchor & ANCHOR_VERTICAL) == ANCHOR_VERTICAL &&
+      is_single_edge (anchor & ANCHOR_HORIZONTAL))
+    return anchor & ANCHOR_HORIZONTAL;
+
+  return 0;
+}
+
+/*
+ * Validate the pending state when it is about to be applied on commit.
+ * Posts a protocol error and returns FALSE if it is invalid.
+ */
+static gboolean
+validate_pending_state (LayerSurface *layer_surface)
+{
+  const LayerSurfaceState *state = &layer_surface->pending;
+
+  if (state->desired_width == 0 &&
+      (state->anchor & ANCHOR_HORIZONTAL) != ANCHOR_HORIZONTAL)
+    {
+      wl_resource_post_error (layer_surface->resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE,
+                              "width 0 requires anchoring to both the left "
+                              "and right edges");
+      return FALSE;
+    }
+
+  if (state->desired_height == 0 &&
+      (state->anchor & ANCHOR_VERTICAL) != ANCHOR_VERTICAL)
+    {
+      wl_resource_post_error (layer_surface->resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE,
+                              "height 0 requires anchoring to both the top "
+                              "and bottom edges");
+      return FALSE;
+    }
+
+  if (state->exclusive_edge != 0 &&
+      (state->anchor & state->exclusive_edge) != state->exclusive_edge)
+    {
+      wl_resource_post_error (layer_surface->resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE,
+                              "exclusive edge 0x%x is not anchored (anchor 0x%x)",
+                              state->exclusive_edge, state->anchor);
+      return FALSE;
+    }
+
+  return TRUE;
+}
+
+static gboolean
+apply_pending_state (LayerSurface *layer_surface)
+{
+  if (!validate_pending_state (layer_surface))
+    return FALSE;
+
+  layer_surface->current = layer_surface->pending;
+  layer_surface->effective_exclusive_edge =
+    get_effective_exclusive_edge (&layer_surface->current);
+
+  return TRUE;
 }
 
 static void
@@ -294,14 +403,17 @@ role_commit (MetaWaylandExternalShellRole *role,
           return;
         }
 
-      layer_surface->current = layer_surface->pending;
+      if (!apply_pending_state (layer_surface))
+        return;
 
       if (!layer_surface->configure_sent)
         send_configure (layer_surface);
       return;
     }
 
-  layer_surface->current = layer_surface->pending;
+  if (!apply_pending_state (layer_surface))
+    return;
+
   arrange_layer_surface (layer_surface);
 }
 
@@ -450,7 +562,8 @@ layer_surface_set_keyboard_interactivity (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
-  if (!is_valid_keyboard_interactivity (keyboard_interactivity))
+  if (!is_valid_keyboard_interactivity (keyboard_interactivity,
+                                        wl_resource_get_version (resource)))
     {
       wl_resource_post_error (resource,
                               ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_KEYBOARD_INTERACTIVITY,
@@ -530,7 +643,8 @@ layer_surface_set_exclusive_edge (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
-  if (!is_valid_anchor (edge))
+  /* 0 clears the explicit edge; otherwise exactly one edge bit. */
+  if (edge != 0 && !is_single_edge (edge))
     {
       wl_resource_post_error (resource,
                               ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE,

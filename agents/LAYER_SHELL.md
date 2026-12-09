@@ -516,6 +516,10 @@ Exit criteria:
 
 ### Phase 2 — Validation of state requests
 
+Status: implemented in `layer-shell.c` (`validate_pending_state()`, `get_effective_exclusive_edge()`) and covered by 15 extra cases in `wayland-layer-shell`.
+
+Notes: size/anchor and exclusive-edge-in-anchor checks happen on commit, before pending state is applied; bitfield/enum checks happen at request time. `on_demand` keyboard interactivity needs resource version >= 4. Exclusive-edge inference only records `effective_exclusive_edge`; it is consumed by Phase 5. `set_layer` with an invalid layer posts `ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER` on the layer-surface resource (same as wlroots), so its code collides with `invalid_size` in the surface enum.
+
 Goal: all state-setting requests are double-buffered and validated correctly.
 
 Tasks:
@@ -818,9 +822,9 @@ Use this as the working punch list.
 | Buffer-before-configure validation | implemented, tested | 1 |
 | Already-constructed validation | implemented, tested | 1 |
 | Null-buffer unmap/remap | implemented, tested | 1 |
-| Double-buffered state | partial | 2 |
-| Size/anchor validation | partial | 2 |
-| Exclusive-edge validation | partial | 2 |
+| Double-buffered state | implemented, tested | 2 |
+| Size/anchor validation | implemented, tested | 2 |
+| Exclusive-edge validation | implemented, tested | 2 |
 | Output selection | missing | 3 |
 | Output hotplug/removal | missing | 3 |
 | Per-output arrangement | missing | 4 |

@@ -177,6 +177,96 @@ layer_shell_invalid_layer (void)
 }
 
 static void
+layer_shell_valid_stretch (void)
+{
+  run_client_ok ("valid-stretch");
+}
+
+static void
+layer_shell_valid_width_stretch (void)
+{
+  run_client_ok ("valid-width-stretch");
+}
+
+static void
+layer_shell_valid_keyboard_interactivity (void)
+{
+  run_client_ok ("valid-keyboard-interactivity");
+}
+
+static void
+layer_shell_valid_exclusive_edge_corner (void)
+{
+  run_client_ok ("valid-exclusive-edge-corner");
+}
+
+static void
+layer_shell_exclusive_edge_reset (void)
+{
+  run_client_ok ("exclusive-edge-reset");
+}
+
+static void
+layer_shell_invalid_size_width (void)
+{
+  run_client_protocol_error ("invalid-size-width");
+}
+
+static void
+layer_shell_invalid_size_height (void)
+{
+  run_client_protocol_error ("invalid-size-height");
+}
+
+static void
+layer_shell_invalid_size_default (void)
+{
+  run_client_protocol_error ("invalid-size-default");
+}
+
+static void
+layer_shell_invalid_size_after_map (void)
+{
+  run_client_protocol_error ("invalid-size-after-map");
+}
+
+static void
+layer_shell_invalid_anchor (void)
+{
+  run_client_protocol_error ("invalid-anchor");
+}
+
+static void
+layer_shell_invalid_keyboard_interactivity (void)
+{
+  run_client_protocol_error ("invalid-keyboard-interactivity");
+}
+
+static void
+layer_shell_invalid_exclusive_edge_multiple (void)
+{
+  run_client_protocol_error ("invalid-exclusive-edge-multiple");
+}
+
+static void
+layer_shell_invalid_exclusive_edge_bits (void)
+{
+  run_client_protocol_error ("invalid-exclusive-edge-bits");
+}
+
+static void
+layer_shell_invalid_exclusive_edge_not_anchored (void)
+{
+  run_client_protocol_error ("invalid-exclusive-edge-not-anchored");
+}
+
+static void
+layer_shell_invalid_layer_set (void)
+{
+  run_client_protocol_error ("invalid-layer-set");
+}
+
+static void
 init_tests (void)
 {
   MetaContext *context = test_context;
@@ -210,6 +300,36 @@ init_tests (void)
                    layer_shell_role_conflict);
   g_test_add_func ("/wayland/layer-shell/invalid-layer",
                    layer_shell_invalid_layer);
+  g_test_add_func ("/wayland/layer-shell/valid-stretch",
+                   layer_shell_valid_stretch);
+  g_test_add_func ("/wayland/layer-shell/valid-width-stretch",
+                   layer_shell_valid_width_stretch);
+  g_test_add_func ("/wayland/layer-shell/valid-keyboard-interactivity",
+                   layer_shell_valid_keyboard_interactivity);
+  g_test_add_func ("/wayland/layer-shell/valid-exclusive-edge-corner",
+                   layer_shell_valid_exclusive_edge_corner);
+  g_test_add_func ("/wayland/layer-shell/exclusive-edge-reset",
+                   layer_shell_exclusive_edge_reset);
+  g_test_add_func ("/wayland/layer-shell/invalid-size-width",
+                   layer_shell_invalid_size_width);
+  g_test_add_func ("/wayland/layer-shell/invalid-size-height",
+                   layer_shell_invalid_size_height);
+  g_test_add_func ("/wayland/layer-shell/invalid-size-default",
+                   layer_shell_invalid_size_default);
+  g_test_add_func ("/wayland/layer-shell/invalid-size-after-map",
+                   layer_shell_invalid_size_after_map);
+  g_test_add_func ("/wayland/layer-shell/invalid-anchor",
+                   layer_shell_invalid_anchor);
+  g_test_add_func ("/wayland/layer-shell/invalid-keyboard-interactivity",
+                   layer_shell_invalid_keyboard_interactivity);
+  g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-multiple",
+                   layer_shell_invalid_exclusive_edge_multiple);
+  g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-bits",
+                   layer_shell_invalid_exclusive_edge_bits);
+  g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-not-anchored",
+                   layer_shell_invalid_exclusive_edge_not_anchored);
+  g_test_add_func ("/wayland/layer-shell/invalid-layer-set",
+                   layer_shell_invalid_layer_set);
 }
 
 int

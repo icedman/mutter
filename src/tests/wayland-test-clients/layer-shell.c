@@ -386,6 +386,274 @@ test_invalid_layer (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/* Width 0 without left+right anchors is rejected on commit. */
+static int
+test_invalid_size_width (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 32);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+  layer_client_commit_empty (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE);
+
+  return EXIT_SUCCESS;
+}
+
+/* Height 0 without top+bottom anchors is rejected on commit. */
+static int
+test_invalid_size_height (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 64, 0);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  layer_client_commit_empty (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE);
+
+  return EXIT_SUCCESS;
+}
+
+/* Never calling set_size leaves 0x0, which needs anchors on all sides. */
+static int
+test_invalid_size_default (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 0);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface, 0);
+  layer_client_commit_empty (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE);
+
+  return EXIT_SUCCESS;
+}
+
+/* State changes made after mapping are validated on commit too. */
+static int
+test_invalid_size_after_map (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 32);
+  layer_client_commit_buffer (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SIZE);
+
+  return EXIT_SUCCESS;
+}
+
+/* Zero sizes are fine when anchored to opposite edges. */
+static int
+test_valid_stretch (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 0);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* Width 0 with left+right and a fixed height is valid. */
+static int
+test_valid_width_stretch (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 0, 30);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* Anchor bits outside the four edges are rejected immediately. */
+static int
+test_invalid_anchor (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface, 0x10);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_ANCHOR);
+
+  return EXIT_SUCCESS;
+}
+
+/* Unknown keyboard interactivity values are rejected. */
+static int
+test_invalid_keyboard_interactivity (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface, 3);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_KEYBOARD_INTERACTIVITY);
+
+  return EXIT_SUCCESS;
+}
+
+/* All three modes are accepted. */
+static int
+test_valid_keyboard_interactivity (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+  layer_client_wait_for_configure (client);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* The exclusive edge must be a single edge. */
+static int
+test_invalid_exclusive_edge_multiple (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface,
+                                            ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                            ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE);
+
+  return EXIT_SUCCESS;
+}
+
+/* Bits outside the four edges are not a valid exclusive edge. */
+static int
+test_invalid_exclusive_edge_bits (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface, 0x10);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE);
+
+  return EXIT_SUCCESS;
+}
+
+/* The exclusive edge must be one the surface is anchored to. */
+static int
+test_invalid_exclusive_edge_not_anchored (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface,
+                                            ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+  layer_client_commit_empty (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE);
+
+  return EXIT_SUCCESS;
+}
+
+/* A corner anchor with an explicit anchored edge is valid. */
+static int
+test_valid_exclusive_edge_corner (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface,
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+  zwlr_layer_surface_v1_set_exclusive_zone (client->layer_surface, 30);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface,
+                                            ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* Setting the edge to 0 again clears it, even if it was not anchored. */
+static int
+test_exclusive_edge_reset (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface,
+                                            ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+  zwlr_layer_surface_v1_set_exclusive_edge (client->layer_surface, 0);
+  layer_client_wait_for_configure (client);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* set_layer with an unknown layer is rejected. */
+static int
+test_invalid_layer_set (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  zwlr_layer_surface_v1_set_layer (client->layer_surface, 42);
+  assert_protocol_error (client,
+                         &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER);
+
+  return EXIT_SUCCESS;
+}
+
 static const struct
 {
   const char *name;
@@ -403,6 +671,21 @@ static const struct
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
   { "invalid-layer", test_invalid_layer },
+  { "invalid-size-width", test_invalid_size_width },
+  { "invalid-size-height", test_invalid_size_height },
+  { "invalid-size-default", test_invalid_size_default },
+  { "invalid-size-after-map", test_invalid_size_after_map },
+  { "valid-stretch", test_valid_stretch },
+  { "valid-width-stretch", test_valid_width_stretch },
+  { "invalid-anchor", test_invalid_anchor },
+  { "invalid-keyboard-interactivity", test_invalid_keyboard_interactivity },
+  { "valid-keyboard-interactivity", test_valid_keyboard_interactivity },
+  { "invalid-exclusive-edge-multiple", test_invalid_exclusive_edge_multiple },
+  { "invalid-exclusive-edge-bits", test_invalid_exclusive_edge_bits },
+  { "invalid-exclusive-edge-not-anchored", test_invalid_exclusive_edge_not_anchored },
+  { "valid-exclusive-edge-corner", test_valid_exclusive_edge_corner },
+  { "exclusive-edge-reset", test_exclusive_edge_reset },
+  { "invalid-layer-set", test_invalid_layer_set },
 };
 
 int
