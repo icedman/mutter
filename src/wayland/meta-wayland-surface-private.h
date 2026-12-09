@@ -338,6 +338,18 @@ gboolean            meta_wayland_surface_assign_role (MetaWaylandSurface *surfac
 
 MetaWaylandBuffer  *meta_wayland_surface_get_buffer (MetaWaylandSurface *surface);
 
+META_EXPORT_TEST
+gboolean            meta_wayland_surface_has_buffer (MetaWaylandSurface *surface);
+
+META_EXPORT_TEST
+gboolean            meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface);
+
+META_EXPORT_TEST
+gboolean            meta_wayland_surface_has_pending_buffer_attached (MetaWaylandSurface *surface);
+
+META_EXPORT_TEST
+gboolean            meta_wayland_surface_state_has_new_buffer (MetaWaylandSurfaceState *state);
+
 void                meta_wayland_surface_configure_notify (MetaWaylandSurface             *surface,
                                                            MetaWaylandWindowConfiguration *configuration);
 

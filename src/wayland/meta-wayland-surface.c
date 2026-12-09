@@ -412,6 +412,32 @@ meta_wayland_surface_get_buffer (MetaWaylandSurface *surface)
   return surface->buffer;
 }
 
+gboolean
+meta_wayland_surface_has_buffer (MetaWaylandSurface *surface)
+{
+  return surface->buffer != NULL;
+}
+
+gboolean
+meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface)
+{
+  return surface->committed_state.is_valid;
+}
+
+gboolean
+meta_wayland_surface_has_pending_buffer_attached (MetaWaylandSurface *surface)
+{
+  return (surface->pending_state &&
+          surface->pending_state->newly_attached &&
+          surface->pending_state->buffer != NULL);
+}
+
+gboolean
+meta_wayland_surface_state_has_new_buffer (MetaWaylandSurfaceState *state)
+{
+  return state->newly_attached && state->buffer != NULL;
+}
+
 static void
 pending_buffer_resource_destroyed (MetaWaylandBuffer       *buffer,
                                    MetaWaylandSurfaceState *pending)

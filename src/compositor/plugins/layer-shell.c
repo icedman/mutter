@@ -65,6 +65,7 @@ struct _LayerSurface
   gboolean configured;
   gboolean closed;
   uint32_t last_configure_serial;
+  GQueue configure_serials;
 };
 
 static void layer_surface_destroy (LayerSurface *layer_surface);
@@ -105,6 +106,39 @@ has_anchor (LayerSurface *layer_surface,
             uint32_t      anchor)
 {
   return (layer_surface->current.anchor & anchor) == anchor;
+}
+
+static void
+reset_configure_state (LayerSurface *layer_surface)
+{
+  layer_surface->configured = FALSE;
+  layer_surface->configure_sent = FALSE;
+  layer_surface->last_configure_serial = 0;
+  g_queue_clear (&layer_surface->configure_serials);
+}
+
+static gboolean
+consume_configure_serial (LayerSurface *layer_surface,
+                          uint32_t      serial)
+{
+  GList *link;
+
+  link = g_queue_find (&layer_surface->configure_serials,
+                       GUINT_TO_POINTER (serial));
+  if (!link)
+    return FALSE;
+
+  while (!g_queue_is_empty (&layer_surface->configure_serials))
+    {
+      uint32_t queued_serial;
+
+      queued_serial =
+        GPOINTER_TO_UINT (g_queue_pop_head (&layer_surface->configure_serials));
+      if (queued_serial == serial)
+        break;
+    }
+
+  return TRUE;
 }
 
 static int
@@ -163,6 +197,8 @@ send_configure (LayerSurface *layer_surface)
   layer_surface->last_configure_serial =
     wl_display_next_serial (layer_surface->shell->wl_display);
   layer_surface->configure_sent = TRUE;
+  g_queue_push_tail (&layer_surface->configure_serials,
+                     GUINT_TO_POINTER (layer_surface->last_configure_serial));
 
   zwlr_layer_surface_v1_send_configure (layer_surface->resource,
                                         layer_surface->last_configure_serial,
@@ -244,15 +280,28 @@ role_commit (MetaWaylandExternalShellRole *role,
 {
   LayerSurface *layer_surface =
     meta_wayland_external_shell_role_get_user_data (role);
-  layer_surface->current = layer_surface->pending;
+
+  if (!layer_surface->resource || layer_surface->closed)
+    return;
 
   if (!layer_surface->configured)
     {
+      if (meta_wayland_surface_state_has_new_buffer (pending))
+        {
+          wl_resource_post_error (layer_surface->resource,
+                                  ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
+                                  "buffer committed before configure was acknowledged");
+          return;
+        }
+
+      layer_surface->current = layer_surface->pending;
+
       if (!layer_surface->configure_sent)
         send_configure (layer_surface);
       return;
     }
 
+  layer_surface->current = layer_surface->pending;
   arrange_layer_surface (layer_surface);
 }
 
@@ -271,8 +320,7 @@ role_unmap (MetaWaylandExternalShellRole *role)
   LayerSurface *layer_surface =
     meta_wayland_external_shell_role_get_user_data (role);
 
-  layer_surface->configured = FALSE;
-  layer_surface->configure_sent = FALSE;
+  reset_configure_state (layer_surface);
 }
 
 static void
@@ -439,8 +487,15 @@ layer_surface_ack_configure (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
-  if (serial == layer_surface->last_configure_serial)
-    layer_surface->configured = TRUE;
+  if (!consume_configure_serial (layer_surface, serial))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
+                              "unknown configure serial %u", serial);
+      return;
+    }
+
+  layer_surface->configured = TRUE;
 }
 
 static void
@@ -530,6 +585,7 @@ layer_surface_destroy (LayerSurface *layer_surface)
     layer_surface->shell->surfaces =
       g_list_remove (layer_surface->shell->surfaces, layer_surface);
 
+  g_queue_clear (&layer_surface->configure_serials);
   g_clear_pointer (&layer_surface->namespace, g_free);
   g_free (layer_surface);
 }
@@ -555,9 +611,30 @@ layer_shell_get_layer_surface (struct wl_client   *client,
       return;
     }
 
+  if (surface->role)
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SHELL_V1_ERROR_ROLE,
+                              "wl_surface@%d already has a role assigned",
+                              wl_resource_get_id (surface_resource));
+      return;
+    }
+
+  if (meta_wayland_surface_has_ever_committed (surface) ||
+      meta_wayland_surface_has_pending_buffer_attached (surface))
+    {
+      wl_resource_post_error (resource,
+                              ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED,
+                              "wl_surface@%d was already committed or "
+                              "has a buffer attached",
+                              wl_resource_get_id (surface_resource));
+      return;
+    }
+
   layer_surface = g_new0 (LayerSurface, 1);
   layer_surface->shell = shell;
   layer_surface->namespace = g_strdup (namespace);
+  g_queue_init (&layer_surface->configure_serials);
   layer_surface_state_init (&layer_surface->pending, layer);
   layer_surface_state_init (&layer_surface->current, layer);
 
