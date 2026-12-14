@@ -76,6 +76,7 @@ struct _LWin
   gboolean rule_floating_set;
   gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
   gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
+  gboolean placed;     /* has been laid out once; later changes may animate */
 
   gulong minimized_id;
   gulong unmanaged_id;
@@ -109,6 +110,7 @@ struct _MetaLayoutManager
 
   int n_workspaces;
   gboolean wrap;
+  int anim_suppress;         /* >0: geometry changes are applied without animation */
   MetaLayoutMode default_mode;
   int gap;
   int outer_gap;
@@ -328,15 +330,75 @@ window_is_minimized (MetaWindow *window)
 
 /* --- tiling ------------------------------------------------------------ */
 
+/* Move/resize a window, animating the visual change (FLIP): the real frame
+ * jumps to @r at once, the actor is offset/scaled back to where it visually
+ * was and eased to identity. Wayland clients commit asynchronously, so real
+ * size can't be animated. Starts from the current visual state, so a new
+ * request while one is running never snaps. */
+static void
+lwin_apply_rect (MetaLayoutManager  *self,
+                 LWin               *lw,
+                 const MtkRectangle *r)
+{
+  MetaWindowActor *wa = META_WINDOW_ACTOR (meta_window_get_compositor_private (lw->window));
+  ClutterActor *actor = wa ? CLUTTER_ACTOR (wa) : NULL;
+  gboolean animate;
+  MtkRectangle cur;
+  float tx = 0, ty = 0, sx = 1, sy = 1;
+  float vx, vy, vw, vh;
+
+  animate = actor && lw->placed && layout_anim_enabled () &&
+            self->anim_suppress == 0 && !self->grab.active &&
+            !lw->hidden_by_layout && clutter_actor_is_mapped (actor) &&
+            !meta_display_is_grabbed (self->display) &&
+            r->width > 0 && r->height > 0;
+
+  meta_window_get_frame_rect (lw->window, &cur);
+  if (animate)
+    {
+      clutter_actor_get_translation (actor, &tx, &ty, NULL);
+    }
+
+  meta_window_move_resize_frame (lw->window, FALSE, r->x, r->y, r->width, r->height);
+
+  if (!animate)
+    return;
+
+  {
+    double dsx, dsy;
+
+    clutter_actor_get_scale (actor, &dsx, &dsy);
+    sx = (float) dsx;
+    sy = (float) dsy;
+  }
+
+  /* Where the window visually is now (frame rect plus any running transform) */
+  vx = cur.x + tx;
+  vy = cur.y + ty;
+  vw = cur.width * sx;
+  vh = cur.height * sy;
+
+  if (fabsf (vx - r->x) < 1 && fabsf (vy - r->y) < 1 &&
+      fabsf (vw - r->width) < 1 && fabsf (vh - r->height) < 1)
+    return;
+
+  clutter_actor_set_pivot_point (actor, 0, 0);
+  clutter_actor_set_translation (actor, vx - r->x, vy - r->y, 0);
+  clutter_actor_set_scale (actor, vw / r->width, vh / r->height);
+
+  layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD, layout_anim_duration (),
+                        NULL, NULL,
+                        "translation-x", 0.f, "translation-y", 0.f,
+                        "scale-x", 1.0, "scale-y", 1.0, NULL);
+}
+
 static void
 restore_float_rect (LWin *lw)
 {
   lw->was_tiled = FALSE;
 
   if (lw->has_float_rect && !meta_window_is_fullscreen (lw->window))
-    meta_window_move_resize_frame (lw->window, FALSE,
-                                   lw->float_rect.x, lw->float_rect.y,
-                                   lw->float_rect.width, lw->float_rect.height);
+    lwin_apply_rect (lw->manager, lw, &lw->float_rect);
 }
 
 static gboolean
@@ -446,9 +508,12 @@ arrange_workspace (MetaLayoutManager *self,
           cur.width == leaf->rect.width && cur.height == leaf->rect.height)
         continue;
 
-      meta_window_move_resize_frame (lw->window, FALSE,
-                                     leaf->rect.x, leaf->rect.y,
-                                     leaf->rect.width, leaf->rect.height);
+      {
+        MtkRectangle target = { leaf->rect.x, leaf->rect.y,
+                                leaf->rect.width, leaf->rect.height };
+
+        lwin_apply_rect (self, lw, &target);
+      }
     }
 }
 
@@ -556,7 +621,9 @@ switch_workspace (MetaLayoutManager *self,
   for (l = new_ws->windows; l; l = l->next)
     lwin_show (l->data);
 
+  self->anim_suppress++;
   arrange_workspace (self, monitor, index);
+  self->anim_suppress--;
   focus_workspace_window (self, mon);
   return TRUE;
 }
@@ -779,6 +846,8 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
 
     lwin_assign (self, lw, monitor, rule_ws);
   }
+
+  lw->placed = TRUE;
 }
 
 /* --- display / monitor signals ----------------------------------------- */
@@ -1814,7 +1883,10 @@ meta_layout_manager_resize (MetaLayoutManager *self,
     {
       if (!layout_tree_resize (ws->tree, lw, dir, pixels))
         return FALSE;
+      /* Held-key resize steps follow the keyboard directly */
+      self->anim_suppress++;
       arrange_workspace (self, lw->monitor, lw->workspace);
+      self->anim_suppress--;
       return TRUE;
     }
 
