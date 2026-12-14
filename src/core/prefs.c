@@ -1148,10 +1148,33 @@ meta_prefs_get_mouse_button_mods  (void)
   return mouse_button_mods;
 }
 
+static gboolean focus_mode_overridden = FALSE;
+static GDesktopFocusMode focus_mode_override;
+static gboolean raise_on_click_overridden = FALSE;
+static gboolean raise_on_click_override;
+
 GDesktopFocusMode
 meta_prefs_get_focus_mode (void)
 {
-  return focus_mode;
+  return focus_mode_overridden ? focus_mode_override : focus_mode;
+}
+
+/* Overrides (not persisted to GSettings) used by plugins that carry their
+ * own configuration. */
+void
+meta_prefs_override_focus_mode (GDesktopFocusMode mode)
+{
+  focus_mode_overridden = TRUE;
+  focus_mode_override = mode;
+  queue_changed (META_PREF_FOCUS_MODE);
+}
+
+void
+meta_prefs_override_raise_on_click (gboolean raise)
+{
+  raise_on_click_overridden = TRUE;
+  raise_on_click_override = raise;
+  queue_changed (META_PREF_RAISE_ON_CLICK);
 }
 
 GDesktopFocusNewWindows
@@ -1175,7 +1198,7 @@ meta_prefs_get_attach_modal_dialogs (void)
 gboolean
 meta_prefs_get_raise_on_click (void)
 {
-  return raise_on_click;
+  return raise_on_click_overridden ? raise_on_click_override : raise_on_click;
 }
 
 gboolean

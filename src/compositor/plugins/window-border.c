@@ -21,6 +21,7 @@
 #include <json-glib/json-glib.h>
 #include <stdio.h>
 
+#include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/xdg-decoration.h"
 #include "meta/window.h"
 
@@ -47,8 +48,8 @@ static const char *border_glsl =
   "float d_out = border_sd_round_box (p, half_size, rad);\n"
   "float d_in = border_sd_round_box (p, half_size - vec2 (thick),\n"
   "                                  max (rad - thick, 0.0));\n"
-  "float outer_cov = 1.0 - smoothstep (-1.0, 0.0, d_out);\n"
-  "float inner_cov = 1.0 - smoothstep (-1.0, 0.0, d_in);\n"
+  "float outer_cov = clamp (0.5 - d_out, 0.0, 1.0);\n"
+  "float inner_cov = clamp (0.5 - d_in, 0.0, 1.0);\n"
   "cogl_texel = src * inner_cov + border_color * (outer_cov - inner_cov);\n";
 
 /* ---- effect ---- */
@@ -73,16 +74,18 @@ struct _MetaBorderEffect
 G_DEFINE_FINAL_TYPE (MetaBorderEffect, meta_border_effect,
                      CLUTTER_TYPE_OFFSCREEN_EFFECT)
 
-static CoglPipeline *
-meta_border_effect_create_pipeline (ClutterOffscreenEffect *offscreen_effect,
-                                    CoglTexture            *texture)
+/* Uniforms depend on focus/frame state, so refresh them on every paint:
+ * create_pipeline only runs when the offscreen buffer is reallocated. */
+static void
+update_uniforms (ClutterOffscreenEffect *offscreen_effect,
+                 CoglTexture            *texture)
 {
   MetaBorderEffect *effect = META_BORDER_EFFECT (offscreen_effect);
   ClutterActor *actor =
     clutter_actor_meta_get_actor (CLUTTER_ACTOR_META (effect));
   MetaWindow *window;
   MtkRectangle frame_rect, buffer_rect;
-  float tex_w, tex_h, scale;
+  float tex_w, tex_h, scale, off_x, off_y;
   const float *rgba;
   float tex_size[2], frame[4], params[2], color[4];
 
@@ -95,13 +98,30 @@ meta_border_effect_create_pipeline (ClutterOffscreenEffect *offscreen_effect,
 
   tex_w = cogl_texture_get_width (texture);
   tex_h = cogl_texture_get_height (texture);
-  /* The texture covers the buffer rect; derive the px-per-logical-px. */
-  scale = buffer_rect.width > 0 ? tex_w / buffer_rect.width : 1.0f;
+  /* The offscreen texture is padded by a few px (see
+   * _clutter_actor_box_enlarge_for_effects), so tex_w / buffer width is not
+   * the scale. The texture origin is the actor origin; use the real scale. */
+  scale = ceilf (clutter_actor_get_resource_scale (actor));
+
+  /* Clutter pads the offscreen box (see
+   * _clutter_actor_box_enlarge_for_effects): the texture origin sits at
+   * (x2 - width - 3) logical px relative to the actor, i.e. -2px for integer
+   * sizes. Account for it so the ring lands on the window edge. */
+  {
+    ClutterActorBox ab;
+    float w, h;
+
+    clutter_actor_get_allocation_box (actor, &ab);
+    w = ab.x2 - ab.x1;
+    h = ab.y2 - ab.y1;
+    off_x = (float) (int) (ceilf (w + 0.75f) - nearbyintf (w) - 3.0f);
+    off_y = (float) (int) (ceilf (h + 0.75f) - nearbyintf (h) - 3.0f);
+  }
 
   tex_size[0] = tex_w;
   tex_size[1] = tex_h;
-  frame[0] = (frame_rect.x - buffer_rect.x) * scale;
-  frame[1] = (frame_rect.y - buffer_rect.y) * scale;
+  frame[0] = (frame_rect.x - buffer_rect.x - off_x) * scale;
+  frame[1] = (frame_rect.y - buffer_rect.y - off_y) * scale;
   frame[2] = frame_rect.width * scale;
   frame[3] = frame_rect.height * scale;
   params[0] = effect->style.thickness * scale;
@@ -124,8 +144,33 @@ meta_border_effect_create_pipeline (ClutterOffscreenEffect *offscreen_effect,
                                    4, 1, color);
 
 out:
+  return;
+}
+
+static CoglPipeline *
+meta_border_effect_create_pipeline (ClutterOffscreenEffect *offscreen_effect,
+                                    CoglTexture            *texture)
+{
+  MetaBorderEffect *effect = META_BORDER_EFFECT (offscreen_effect);
+
+  update_uniforms (offscreen_effect, texture);
   cogl_pipeline_set_layer_texture (effect->pipeline, 0, texture);
   return g_object_ref (effect->pipeline);
+}
+
+static void
+meta_border_effect_paint_target (ClutterOffscreenEffect *offscreen_effect,
+                                 ClutterPaintNode       *node,
+                                 ClutterPaintContext    *paint_context)
+{
+  CoglTexture *texture = clutter_offscreen_effect_get_texture (offscreen_effect);
+  ClutterOffscreenEffectClass *parent_class =
+    CLUTTER_OFFSCREEN_EFFECT_CLASS (meta_border_effect_parent_class);
+
+  if (texture)
+    update_uniforms (offscreen_effect, texture);
+
+  parent_class->paint_target (offscreen_effect, node, paint_context);
 }
 
 static void
@@ -147,6 +192,7 @@ meta_border_effect_class_init (MetaBorderEffectClass *klass)
 
   object_class->dispose = meta_border_effect_dispose;
   offscreen_class->create_pipeline = meta_border_effect_create_pipeline;
+  offscreen_class->paint_target = meta_border_effect_paint_target;
 }
 
 static void
@@ -238,6 +284,236 @@ set_style_data (MetaWindowActor       *window_actor,
                            g_memdup2 (style, sizeof (*style)), g_free);
 }
 
+/* ---- resize handles ----
+ *
+ * Reactive, transparent actors laid over the border ring (edges and
+ * corners). They are picked instead of the client surface, so a press on the
+ * ring starts a resize grab and the client never sees it. */
+
+#define DOUBLE_CLICK_MS 400
+
+enum { H_NW, H_N, H_NE, H_W, H_E, H_SW, H_S, H_SE, H_MOVE, N_HANDLES };
+
+static const MetaGrabOp handle_ops[N_HANDLES] = {
+  META_GRAB_OP_RESIZING_NW, META_GRAB_OP_RESIZING_N, META_GRAB_OP_RESIZING_NE,
+  META_GRAB_OP_RESIZING_W,  META_GRAB_OP_RESIZING_E,
+  META_GRAB_OP_RESIZING_SW, META_GRAB_OP_RESIZING_S, META_GRAB_OP_RESIZING_SE,
+  META_GRAB_OP_MOVING,
+};
+
+typedef struct
+{
+  ClutterActor *handle[N_HANDLES];
+} HandleSet;
+
+static GQuark
+handles_quark (void)
+{
+  return g_quark_from_static_string ("-meta-window-border-handles");
+}
+
+static void
+handle_set_free (HandleSet *set)
+{
+  int i;
+
+  for (i = 0; i < N_HANDLES; i++)
+    {
+      if (set->handle[i])
+        clutter_actor_destroy (set->handle[i]);
+    }
+  g_free (set);
+}
+
+static gboolean
+on_handle_button_press (ClutterActor       *handle,
+                        const ClutterEvent *event,
+                        MetaWindowActor    *window_actor)
+{
+  MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
+  ClutterBackend *backend = clutter_get_default_backend ();
+  ClutterStage *stage = CLUTTER_STAGE (clutter_actor_get_stage (handle));
+  ClutterSprite *sprite;
+  MetaGrabOp op;
+
+  if (clutter_event_get_button (event) != 1 || !stage)
+    return CLUTTER_EVENT_PROPAGATE;
+
+  op = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (handle), "grab-op"));
+  if (op == META_GRAB_OP_MOVING ? !meta_window_allows_move (window)
+                                : !meta_window_allows_resize (window))
+    return CLUTTER_EVENT_PROPAGATE;
+  sprite = clutter_backend_get_sprite (backend, stage, event);
+
+  if (op == META_GRAB_OP_MOVING)
+    {
+      /* Clutter has no click count: detect a double press ourselves. */
+      guint32 time = clutter_event_get_time (event);
+      float x, y;
+      guint32 last_time = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (handle),
+                                                               "last-time"));
+      float last_x = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (handle),
+                                                         "last-x"));
+      float last_y = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (handle),
+                                                         "last-y"));
+
+      clutter_event_get_coords (event, &x, &y);
+
+      if (meta_window_behavior_maximize_on_double_click () &&
+          last_time != 0 && time - last_time <= DOUBLE_CLICK_MS &&
+          fabsf (x - last_x) <= 5.0f && fabsf (y - last_y) <= 5.0f)
+        {
+          g_object_set_data (G_OBJECT (handle), "last-time", NULL);
+
+          if (meta_window_is_maximized (window))
+            meta_window_unmaximize (window);
+          else if (meta_window_can_maximize (window))
+            meta_window_maximize (window);
+          else
+            return CLUTTER_EVENT_PROPAGATE;
+
+          return CLUTTER_EVENT_STOP;
+        }
+
+      g_object_set_data (G_OBJECT (handle), "last-time",
+                         GUINT_TO_POINTER (time ? time : 1));
+      g_object_set_data (G_OBJECT (handle), "last-x",
+                         GINT_TO_POINTER ((int) x));
+      g_object_set_data (G_OBJECT (handle), "last-y",
+                         GINT_TO_POINTER ((int) y));
+    }
+
+  meta_window_raise (window);
+  if (meta_window_begin_grab_op (window, op, sprite,
+                                 clutter_event_get_time (event), NULL))
+    return CLUTTER_EVENT_STOP;
+
+  return CLUTTER_EVENT_PROPAGATE;
+}
+
+static void
+layout_handles (MetaWindowActor       *window_actor,
+                const MetaBorderStyle *style)
+{
+  HandleSet *set = g_object_get_qdata (G_OBJECT (window_actor),
+                                       handles_quark ());
+  MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
+  MtkRectangle frame, buffer;
+  float g, c, x, y, w, h;
+  float xs[3], ws[3], ys[3], hs[3];
+  int i;
+
+  if (!set)
+    return;
+
+  meta_window_get_frame_rect (window, &frame);
+  meta_window_get_buffer_rect (window, &buffer);
+
+  x = frame.x - buffer.x;
+  y = frame.y - buffer.y;
+  w = frame.width;
+  h = frame.height;
+
+  g = MAX (ceilf (style->thickness), 6.0f);
+  c = MIN (2.0f * g, MIN (w, h) / 2.0f);
+  g = MIN (g, c);
+
+  /* columns: left, middle, right; rows: top, middle, bottom */
+  xs[0] = x;          ws[0] = c;
+  xs[1] = x + c;      ws[1] = MAX (w - 2 * c, 0);
+  xs[2] = x + w - c;  ws[2] = c;
+  ys[0] = y;          hs[0] = c;
+  ys[1] = y + c;      hs[1] = MAX (h - 2 * c, 0);
+  ys[2] = y + h - c;  hs[2] = c;
+
+  for (i = 0; i < N_HANDLES; i++)
+    {
+      int col, row;
+      float hx, hy, hw, hh;
+
+      switch (i)
+        {
+        case H_NW: col = 0; row = 0; break;
+        case H_N:  col = 1; row = 0; break;
+        case H_NE: col = 2; row = 0; break;
+        case H_W:  col = 0; row = 1; break;
+        case H_E:  col = 2; row = 1; break;
+        case H_SW: col = 0; row = 2; break;
+        case H_S:  col = 1; row = 2; break;
+        case H_MOVE: col = 1; row = 0; break;
+        default:   col = 2; row = 2; break;
+        }
+
+      hx = xs[col]; hy = ys[row]; hw = ws[col]; hh = hs[row];
+
+      /* Edge handles are only as thick as the grab zone; corners are
+       * square. */
+      if (i == H_MOVE)
+        {
+          /* Drag strip directly below the top resize edge. */
+          hy = y + g;
+          hh = MIN (style->drag_height, MAX (h - 2 * g, 0));
+          clutter_actor_set_reactive (set->handle[i], hh > 0);
+        }
+      else if (i == H_N || i == H_S)
+        {
+          hh = g;
+          if (i == H_S)
+            hy = y + h - g;
+        }
+      else if (i == H_W || i == H_E)
+        {
+          hw = g;
+          if (i == H_E)
+            hx = x + w - g;
+        }
+
+      clutter_actor_set_position (set->handle[i], hx, hy);
+      clutter_actor_set_size (set->handle[i], hw, hh);
+    }
+}
+
+static void
+ensure_handles (MetaWindowActor       *window_actor,
+                const MetaBorderStyle *style)
+{
+  HandleSet *set = g_object_get_qdata (G_OBJECT (window_actor),
+                                       handles_quark ());
+  int i;
+
+  if (!set)
+    {
+      set = g_new0 (HandleSet, 1);
+      for (i = 0; i < N_HANDLES; i++)
+        {
+          ClutterActor *handle = clutter_actor_new ();
+
+          clutter_actor_set_reactive (handle, TRUE);
+          g_object_set_data (G_OBJECT (handle), "grab-op",
+                             GUINT_TO_POINTER (handle_ops[i]));
+          g_signal_connect (handle, "button-press-event",
+                            G_CALLBACK (on_handle_button_press),
+                            window_actor);
+          clutter_actor_add_child (CLUTTER_ACTOR (window_actor), handle);
+          set->handle[i] = handle;
+          /* Destroyed with the parent; forget the pointer then. */
+          g_signal_connect (handle, "destroy",
+                            G_CALLBACK (g_nullify_pointer),
+                            &set->handle[i]);
+        }
+      g_object_set_qdata_full (G_OBJECT (window_actor), handles_quark (), set,
+                               (GDestroyNotify) handle_set_free);
+    }
+
+  layout_handles (window_actor, style);
+}
+
+static void
+remove_handles (MetaWindowActor *window_actor)
+{
+  g_object_set_qdata (G_OBJECT (window_actor), handles_quark (), NULL);
+}
+
 static void
 sync_effect (MetaWindowActor *window_actor)
 {
@@ -261,10 +537,17 @@ sync_effect (MetaWindowActor *window_actor)
         }
       META_BORDER_EFFECT (effect)->style = *style;
       clutter_effect_queue_repaint (effect);
+
+      if (style->resize_handles)
+        ensure_handles (window_actor, style);
+      else
+        remove_handles (window_actor);
     }
-  else if (effect)
+  else
     {
-      clutter_actor_remove_effect (actor, effect);
+      if (effect)
+        clutter_actor_remove_effect (actor, effect);
+      remove_handles (window_actor);
     }
 }
 
@@ -310,6 +593,7 @@ meta_window_border_detach (MetaWindowActor *window_actor)
 
   if (effect)
     clutter_actor_remove_effect (actor, effect);
+  remove_handles (window_actor);
   /* Style data stays; handlers become no-ops via sync on a detached style. */
   if (get_style_data (window_actor))
     get_style_data (window_actor)->thickness = 0.0f;
@@ -350,7 +634,8 @@ apply_option (MetaBorderStyle *style,
   char *end = NULL;
   double d;
 
-  if (g_str_equal (key, "thickness") || g_str_equal (key, "radius"))
+  if (g_str_equal (key, "thickness") || g_str_equal (key, "radius") ||
+      g_str_equal (key, "drag_height"))
     {
       d = g_ascii_strtod (value, &end);
       if (*value == '\0' || *end != '\0' || !isfinite (d) || d < 0 ||
@@ -358,6 +643,8 @@ apply_option (MetaBorderStyle *style,
         return FALSE;
       if (g_str_equal (key, "thickness"))
         style->thickness = (float) d;
+      else if (g_str_equal (key, "drag_height"))
+        style->drag_height = (float) d;
       else
         style->radius = (float) d;
       return TRUE;
@@ -366,6 +653,16 @@ apply_option (MetaBorderStyle *style,
     return parse_color (value, style->color);
   else if (g_str_equal (key, "color_unfocused"))
     return parse_color (value, style->color_unfocused);
+  else if (g_str_equal (key, "resize_handles"))
+    {
+      if (g_str_equal (value, "true") || g_str_equal (value, "1"))
+        style->resize_handles = TRUE;
+      else if (g_str_equal (value, "false") || g_str_equal (value, "0"))
+        style->resize_handles = FALSE;
+      else
+        return FALSE;
+      return TRUE;
+    }
   else if (g_str_equal (key, "scope"))
     {
       if (g_str_equal (value, "ssd"))
@@ -434,6 +731,8 @@ load_from_config_file (MetaBorderStyle *style)
 
           if (type == G_TYPE_STRING)
             value = g_strdup (json_node_get_string (node));
+          else if (type == G_TYPE_BOOLEAN)
+            value = g_strdup (json_node_get_boolean (node) ? "true" : "false");
           else if (type == G_TYPE_DOUBLE || type == G_TYPE_INT64)
             {
               char buf[G_ASCII_DTOSTR_BUF_SIZE];
@@ -463,6 +762,8 @@ meta_border_style_load (MetaBorderStyle *style)
     .color = { 0x88 / 255.0f, 0xc0 / 255.0f, 0xd0 / 255.0f, 1.0f },
     .color_unfocused = { 0x4c / 255.0f, 0x56 / 255.0f, 0x6a / 255.0f, 1.0f },
     .scope = META_BORDER_SCOPE_ALL,
+    .resize_handles = TRUE,
+    .drag_height = 10.0f,
   };
 
   load_from_config_file (style);

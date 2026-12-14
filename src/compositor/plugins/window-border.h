@@ -25,6 +25,8 @@ typedef struct _MetaBorderStyle
   float color[4];         /* focused, non-premultiplied RGBA */
   float color_unfocused[4];
   MetaBorderScope scope;
+  float drag_height;       /* move strip under the top edge; 0 disables */
+  gboolean resize_handles; /* edge/corner resize grabs over the ring */
 } MetaBorderStyle;
 
 /* Style from defaults, ~/.config/mutterland/config.json and MUTTER_BORDER. */

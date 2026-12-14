@@ -204,3 +204,9 @@ Verified (headless, `--virtual-monitor`, `foot` as client, `WAYLAND_DEBUG=client
   Precedence: defaults < config file < `MUTTER_BORDER` env. Read once at plugin start (no live reload yet). Invalid keys/values are warned and ignored. Adds a `json-glib` dependency to the default plugin.
 - The decoration policy (`MUTTER_XDG_DECORATION`) is still env-only.
 - FBO cost accepted for v1.
+
+## 12. Interaction, rendering notes and extra config
+- **Offscreen padding:** `ClutterOffscreenEffect` pads its texture (`_clutter_actor_box_enlarge_for_effects`): width +3px with the origin at `-2px` for integer sizes. The shader offsets the ring by that and uses the real resource scale (not texture width / buffer width); uniforms are refreshed in `paint_target` (`create_pipeline` only runs on FBO realloc). Outer edge coverage is `clamp(0.5 - d, 0, 1)` so straight edges are fully opaque.
+- **Handles:** 8 transparent reactive actors over the ring (edges `max(thickness, 6)` px, corners 2x) start resize grabs via `meta_window_begin_grab_op`; a `drag_height` strip (default 10px) under the top edge starts a move; double-click on it toggles maximize (own 400ms/5px detection). No resize cursor yet (no plugin-level API).
+- **Config** (`~/.config/mutterland/config.json`): `"border"` object accepts `thickness, radius, color, color_unfocused, scope, resize_handles, drag_height`; top-level keys `focus_follows_mouse`, `focus_mode` (click|sloppy|mouse), `raise_on_click`, `maximize_on_double_click`. Unset keys keep GSettings behaviour.
+- **Core changes:** `meta_wayland_xdg_toplevel_resource_get_surface()`, `meta_prefs_override_focus_mode()`, `meta_prefs_override_raise_on_click()` (not persisted to GSettings).

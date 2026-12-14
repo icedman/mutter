@@ -39,6 +39,7 @@
 #include "meta/window.h"
 
 #include "compositor/plugins/layer-shell.h"
+#include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/window-border.h"
 #include "compositor/plugins/xdg-decoration.h"
 
@@ -521,6 +522,7 @@ start (MetaPlugin *plugin)
   self->priv->layer_shell = meta_layer_shell_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
   meta_border_style_load (&self->priv->border_style);
+  meta_window_behavior_load ();
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }

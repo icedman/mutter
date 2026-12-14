@@ -132,6 +132,12 @@ META_EXPORT
 GDesktopFocusMode           meta_prefs_get_focus_mode         (void);
 
 META_EXPORT
+void                        meta_prefs_override_focus_mode    (GDesktopFocusMode mode);
+
+META_EXPORT
+void                        meta_prefs_override_raise_on_click (gboolean raise);
+
+META_EXPORT
 GDesktopFocusNewWindows     meta_prefs_get_focus_new_windows  (void);
 
 META_EXPORT
