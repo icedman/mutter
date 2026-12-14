@@ -63,6 +63,15 @@ gboolean meta_layout_manager_move_window_to_workspace_step (MetaLayoutManager *m
 gboolean meta_layout_manager_set_wrap (MetaLayoutManager *manager,
                                        gboolean           wrap);
 
+/* Interactive slide between workspaces on the focused monitor (touchpad
+ * swipe). offset > 0 reveals the previous workspace. direction: -1 previous,
+ * 1 next, 0 cancel. */
+gboolean meta_layout_manager_grab_begin  (MetaLayoutManager *manager);
+void     meta_layout_manager_grab_update (MetaLayoutManager *manager,
+                                          float              offset);
+void     meta_layout_manager_grab_end    (MetaLayoutManager *manager,
+                                          int                direction);
+
 /* Usable area of a monitor (monitor rectangle minus struts / panels). */
 gboolean meta_layout_manager_get_work_area (MetaLayoutManager *manager,
                                             int                monitor,

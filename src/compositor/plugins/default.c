@@ -627,10 +627,9 @@ meta_default_plugin_grab_begin (MetaPlugin *plugin)
   int width, height, i;
   GList *l;
 
-  /* Virtual-workspace switching has no gesture animation yet (the grab below
-   * animates Mutter workspaces, which the layout system doesn't use). */
+  /* Virtual workspaces slide on their own. */
   if (priv->layout)
-    return FALSE;
+    return meta_layout_manager_grab_begin (priv->layout);
 
   if (priv->grab_active || priv->tml_switch_workspace1)
     return FALSE;
@@ -707,6 +706,12 @@ meta_default_plugin_grab_update (MetaPlugin *plugin,
   int n = meta_workspace_manager_get_n_workspaces (wm);
   int width, height, i;
 
+  if (priv->layout)
+    {
+      meta_layout_manager_grab_update (priv->layout, offset);
+      return;
+    }
+
   if (!priv->grab_active || priv->tml_grab[1])
     return;
 
@@ -730,6 +735,12 @@ meta_default_plugin_grab_end (MetaPlugin *plugin,
   MetaDisplay *display = meta_plugin_get_display (plugin);
   MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
   MetaWorkspace *target = NULL;
+
+  if (priv->layout)
+    {
+      meta_layout_manager_grab_end (priv->layout, direction);
+      return;
+    }
 
   if (!priv->grab_active || priv->tml_grab[1])
     return;

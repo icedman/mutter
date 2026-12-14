@@ -12,12 +12,16 @@
 #include "compositor/plugins/layout-manager.h"
 
 #include <json-glib/json-glib.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/plugin-config.h"
+#include "clutter/clutter.h"
+#include "meta/compositor.h"
 #include "meta/display.h"
+#include "meta/meta-window-actor.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
 #include "meta/meta-monitor-manager.h"
@@ -61,6 +65,24 @@ struct _LWin
   gulong size_id;
 };
 
+#define GRAB_PANELS 3
+
+/* Interactive / animated slide between the virtual workspaces of one monitor:
+ * clones of the windows of the previous, current and next workspace live in
+ * three panels, one monitor-width apart, inside a clipped container. */
+typedef struct
+{
+  gboolean active;
+  int monitor;
+  MtkRectangle rect;
+  ClutterActor *clip;
+  ClutterActor *panels[GRAB_PANELS];
+  GList *hidden;            /* real actors hidden while their clones show */
+  float offset;
+  int target;               /* workspace to switch to when the slide ends */
+  gboolean running;         /* the commit/cancel animation is in progress */
+} LGrab;
+
 struct _MetaLayoutManager
 {
   MetaPlugin *plugin;
@@ -73,6 +95,8 @@ struct _MetaLayoutManager
 
   GPtrArray *monitors;       /* LMonitor* */
   GHashTable *windows;       /* MetaWindow* -> LWin* */
+
+  LGrab grab;
 
   gulong focus_id;
   gulong entered_monitor_id;
@@ -493,14 +517,8 @@ on_monitors_changed (MetaMonitorManager *manager,
   rebuild_monitors (self);
 }
 
-/* --- commands ---------------------------------------------------------- */
 
-gboolean
-meta_layout_manager_workspace (MetaLayoutManager *self,
-                               int                index)
-{
-  return switch_workspace (self, focused_monitor (self), index);
-}
+/* --- slide animation --------------------------------------------------- */
 
 static gboolean
 resolve_step (MetaLayoutManager *self,
@@ -528,6 +546,220 @@ resolve_step (MetaLayoutManager *self,
   return TRUE;
 }
 
+static void
+grab_release (MetaLayoutManager *self)
+{
+  LGrab *g = &self->grab;
+  GList *l;
+
+  if (!g->active)
+    return;
+
+  for (l = g->hidden; l; l = l->next)
+    {
+      MetaWindowActor *actor = l->data;
+      LWin *lw = g_hash_table_lookup (self->windows,
+                                      meta_window_actor_get_meta_window (actor));
+
+      if (lw && !lw->hidden_by_layout && !window_is_minimized (lw->window))
+        clutter_actor_show (CLUTTER_ACTOR (actor));
+      g_object_remove_weak_pointer (G_OBJECT (actor), (gpointer *) &l->data);
+    }
+  g_list_free (g->hidden);
+
+  g_clear_pointer (&g->clip, clutter_actor_destroy);
+  memset (g, 0, sizeof (*g));
+}
+
+static void
+on_slide_stopped (ClutterTimeline   *timeline,
+                  gboolean           is_finished,
+                  MetaLayoutManager *self)
+{
+  int monitor = self->grab.monitor;
+  int target = self->grab.target;
+
+  /* Switch the real windows first, then drop the overlay in the same main
+   * loop iteration so nothing flashes. */
+  if (target >= 0)
+    switch_workspace (self, monitor, target);
+  grab_release (self);
+}
+
+static void
+slide_run (MetaLayoutManager *self,
+           int                target)
+{
+  LGrab *g = &self->grab;
+  LMonitor *mon = get_monitor (self, g->monitor);
+  int direction = 0, i;
+  float width = g->rect.width, final_offset, remaining;
+  unsigned int duration;
+  ClutterTransition *transition = NULL;
+
+  if (target >= 0)
+    {
+      /* Which side does the target lie on? (wrap makes this non-numeric) */
+      int n = mon->workspaces->len, d = target - mon->active;
+
+      if (d == 1 || d == -(n - 1))
+        direction = 1;
+      else if (d == -1 || d == n - 1)
+        direction = -1;
+    }
+
+  g->target = direction != 0 ? target : -1;
+  final_offset = -direction * width;
+  remaining = fabsf (final_offset - g->offset) / width;
+  duration = CLAMP ((unsigned int) (remaining * 250), 100, 350);
+  g->running = TRUE;
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    {
+      ClutterActor *panel = g->panels[i];
+      ClutterTransition *t;
+
+      clutter_actor_save_easing_state (panel);
+      clutter_actor_set_easing_mode (panel, CLUTTER_EASE_OUT_QUAD);
+      clutter_actor_set_easing_duration (panel, duration);
+      clutter_actor_set_translation (panel, (i - 1) * width + final_offset, 0, 0);
+      t = clutter_actor_get_transition (panel, "translation-x");
+      clutter_actor_restore_easing_state (panel);
+
+      if (i == 1)
+        transition = t;
+    }
+
+  if (transition)
+    g_signal_connect (CLUTTER_TIMELINE (transition), "stopped",
+                      G_CALLBACK (on_slide_stopped), self);
+  else
+    on_slide_stopped (NULL, TRUE, self);
+}
+
+gboolean
+meta_layout_manager_grab_begin (MetaLayoutManager *self)
+{
+  LGrab *g = &self->grab;
+  MetaCompositor *compositor = meta_display_get_compositor (self->display);
+  ClutterActor *stage = CLUTTER_ACTOR (meta_compositor_get_stage (compositor));
+  int monitor = focused_monitor (self);
+  LMonitor *mon = get_monitor (self, monitor);
+  int target_ws[GRAB_PANELS];
+  int step, i;
+  GList *l;
+
+  if (!mon || g->active)
+    return FALSE;
+
+  memset (g, 0, sizeof (*g));
+  g->active = TRUE;
+  g->monitor = monitor;
+  g->target = -1;
+  meta_display_get_monitor_geometry (self->display, monitor, &g->rect);
+
+  g->clip = clutter_actor_new ();
+  clutter_actor_set_position (g->clip, g->rect.x, g->rect.y);
+  clutter_actor_set_size (g->clip, g->rect.width, g->rect.height);
+  clutter_actor_set_clip_to_allocation (g->clip, TRUE);
+  clutter_actor_add_child (stage, g->clip);
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    {
+      step = i - 1;
+      target_ws[i] = -1;
+      if (step == 0)
+        target_ws[i] = mon->active;
+      else
+        resolve_step (self, monitor, step, &target_ws[i]);
+
+      g->panels[i] = clutter_actor_new ();
+      clutter_actor_set_size (g->panels[i], g->rect.width, g->rect.height);
+      clutter_actor_set_translation (g->panels[i], step * (float) g->rect.width, 0, 0);
+      clutter_actor_add_child (g->clip, g->panels[i]);
+    }
+
+  /* Bottom to top, so clones keep the stacking order. */
+  for (l = meta_compositor_get_window_actors (compositor); l; l = l->next)
+    {
+      MetaWindowActor *actor = l->data;
+      LWin *lw = g_hash_table_lookup (self->windows,
+                                      meta_window_actor_get_meta_window (actor));
+      float x, y;
+
+      if (!lw || lw->monitor != monitor || lw->user_minimized)
+        continue;
+
+      for (i = 0; i < GRAB_PANELS; i++)
+        {
+          ClutterActor *clone;
+
+          if (target_ws[i] != lw->workspace)
+            continue;
+
+          clone = clutter_clone_new (CLUTTER_ACTOR (actor));
+          clutter_actor_get_position (CLUTTER_ACTOR (actor), &x, &y);
+          clutter_actor_set_position (clone, x - g->rect.x, y - g->rect.y);
+          clutter_actor_add_child (g->panels[i], clone);
+
+          if (i == 1 && clutter_actor_is_visible (CLUTTER_ACTOR (actor)))
+            {
+              clutter_actor_hide (CLUTTER_ACTOR (actor));
+              g->hidden = g_list_prepend (g->hidden, actor);
+              g_object_add_weak_pointer (G_OBJECT (actor),
+                                         (gpointer *) &g->hidden->data);
+            }
+        }
+    }
+
+  return TRUE;
+}
+
+void
+meta_layout_manager_grab_update (MetaLayoutManager *self,
+                                 float              offset)
+{
+  LGrab *g = &self->grab;
+  int target, i;
+
+  if (!g->active || g->running)
+    return;
+
+  /* Rubber band where there is no workspace to go to. */
+  if (!resolve_step (self, g->monitor, offset > 0 ? -1 : 1, &target))
+    offset *= 0.25f;
+
+  g->offset = offset;
+  for (i = 0; i < GRAB_PANELS; i++)
+    clutter_actor_set_translation (g->panels[i],
+                                   (i - 1) * (float) g->rect.width + offset, 0, 0);
+}
+
+void
+meta_layout_manager_grab_end (MetaLayoutManager *self,
+                              int                direction)
+{
+  LGrab *g = &self->grab;
+  int target = -1;
+
+  if (!g->active || g->running)
+    return;
+
+  if (direction != 0)
+    resolve_step (self, g->monitor, direction, &target);
+
+  slide_run (self, target);
+}
+
+/* --- commands ---------------------------------------------------------- */
+
+gboolean
+meta_layout_manager_workspace (MetaLayoutManager *self,
+                               int                index)
+{
+  return switch_workspace (self, focused_monitor (self), index);
+}
+
 gboolean
 meta_layout_manager_workspace_step (MetaLayoutManager *self,
                                     int                step)
@@ -535,8 +767,29 @@ meta_layout_manager_workspace_step (MetaLayoutManager *self,
   int monitor = focused_monitor (self);
   int target;
 
-  return resolve_step (self, monitor, step, &target) &&
-         switch_workspace (self, monitor, target);
+  if (!resolve_step (self, monitor, step, &target))
+    return FALSE;
+
+  /* A slide in progress is cut short. */
+  if (self->grab.active)
+    {
+      int pending = self->grab.target;
+
+      grab_release (self);
+      if (pending >= 0)
+        switch_workspace (self, monitor, pending);
+      if (!resolve_step (self, monitor, step, &target))
+        return FALSE;
+    }
+
+  if ((step == 1 || step == -1) && !g_getenv ("MUTTER_DEBUG_DISABLE_ANIMATIONS") &&
+      meta_layout_manager_grab_begin (self))
+    {
+      meta_layout_manager_grab_end (self, step);
+      return TRUE;
+    }
+
+  return switch_workspace (self, monitor, target);
 }
 
 gboolean
@@ -801,6 +1054,7 @@ meta_layout_manager_free (MetaLayoutManager *self)
   if (default_manager == self)
     default_manager = NULL;
 
+  grab_release (self);
   g_clear_signal_handler (&self->focus_id, self->display);
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);
