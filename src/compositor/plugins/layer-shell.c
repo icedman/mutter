@@ -26,7 +26,9 @@
 #include "meta/meta-monitor.h"
 #include "meta/meta-wayland-compositor.h"
 #include "meta/window.h"
+#include "wayland/meta-wayland-client-private.h"
 #include "wayland/meta-wayland-external-shell-role.h"
+#include "wayland/meta-wayland-filter-manager.h"
 #include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-window-configuration.h"
@@ -74,6 +76,7 @@ struct _MetaLayerShell
   MetaMonitorManager *monitor_manager;
   gulong monitors_changed_id;
   gulong focus_window_id;
+  int policy;
   gboolean updating_focus;
 };
 
@@ -1430,13 +1433,63 @@ bind_layer_shell (struct wl_client *client,
                                   NULL);
 }
 
+/*
+ * Exposure policy, selected with the MUTTER_LAYER_SHELL environment variable:
+ *  - unset or "1": every client sees zwlr_layer_shell_v1 (development default)
+ *  - "restricted": only clients that were granted the layer-shell capability
+ *    (compositor-launched clients) see it
+ *  - "0": the global is not advertised at all
+ */
+typedef enum
+{
+  LAYER_SHELL_POLICY_ALL,
+  LAYER_SHELL_POLICY_RESTRICTED,
+  LAYER_SHELL_POLICY_OFF,
+} LayerShellPolicy;
+
+static LayerShellPolicy
+get_policy (void)
+{
+  const char *value = g_getenv ("MUTTER_LAYER_SHELL");
+
+  if (!value || g_str_equal (value, "1"))
+    return LAYER_SHELL_POLICY_ALL;
+  if (g_str_equal (value, "restricted"))
+    return LAYER_SHELL_POLICY_RESTRICTED;
+  if (g_str_equal (value, "0"))
+    return LAYER_SHELL_POLICY_OFF;
+
+  g_warning ("Unknown MUTTER_LAYER_SHELL value '%s', "
+             "expected 0, 1 or restricted; disabling layer-shell", value);
+  return LAYER_SHELL_POLICY_OFF;
+}
+
+static MetaWaylandAccess
+layer_shell_filter (const struct wl_client *wl_client,
+                    const struct wl_global *global,
+                    gpointer                user_data)
+{
+  MetaWaylandClient *client = meta_get_wayland_client (wl_client);
+
+  if (!client ||
+      !meta_wayland_client_has_caps (client,
+                                     META_WAYLAND_CLIENT_CAPS_LAYER_SHELL))
+    return META_WAYLAND_ACCESS_DENIED;
+
+  return META_WAYLAND_ACCESS_ALLOWED;
+}
+
 MetaLayerShell *
 meta_layer_shell_new (MetaPlugin *plugin)
 {
   MetaLayerShell *shell;
   MetaContext *context;
 
+  if (get_policy () == LAYER_SHELL_POLICY_OFF)
+    return NULL;
+
   shell = g_new0 (MetaLayerShell, 1);
+  shell->policy = get_policy ();
   shell->plugin = plugin;
   shell->display = meta_plugin_get_display (plugin);
   context = meta_display_get_context (shell->display);
@@ -1463,6 +1516,11 @@ meta_layer_shell_new (MetaPlugin *plugin)
       g_free (shell);
       return NULL;
     }
+
+  if (shell->policy == LAYER_SHELL_POLICY_RESTRICTED)
+    meta_wayland_filter_manager_add_global (
+      meta_wayland_compositor_get_filter_manager (shell->compositor),
+      shell->global, layer_shell_filter, shell);
 
   shell->monitors_changed_id =
     g_signal_connect (shell->monitor_manager, "monitors-changed",
@@ -1492,6 +1550,10 @@ meta_layer_shell_free (MetaLayerShell *shell)
                           shell->rearrange_later_id);
       shell->rearrange_later_id = 0;
     }
+  if (shell->policy == LAYER_SHELL_POLICY_RESTRICTED && shell->global)
+    meta_wayland_filter_manager_remove_global (
+      meta_wayland_compositor_get_filter_manager (shell->compositor),
+      shell->global);
   g_clear_pointer (&shell->global, wl_global_destroy);
 
   for (l = shell->surfaces; l; l = l->next)

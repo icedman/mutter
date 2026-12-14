@@ -1294,6 +1294,15 @@ test_popup_already_parented (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/* The global isn't advertised to this client (policy off or restricted). */
+static int
+test_global_hidden (WaylandDisplay *display)
+{
+  g_assert_null (display->layer_shell);
+
+  return EXIT_SUCCESS;
+}
+
 #define KB(x) ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_##x
 #define LAYER(x) ZWLR_LAYER_SHELL_V1_LAYER_##x
 
@@ -1489,6 +1498,7 @@ static const struct
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },
   { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "global-hidden", test_global_hidden },
   { "popup-valid", test_popup_valid },
   { "popup-parent-unmapped", test_popup_parent_unmapped },
   { "popup-already-parented", test_popup_already_parented },

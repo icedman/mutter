@@ -811,6 +811,23 @@ Exit criteria:
 
 - Exposure policy is explicit and documented.
 
+Status (done):
+
+- Policy is selected by the `MUTTER_LAYER_SHELL` environment variable,
+  read when the plugin creates the layer shell:
+  - unset or `1`: global advertised to every client (default, dev branch)
+  - `restricted`: global registered with the Wayland filter manager and only
+    visible to clients with `META_WAYLAND_CLIENT_CAPS_LAYER_SHELL`
+  - `0`: global not created; `meta_layer_shell_new()` returns NULL
+  - any other value: warning, treated as `0`
+- Tests `policy-off` and `policy-restricted` recreate the shell under each
+  policy and check an ordinary client does not see the global.
+- Not covered: a positive test for a client holding the cap, since the test
+  harness does not launch clients with caps.
+- No sandbox/security-context detection exists in Mutter, so `restricted`
+  relies on compositor-launched clients being granted the cap. A portal
+  story is left for later.
+
 ---
 
 ### Phase 10 — Automated tests and compliance hardening

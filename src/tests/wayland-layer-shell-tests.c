@@ -41,6 +41,7 @@ typedef void (* LayerShellFreeFunc) (MetaLayerShell *shell);
 
 static MetaLayerShell *layer_shell;
 static LayerShellFreeFunc layer_shell_free;
+static LayerShellNewFunc layer_shell_new_func;
 
 static void
 on_before_tests (MetaContext *context)
@@ -63,6 +64,7 @@ on_before_tests (MetaContext *context)
   g_assert_true (g_module_symbol (module, "meta_layer_shell_free",
                                   (gpointer *) &layer_shell_free));
 
+  layer_shell_new_func = layer_shell_new;
   layer_shell =
     layer_shell_new (meta_plugin_manager_get_plugin (plugin_manager));
   g_assert_nonnull (layer_shell);
@@ -760,6 +762,45 @@ layer_shell_popup_already_parented (void)
   run_client_protocol_error ("popup-already-parented");
 }
 
+/* Recreates the shell under the given MUTTER_LAYER_SHELL policy and checks
+ * a client doesn't see the global. Passing NULL restores the default. */
+static void
+run_with_policy (const char *policy)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  MetaCompositor *compositor = meta_display_get_compositor (display);
+  MetaPluginManager *plugin_manager =
+    meta_compositor_get_plugin_manager (compositor);
+  MetaPlugin *plugin = meta_plugin_manager_get_plugin (plugin_manager);
+
+  layer_shell_free (layer_shell);
+  if (policy)
+    g_setenv ("MUTTER_LAYER_SHELL", policy, TRUE);
+  else
+    g_unsetenv ("MUTTER_LAYER_SHELL");
+  layer_shell = layer_shell_new_func (plugin);
+}
+
+static void
+layer_shell_policy_off (void)
+{
+  run_with_policy ("0");
+  g_assert_null (layer_shell);
+  run_client_ok ("global-hidden");
+  run_with_policy (NULL);
+  g_assert_nonnull (layer_shell);
+}
+
+static void
+layer_shell_policy_restricted (void)
+{
+  run_with_policy ("restricted");
+  g_assert_nonnull (layer_shell);
+  run_client_ok ("global-hidden");
+  run_with_policy (NULL);
+  g_assert_nonnull (layer_shell);
+}
+
 static void
 reload_monitors (void)
 {
@@ -946,6 +987,10 @@ init_tests (void)
                    layer_shell_popup_parent_unmapped);
   g_test_add_func ("/wayland/layer-shell/popup-already-parented",
                    layer_shell_popup_already_parented);
+  g_test_add_func ("/wayland/layer-shell/policy-off",
+                   layer_shell_policy_off);
+  g_test_add_func ("/wayland/layer-shell/policy-restricted",
+                   layer_shell_policy_restricted);
   g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",

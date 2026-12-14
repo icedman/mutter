@@ -34,6 +34,7 @@ typedef enum _MetaWaylandClientKind
 typedef enum _MetaWaylandClientCaps
 {
   META_WAYLAND_CLIENT_CAPS_X11_INTEROP = (1 << 0),
+  META_WAYLAND_CLIENT_CAPS_LAYER_SHELL = (1 << 1),
 } MetaWaylandClientCaps;
 
 META_EXPORT_TEST
