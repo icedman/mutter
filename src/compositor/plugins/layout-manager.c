@@ -100,6 +100,9 @@ typedef struct
   float offset;
   float base;               /* carried-over offset when re-grabbing a running slide */
   int direction;            /* -1/0/1: where the running slide is going */
+  int force_dir;            /* jump slides: side the target panel sits on */
+  int focus_dir;            /* -1, or LayoutDirection to enter the target workspace with */
+  int focus_cross;
   int target;               /* workspace to switch to when the slide ends */
   gboolean running;         /* the commit/cancel animation is in progress */
 } LGrab;
@@ -990,26 +993,49 @@ grab_release (MetaLayoutManager *self)
   memset (g, 0, sizeof (*g));
 }
 
+static void     activate_lwin    (MetaLayoutManager *self, LWin *lw);
+static LWin    *workspace_entry  (MetaLayoutManager *self, int monitor,
+                                  LWorkspace *ws, LayoutDirection dir, int cross_pos);
+
+/* Complete the running slide at once: switch the real windows (and focus the
+ * entry window of a focus spill), then drop the overlay. */
+static void
+grab_finish (MetaLayoutManager *self)
+{
+  LGrab *g = &self->grab;
+  int monitor = g->monitor, target = g->target;
+  int focus_dir = g->focus_dir, focus_cross = g->focus_cross;
+
+  if (!g->active)
+    return;
+
+  if (target >= 0 && switch_workspace (self, monitor, target) && focus_dir >= 0)
+    {
+      LMonitor *mon = get_monitor (self, monitor);
+      LWin *entry = workspace_entry (self, monitor,
+                                     g_ptr_array_index (mon->workspaces, target),
+                                     focus_dir, focus_cross);
+
+      if (entry)
+        activate_lwin (self, entry);
+    }
+  grab_release (self);
+}
+
 static void
 on_slide_done (ClutterActor *panel,
                gboolean      is_finished,
                gpointer      user_data)
 {
   MetaLayoutManager *self = user_data;
-  int monitor, target;
 
   /* Stale callback of a slide that was re-grabbed or released meanwhile */
   if (!self->grab.active || !self->grab.running)
     return;
 
-  monitor = self->grab.monitor;
-  target = self->grab.target;
-
   /* Switch the real windows first, then drop the overlay in the same main
    * loop iteration so nothing flashes. */
-  if (target >= 0)
-    switch_workspace (self, monitor, target);
-  grab_release (self);
+  grab_finish (self);
 }
 
 static void
@@ -1023,7 +1049,11 @@ slide_run (MetaLayoutManager *self,
   float width = g->rect.width, final_offset, remaining;
   unsigned int duration;
 
-  if (target >= 0)
+  if (target >= 0 && g->force_dir != 0)
+    {
+      direction = g->force_dir;
+    }
+  else if (target >= 0)
     {
       /* Which side does the target lie on? (wrap makes this non-numeric) */
       int n = mon->workspaces->len, d = target - mon->active;
@@ -1063,8 +1093,10 @@ slide_run (MetaLayoutManager *self,
     }
 }
 
-gboolean
-meta_layout_manager_grab_begin (MetaLayoutManager *self)
+static gboolean
+grab_begin_internal (MetaLayoutManager *self,
+                     int                jump_target,
+                     int                jump_dir)
 {
   LGrab *g = &self->grab;
   MetaCompositor *compositor = meta_display_get_compositor (self->display);
@@ -1081,7 +1113,7 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
       /* A new drag while a commit/cancel slide runs: finish that switch and
        * pick the content up where it visually is, so nothing snaps. */
       float live = 0;
-      int pending = g->target, d = g->direction, m = g->monitor;
+      int pending = g->target, d = g->direction;
       float width = g->rect.width;
 
       if (!g->running)
@@ -1089,12 +1121,9 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
 
       clutter_actor_get_translation (g->panels[1], &live, NULL, NULL);
       g->running = FALSE;
-      grab_release (self);
+      grab_finish (self);
       if (pending >= 0)
-        {
-          switch_workspace (self, m, pending);
-          live += d * width;
-        }
+        live += d * width;
       carry = live;
     }
 
@@ -1107,6 +1136,7 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
   g->active = TRUE;
   g->monitor = monitor;
   g->target = -1;
+  g->focus_dir = -1;
   g->base = carry;
   g->offset = carry;
   meta_display_get_monitor_geometry (self->display, monitor, &g->rect);
@@ -1123,6 +1153,8 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
       target_ws[i] = -1;
       if (step == 0)
         target_ws[i] = mon->active;
+      else if (jump_dir != 0)
+        target_ws[i] = step == jump_dir ? jump_target : -1;
       else
         resolve_step (self, monitor, step, &target_ws[i]);
 
@@ -1166,6 +1198,29 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
         }
     }
 
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_grab_begin (MetaLayoutManager *self)
+{
+  return grab_begin_internal (self, -1, 0);
+}
+
+/* Animated slide to @target (any workspace of the focused monitor) on the
+ * side given by @direction (-1 / 1). Returns FALSE if it can't slide. */
+static gboolean
+slide_to (MetaLayoutManager *self,
+          int                target,
+          int                direction)
+{
+  if (!layout_anim_enabled () || direction == 0 ||
+      !grab_begin_internal (self, target, direction))
+    return FALSE;
+
+  self->grab.force_dir = direction;
+  self->grab.focus_dir = -1;
+  slide_run (self, target, 0);
   return TRUE;
 }
 
@@ -1214,7 +1269,17 @@ gboolean
 meta_layout_manager_workspace (MetaLayoutManager *self,
                                int                index)
 {
-  return switch_workspace (self, focused_monitor (self), index);
+  int monitor = focused_monitor (self);
+  LMonitor *mon = get_monitor (self, monitor);
+
+  if (self->grab.active)
+    grab_finish (self);
+
+  if (mon && index >= 0 && index < (int) mon->workspaces->len &&
+      index != mon->active && slide_to (self, index, index > mon->active ? 1 : -1))
+    return TRUE;
+
+  return switch_workspace (self, monitor, index);
 }
 
 gboolean
@@ -1230,11 +1295,7 @@ meta_layout_manager_workspace_step (MetaLayoutManager *self,
   /* A slide in progress is cut short. */
   if (self->grab.active)
     {
-      int pending = self->grab.target;
-
-      grab_release (self);
-      if (pending >= 0)
-        switch_workspace (self, monitor, pending);
+      grab_finish (self);
       if (!resolve_step (self, monitor, step, &target))
         return FALSE;
     }
@@ -1573,6 +1634,28 @@ meta_layout_manager_focus_direction (MetaLayoutManager *self,
   from = (LayoutRect) { fr.x, fr.y, fr.width, fr.height };
   cross = layout_focus_cross_pos (&from, dir);
 
+  /* Slide there; the entry window is focused when the slide lands. */
+  if (self->grab.active)
+    grab_finish (self);
+  {
+    int n = mon->workspaces->len, d = target_ws - cur_ws, slide_dir;
+
+    if (d == 1 || d == -(n - 1))
+      slide_dir = 1;
+    else if (d == -1 || d == n - 1)
+      slide_dir = -1;
+    else
+      slide_dir = d > 0 ? 1 : -1;
+
+    if (target_ws != mon->active && mon->active == cur_ws &&
+        slide_to (self, target_ws, slide_dir))
+      {
+        self->grab.focus_dir = dir;
+        self->grab.focus_cross = cross;
+        return TRUE;
+      }
+  }
+
   if (!switch_workspace (self, monitor, target_ws))
     return FALSE;
 
@@ -1737,12 +1820,7 @@ meta_layout_manager_move_workspace_to_monitor (MetaLayoutManager *self,
   /* Cut a running slide short: its clones would show the old layout. */
   if (self->grab.active)
     {
-      int pending = self->grab.target;
-      int mon = self->grab.monitor;
-
-      grab_release (self);
-      if (pending >= 0)
-        switch_workspace (self, mon, pending);
+      grab_finish (self);
     }
 
   /* The two monitors trade their active workspaces. */

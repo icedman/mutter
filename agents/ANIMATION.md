@@ -1,6 +1,6 @@
 # ANIMATION — simple animations for the layout system
 
-Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy), 4 (gesture polish) implemented. Builds on `agents/LAYOUT.md`.
+Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy), 4 (gesture polish), 5 (jump/spill slides) implemented. Builds on `agents/LAYOUT.md`.
 Goal: small, predictable animations for window move / split / resize /
 maximize / map / destroy, plus the gesture-driven workspace switch.
 Animations must never be required for correctness: layout state is always
@@ -249,3 +249,17 @@ Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.
 * Monitor choice stays "focused monitor" (not pointer). Finger count is the
   existing `gestures.fingers` (3-5, default 4).
 * Not verified with a real touchpad; velocity units depend on libinput.
+
+## 10. Phase 5 as implemented
+
+* `workspace N` and focus-spill slide one panel width toward the target
+  (`slide_to`): the panel on the target's side shows that workspace instead
+  of the neighbour, `LGrab.force_dir` fixes the direction (wrap and
+  skip-empty jumps are not numeric neighbours).
+* Focus spill records `focus_dir/focus_cross` in the grab; the entry window
+  is focused when the slide lands (`grab_finish`). Every place that cut a
+  slide short now calls `grab_finish` so the pending switch and focus are
+  never lost.
+* Falls back to the instant switch when animations are off, with commands
+  arriving mid-slide (the running one is finished first), or when the target
+  is the active workspace.
