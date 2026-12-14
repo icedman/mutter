@@ -405,6 +405,14 @@ cmd_toggle_orientation (MetaPlugin *plugin, char **argv)
   return l && meta_layout_manager_toggle_orientation (l);
 }
 
+static gboolean
+cmd_rotate_group (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  return l && meta_layout_manager_rotate_group (l, argv[1] && g_str_equal (argv[1], "reverse"));
+}
+
 static const Command commands[] = {
   { "exec", cmd_exec },
   { "focusWindowLeft", cmd_focus_left },
@@ -434,6 +442,7 @@ static const Command commands[] = {
   { "moveWindowBottom", cmd_move_bottom },
   { "resizeWindowBottom", cmd_resize_bottom },
   { "toggleOrientation", cmd_toggle_orientation },
+  { "rotateGroup", cmd_rotate_group },
   { "focusMonitorLeft", cmd_focus_monitor_left },
   { "moveWindowToMonitorLeft", cmd_move_to_monitor_left },
   { "focusMonitorRight", cmd_focus_monitor_right },

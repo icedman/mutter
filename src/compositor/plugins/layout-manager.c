@@ -1697,11 +1697,13 @@ meta_layout_manager_move (MetaLayoutManager *self,
   if (lw)
     {
       LMonitor *mon = get_monitor (self, lw->monitor);
-      LWin *other = layout_tree_neighbor (ws->tree, lw, dir);
       int target;
 
-      if (other)
-        return meta_layout_manager_swap (self, dir);
+      if (layout_tree_move (ws->tree, lw, dir))
+        {
+          arrange_workspace (self, lw->monitor, lw->workspace);
+          return TRUE;
+        }
 
       /* Past the edge: onto the neighbouring workspace. */
       return layout_focus_spill_target (dir, self->ws_axis, lw->workspace,
@@ -1770,6 +1772,20 @@ meta_layout_manager_resize (MetaLayoutManager *self,
     }
 
   return FALSE;
+}
+
+gboolean
+meta_layout_manager_rotate_group (MetaLayoutManager *self,
+                                  gboolean           reverse)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (!lw || !layout_tree_rotate (ws->tree, lw, reverse))
+    return FALSE;
+
+  arrange_workspace (self, lw->monitor, lw->workspace);
+  return TRUE;
 }
 
 gboolean

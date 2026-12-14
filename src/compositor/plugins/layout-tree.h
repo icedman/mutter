@@ -123,6 +123,20 @@ gboolean layout_tree_resize (LayoutTree      *tree,
                              LayoutDirection  dir,
                              int              pixels);
 
+/* Cycles the children of the split containing @window one slot (@reverse:
+ * the other way); slot sizes stay, the windows move. */
+gboolean layout_tree_rotate (LayoutTree *tree,
+                             gpointer    window,
+                             gboolean    reverse);
+
+/* Moves @window one step in @dir: past a sibling leaf, into a neighbouring
+ * group (at the slot nearest its centre), or out of its group next to it.
+ * Returns FALSE at the edge (same condition as layout_tree_neighbor()
+ * returning NULL). */
+gboolean layout_tree_move (LayoutTree      *tree,
+                           gpointer         window,
+                           LayoutDirection  dir);
+
 /* Debug/test helper: s-expression of the tree, e.g. "(H a (V b c))". @name
  * maps a window to a label; NULL => "%p". Caller frees. */
 char *layout_tree_dump (LayoutTree *tree,

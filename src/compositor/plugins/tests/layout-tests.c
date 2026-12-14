@@ -452,6 +452,68 @@ test_min_size (void)
 }
 
 static void
+test_rotate (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(H 1 2 3)");
+  assert_rect (t, 1, 0, 0, 500, 600);
+
+  g_assert_true (layout_tree_rotate (t, W (2), FALSE));
+  assert_dump (t, "(H 3 1 2)");
+  assert_rect (t, 3, 0, 0, 500, 600); /* slot sizes stay */
+  assert_rect (t, 1, 500, 0, 250, 600);
+
+  g_assert_true (layout_tree_rotate (t, W (2), TRUE));
+  assert_dump (t, "(H 1 2 3)");
+  assert_rect (t, 1, 0, 0, 500, 600);
+
+  layout_tree_remove (t, W (2));
+  layout_tree_remove (t, W (3));
+  g_assert_false (layout_tree_rotate (t, W (1), FALSE)); /* root leaf */
+  layout_tree_free (t);
+}
+
+static void
+test_move (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(H 1 (V 2 3))");
+
+  /* Into the neighbouring group. */
+  g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_RIGHT));
+  assert_dump (t, "(V 2 1 3)");
+
+  /* 1 sits in the middle of a vertical stack; no horizontal ancestor. */
+  g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_LEFT));
+  g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_DOWN));
+  assert_dump (t, "(V 2 3 1)");
+  g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_DOWN));
+
+  layout_tree_free (t);
+
+  /* Out of a group. */
+  t = new_tree (1000, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(H 1 (V 2 3))");
+  g_assert_true (layout_tree_move (t, W (3), LAYOUT_DIR_LEFT));
+  assert_dump (t, "(H 1 3 2)");
+  g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_LEFT));
+  g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_RIGHT));
+  assert_dump (t, "(H 3 1 2)");
+  layout_tree_free (t);
+}
+
+static void
 test_random_invariants (void)
 {
   LayoutRect area = { 0, 0, 1920, 1080 };
@@ -497,7 +559,21 @@ test_random_invariants (void)
         }
       else if (op == 8)
         {
-          layout_tree_toggle_orientation (t, g_list_nth_data (present, g_test_rand_int_range (0, n)));
+          gpointer w = g_list_nth_data (present, g_test_rand_int_range (0, n));
+          int which = g_test_rand_int_range (0, 3);
+
+          if (which == 0)
+            layout_tree_toggle_orientation (t, w);
+          else if (which == 1)
+            layout_tree_rotate (t, w, g_test_rand_int_range (0, 2));
+          else
+            {
+              LayoutDirection d = g_test_rand_int_range (0, 4);
+              gpointer nb = layout_tree_neighbor (t, w, d);
+
+              /* move succeeds exactly where focus has somewhere to go. */
+              g_assert_cmpint (layout_tree_move (t, w, d), ==, nb != NULL);
+            }
         }
       else
         {
@@ -542,6 +618,8 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/tree/swap-toggle", test_swap_and_toggle);
   g_test_add_func ("/layout/tree/resize", test_resize);
   g_test_add_func ("/layout/tree/neighbors", test_neighbors);
+  g_test_add_func ("/layout/tree/rotate", test_rotate);
+  g_test_add_func ("/layout/tree/move", test_move);
   g_test_add_func ("/layout/tree/min-size", test_min_size);
   g_test_add_func ("/layout/tree/random-invariants", test_random_invariants);
   g_test_add_func ("/layout/focus/floating", test_floating_focus);

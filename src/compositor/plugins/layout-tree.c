@@ -735,3 +735,186 @@ layout_tree_entry_leaf (LayoutTree      *tree,
   ensure_arranged (tree);
   return descend (tree->root, moving, cross_pos)->window;
 }
+
+/* --- group operations -------------------------------------------------- */
+
+/* Re-establishes the tree invariants after a structural edit: no split with
+ * a single child, no split nested in a split of the same orientation,
+ * sibling weights summing to 1. Returns the node that replaces @n. */
+static Node *
+normalize_node (Node *n)
+{
+  int i;
+
+  if (!n->is_split)
+    return n;
+
+  for (i = 0; i < (int) n->children->len; i++)
+    {
+      Node *c = normalize_node (g_ptr_array_index (n->children, i));
+
+      g_ptr_array_index (n->children, i) = c;
+      c->parent = n;
+    }
+
+  if (n->children->len == 1)
+    {
+      Node *only = g_ptr_array_index (n->children, 0);
+
+      only->weight = n->weight;
+      only->parent = n->parent;
+      g_ptr_array_set_size (n->children, 0);
+      node_free (n);
+      return only;
+    }
+
+  for (i = (int) n->children->len - 1; i >= 0; i--)
+    merge_into_parent (g_ptr_array_index (n->children, i));
+
+  normalize_weights (n);
+  return n;
+}
+
+static void
+normalize_tree (LayoutTree *tree)
+{
+  if (!tree->root)
+    return;
+
+  tree->root = normalize_node (tree->root);
+  tree->root->parent = NULL;
+  tree->dirty = TRUE;
+}
+
+gboolean
+layout_tree_rotate (LayoutTree *tree,
+                    gpointer    window,
+                    gboolean    reverse)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *split;
+  Node **old;
+  double *weights;
+  guint i, n;
+
+  if (!leaf || !leaf->parent)
+    return FALSE;
+
+  split = leaf->parent;
+  n = split->children->len;
+  old = g_new (Node *, n);
+  weights = g_new (double, n);
+
+  for (i = 0; i < n; i++)
+    {
+      old[i] = g_ptr_array_index (split->children, i);
+      weights[i] = old[i]->weight;
+    }
+
+  /* Children move between slots; slot sizes stay where they are. */
+  for (i = 0; i < n; i++)
+    {
+      Node *moved = old[reverse ? (i + 1) % n : (i + n - 1) % n];
+
+      g_ptr_array_index (split->children, i) = moved;
+      moved->weight = weights[i];
+    }
+
+  g_free (old);
+  g_free (weights);
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+gboolean
+layout_tree_move (LayoutTree      *tree,
+                  gpointer         window,
+                  LayoutDirection  dir)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  LayoutOrientation axis = dir_is_horizontal (dir) ?
+                           LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+  Node *c, *a = NULL, *s = NULL;
+  int cross, idx, sign = dir_is_positive (dir) ? 1 : -1;
+
+  if (!leaf)
+    return FALSE;
+
+  ensure_arranged (tree);
+  cross = cross_center (&leaf->rect, dir);
+
+  for (c = leaf; c->parent; c = c->parent)
+    {
+      int j;
+
+      if (c->parent->orient != axis)
+        continue;
+
+      j = child_index (c->parent, c) + sign;
+      if (j >= 0 && j < (int) c->parent->children->len)
+        {
+          a = c->parent;
+          s = g_ptr_array_index (a->children, j);
+          break;
+        }
+    }
+
+  if (!a)
+    return FALSE;
+
+  if (!s->is_split && c == leaf)
+    {
+      /* Next slot. */
+      int i = child_index (a, c);
+      Node *other = s;
+      double w = c->weight;
+
+      g_ptr_array_index (a->children, i) = other;
+      g_ptr_array_index (a->children, i + sign) = c;
+      c->weight = other->weight;
+      other->weight = w;
+      tree->dirty = TRUE;
+      return TRUE;
+    }
+
+  /* Take the leaf out of its parent without collapsing anything yet, so
+   * that @a, @c and @s stay valid. */
+  g_ptr_array_remove_index (leaf->parent->children, child_index (leaf->parent, leaf));
+
+  if (s->is_split)
+    {
+      /* Into the neighbouring group, at the slot nearest the leaf's centre. */
+      guint k;
+
+      idx = s->children->len;
+      for (k = 0; k < s->children->len; k++)
+        {
+          Node *ch = g_ptr_array_index (s->children, k);
+          int centre = dir_is_horizontal (dir) ? ch->rect.y + ch->rect.height / 2
+                                               : ch->rect.x + ch->rect.width / 2;
+
+          if (centre > cross)
+            {
+              idx = k;
+              break;
+            }
+        }
+
+      leaf->weight = 1.0 / s->children->len;
+      leaf->parent = s;
+      g_ptr_array_insert (s->children, idx, leaf);
+    }
+  else
+    {
+      /* Out of its group, next to the group in the direction of travel. The
+       * leaf was removed from c's subtree, which still stands in @a. */
+      idx = child_index (a, c) + (sign > 0 ? 1 : 0);
+      leaf->weight = c->weight / 2;
+      c->weight /= 2;
+      leaf->parent = a;
+      g_ptr_array_insert (a->children, idx, leaf);
+    }
+
+  normalize_tree (tree);
+  return TRUE;
+}
