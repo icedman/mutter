@@ -1,0 +1,52 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+#pragma once
+
+#include <clutter/clutter.h>
+#include <json-glib/json-glib.h>
+
+/* Small animation helper, see agents/ANIMATION.md.
+ *
+ * Animations are cosmetic: callers apply their real state first. When
+ * animations are disabled the final property values are set immediately and
+ * the done callback runs synchronously with finished == TRUE. */
+
+typedef void (*LayoutAnimDone) (ClutterActor *actor,
+                                gboolean      finished,
+                                gpointer      user_data);
+
+/* Reads the "animations" object of the config root ("enabled", "duration",
+ * "workspace_min", "workspace_max"). Safe with NULL. The environment
+ * variable MUTTER_DEBUG_DISABLE_ANIMATIONS=1 always wins. */
+void     layout_anim_configure   (JsonObject *config_root);
+
+gboolean layout_anim_enabled     (void);
+void     layout_anim_set_enabled (gboolean enabled);
+
+/* Default duration (ms) for simple effects, and the slide clamp. */
+unsigned int layout_anim_duration      (void);
+unsigned int layout_anim_slide_min     (void);
+unsigned int layout_anim_slide_max     (void);
+
+/* Animate properties of @actor from their *current* value to the given ones
+ * (NULL-terminated name/value list, as for g_object_set()). A running
+ * animation of the same first property is replaced; its callback then runs
+ * with finished == FALSE. @done may be NULL and is never called after the
+ * actor has been destroyed. */
+void layout_anim_actor_to (ClutterActor        *actor,
+                           ClutterAnimationMode mode,
+                           unsigned int         duration,
+                           LayoutAnimDone       done,
+                           gpointer             user_data,
+                           const char          *first_property,
+                           ...) G_GNUC_NULL_TERMINATED;
+
+/* Drop running transitions of @actor, leaving it at its current value. */
+void layout_anim_actor_stop (ClutterActor *actor);

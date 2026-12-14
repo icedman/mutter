@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "compositor/plugins/commands.h"
+#include "compositor/plugins/layout-anim.h"
 #include "compositor/plugins/plugin-config.h"
 #include "compositor/plugins/layout-tree.h"
 #include "compositor/plugins/layout-focus.h"
@@ -918,10 +919,12 @@ grab_release (MetaLayoutManager *self)
 }
 
 static void
-on_slide_stopped (ClutterTimeline   *timeline,
-                  gboolean           is_finished,
-                  MetaLayoutManager *self)
+on_slide_done (ClutterActor *panel,
+               gboolean      is_finished,
+               gpointer      user_data)
 {
+  MetaLayoutManager *self = user_data;
+
   int monitor = self->grab.monitor;
   int target = self->grab.target;
 
@@ -941,7 +944,6 @@ slide_run (MetaLayoutManager *self,
   int direction = 0, i;
   float width = g->rect.width, final_offset, remaining;
   unsigned int duration;
-  ClutterTransition *transition = NULL;
 
   if (target >= 0)
     {
@@ -957,30 +959,23 @@ slide_run (MetaLayoutManager *self,
   g->target = direction != 0 ? target : -1;
   final_offset = -direction * width;
   remaining = fabsf (final_offset - g->offset) / width;
-  duration = CLAMP ((unsigned int) (remaining * 250), 100, 350);
   g->running = TRUE;
 
+  duration = CLAMP ((unsigned int) (remaining * 250),
+                    layout_anim_slide_min (), layout_anim_slide_max ());
+
+  /* Panels 0 and 2 just follow; the middle one reports completion and goes
+   * last: with animations disabled the helper finishes synchronously and the
+   * callback releases (destroys) the panels. */
   for (i = 0; i < GRAB_PANELS; i++)
     {
-      ClutterActor *panel = g->panels[i];
-      ClutterTransition *t;
+      int p = (i + 2) % GRAB_PANELS; /* 2, 0, 1 */
 
-      clutter_actor_save_easing_state (panel);
-      clutter_actor_set_easing_mode (panel, CLUTTER_EASE_OUT_QUAD);
-      clutter_actor_set_easing_duration (panel, duration);
-      clutter_actor_set_translation (panel, (i - 1) * width + final_offset, 0, 0);
-      t = clutter_actor_get_transition (panel, "translation-x");
-      clutter_actor_restore_easing_state (panel);
-
-      if (i == 1)
-        transition = t;
+      layout_anim_actor_to (g->panels[p], CLUTTER_EASE_OUT_QUAD, duration,
+                            p == 1 ? on_slide_done : NULL, self,
+                            "translation-x", (p - 1) * width + final_offset,
+                            NULL);
     }
-
-  if (transition)
-    g_signal_connect (CLUTTER_TIMELINE (transition), "stopped",
-                      G_CALLBACK (on_slide_stopped), self);
-  else
-    on_slide_stopped (NULL, TRUE, self);
 }
 
 gboolean
@@ -1128,7 +1123,7 @@ meta_layout_manager_workspace_step (MetaLayoutManager *self,
         return FALSE;
     }
 
-  if ((step == 1 || step == -1) && !g_getenv ("MUTTER_DEBUG_DISABLE_ANIMATIONS") &&
+  if ((step == 1 || step == -1) && layout_anim_enabled () &&
       meta_layout_manager_grab_begin (self))
     {
       meta_layout_manager_grab_end (self, step);
@@ -2022,6 +2017,10 @@ meta_layout_manager_new (MetaPlugin *plugin)
   MetaContext *context;
   MetaBackend *backend;
   const char *script;
+
+  layout_anim_configure (parser && json_parser_get_root (parser) &&
+                         JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)) ?
+                         json_node_get_object (json_parser_get_root (parser)) : NULL);
 
   if (!cfg || !json_object_get_boolean_member_with_default (cfg, "enabled", FALSE))
     return NULL;
