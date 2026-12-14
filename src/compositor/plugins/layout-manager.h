@@ -121,6 +121,11 @@ gboolean meta_layout_manager_resize             (MetaLayoutManager *manager, int
 gboolean meta_layout_manager_rotate_group        (MetaLayoutManager *manager, gboolean reverse);
 gboolean meta_layout_manager_toggle_orientation (MetaLayoutManager *manager);
 
+/* Swaps the active workspace of the focused monitor with that of the target
+ * monitor (windows, mode and tree travel with it). */
+gboolean meta_layout_manager_move_workspace_to_monitor (MetaLayoutManager *manager,
+                                                        const char        *spec);
+
 MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
                                              int                monitor,
                                              int                workspace);

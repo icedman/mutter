@@ -1610,6 +1610,77 @@ meta_layout_manager_focus_monitor (MetaLayoutManager *self,
 }
 
 gboolean
+meta_layout_manager_move_workspace_to_monitor (MetaLayoutManager *self,
+                                               const char        *spec)
+{
+  int a_idx = focused_monitor (self);
+  int b_idx = resolve_monitor (self, a_idx, spec);
+  LMonitor *a = get_monitor (self, a_idx), *b = get_monitor (self, b_idx);
+  LWorkspace *wa, *wb;
+  MtkRectangle geo_a, geo_b;
+  GList *l, *moved_a, *moved_b;
+
+  if (b_idx < 0 || !a || !b)
+    return FALSE;
+
+  /* Cut a running slide short: its clones would show the old layout. */
+  if (self->grab.active)
+    {
+      int pending = self->grab.target;
+      int mon = self->grab.monitor;
+
+      grab_release (self);
+      if (pending >= 0)
+        switch_workspace (self, mon, pending);
+    }
+
+  /* The two monitors trade their active workspaces. */
+  wa = g_ptr_array_index (a->workspaces, a->active);
+  wb = g_ptr_array_index (b->workspaces, b->active);
+  g_ptr_array_index (a->workspaces, a->active) = wb;
+  g_ptr_array_index (b->workspaces, b->active) = wa;
+
+  meta_display_get_monitor_geometry (self->display, a_idx, &geo_a);
+  meta_display_get_monitor_geometry (self->display, b_idx, &geo_b);
+
+  /* Update the model first, so that the windows entering their new monitor
+   * (on_window_entered_monitor) are already where they belong. */
+  moved_a = g_list_copy (wa->windows);   /* A -> B */
+  moved_b = g_list_copy (wb->windows);   /* B -> A */
+
+  for (l = moved_a; l; l = l->next)
+    {
+      LWin *lw = l->data;
+
+      lw->monitor = b_idx;
+      lw->workspace = b->active;
+      lw->float_rect.x += geo_b.x - geo_a.x;
+      lw->float_rect.y += geo_b.y - geo_a.y;
+    }
+  for (l = moved_b; l; l = l->next)
+    {
+      LWin *lw = l->data;
+
+      lw->monitor = a_idx;
+      lw->workspace = a->active;
+      lw->float_rect.x += geo_a.x - geo_b.x;
+      lw->float_rect.y += geo_a.y - geo_b.y;
+    }
+
+  for (l = moved_a; l; l = l->next)
+    meta_window_move_to_monitor (((LWin *) l->data)->window, b_idx);
+  for (l = moved_b; l; l = l->next)
+    meta_window_move_to_monitor (((LWin *) l->data)->window, a_idx);
+
+  g_list_free (moved_a);
+  g_list_free (moved_b);
+
+  arrange_workspace (self, a_idx, a->active);
+  arrange_workspace (self, b_idx, b->active);
+  return TRUE;
+}
+
+gboolean
 meta_layout_manager_move_window_to_monitor (MetaLayoutManager *self,
                                             const char        *spec,
                                             gboolean           follow)

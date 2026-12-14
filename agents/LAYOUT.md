@@ -225,7 +225,7 @@ New files in `src/compositor/plugins/`, registered in `meson.build`, behind the 
 3. **Tiling tree, `layoutSet`, `toggleFloating` — DONE.**
 4. **Directional focus + workspace spill + wrap — DONE.**
 5. **Monitor commands + gesture→command mapping — DONE.**
-6. **swap/move/resize/orientation — DONE.** `rotateGroup` and moving a window into/out of groups are done (see below). Still open: stacks, interactive swap mode, moving a workspace between monitors.
+6. **swap/move/resize/orientation — DONE.** `rotateGroup` and moving a window into/out of groups are done (see below). `moveWorkspaceToMonitor` is done. Still open: stacks, interactive swap mode.
 7. **Window rules (`rules`) — DONE**, see §10.2.
 8. Tests: `layout-tree`/`layout-focus` unit tests (`meson test -C build layout-tests`); headless scenario scripts `agents/test-layout*.sh` (see §10.3).
 
@@ -255,7 +255,7 @@ Window rules (top-level `rules`, evaluated once when a window is first mapped; p
 
 ### 10.3 Commands implemented
 
-`workspace N`, `workspaceNext/Previous`, `moveWindowToWorkspace N|next|previous [follow]`, `focusWindow{Left,Right,Top,Bottom}`, `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor N`, `moveWindowToMonitor{…} [follow]` and `moveWindowToMonitor <spec> [follow]`, `swapWindow*`, `moveWindow*` (tiling: `layout_tree_move` — past a sibling, into a neighbouring group at the slot nearest its centre, or out of its group; at the edge → adjacent workspace; floating: nudge), `rotateGroup [reverse]` (cycles the children of the focused window's split; slot sizes stay), `resizeWindow* [px]`, `toggleOrientation`, `layoutSet tiling|floating`, `layoutToggle`, `toggleFloating`, `setOption`, `layoutDump`.
+`workspace N`, `workspaceNext/Previous`, `moveWindowToWorkspace N|next|previous [follow]`, `focusWindow{Left,Right,Top,Bottom}`, `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor N`, `moveWindowToMonitor{…} [follow]` and `moveWindowToMonitor <spec> [follow]`, `swapWindow*`, `moveWindow*` (tiling: `layout_tree_move` — past a sibling, into a neighbouring group at the slot nearest its centre, or out of its group; at the edge → adjacent workspace; floating: nudge), `moveWorkspaceToMonitor <spec>` (swaps the two monitors' active workspaces, mode and tree travel along), `rotateGroup [reverse]` (cycles the children of the focused window's split; slot sizes stay), `resizeWindow* [px]`, `toggleOrientation`, `layoutSet tiling|floating`, `layoutToggle`, `toggleFloating`, `setOption`, `layoutDump`.
 Debug: `MUTTER_LAYOUT_SCRIPT="delay_ms:command;…"` dispatches commands from inside the compositor. Headless scenarios: `agents/test-layout.sh` (workspaces), `-tiling`, `-focus`, `-monitors`, `-ops`; each prints the model dump (`tree=` s-expression and window rects) and any CRITICAL/WARNING.
 
 ## 11. Open questions
