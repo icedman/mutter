@@ -344,6 +344,43 @@ cmd_toggle_floating (MetaPlugin *plugin, char **argv)
   return layout && meta_layout_manager_toggle_floating (layout);
 }
 
+static gboolean
+cmd_focus_monitor (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && argv[1] && meta_layout_manager_focus_monitor (layout, argv[1]);
+}
+
+static gboolean
+cmd_move_window_to_monitor (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && argv[1] &&
+         meta_layout_manager_move_window_to_monitor (layout, argv[1],
+                                                     argv[2] && g_str_equal (argv[2], "follow"));
+}
+
+#define MONITOR_COMMANDS(Name, spec) \
+  static gboolean cmd_focus_monitor_##Name (MetaPlugin *p, char **a) \
+  { \
+    MetaLayoutManager *l = meta_layout_manager_get (); \
+    return l && meta_layout_manager_focus_monitor (l, spec); \
+  } \
+  static gboolean cmd_move_to_monitor_##Name (MetaPlugin *p, char **a) \
+  { \
+    MetaLayoutManager *l = meta_layout_manager_get (); \
+    return l && meta_layout_manager_move_window_to_monitor (l, spec, a[1] && g_str_equal (a[1], "follow")); \
+  }
+
+MONITOR_COMMANDS (left, "left")
+MONITOR_COMMANDS (right, "right")
+MONITOR_COMMANDS (up, "up")
+MONITOR_COMMANDS (down, "down")
+MONITOR_COMMANDS (next, "next")
+MONITOR_COMMANDS (previous, "previous")
+
 static const Command commands[] = {
   { "exec", cmd_exec },
   { "focusWindowLeft", cmd_focus_left },
@@ -360,6 +397,20 @@ static const Command commands[] = {
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
   { "layoutSet", cmd_layout_set },
+  { "focusMonitorLeft", cmd_focus_monitor_left },
+  { "moveWindowToMonitorLeft", cmd_move_to_monitor_left },
+  { "focusMonitorRight", cmd_focus_monitor_right },
+  { "moveWindowToMonitorRight", cmd_move_to_monitor_right },
+  { "focusMonitorUp", cmd_focus_monitor_up },
+  { "moveWindowToMonitorUp", cmd_move_to_monitor_up },
+  { "focusMonitorDown", cmd_focus_monitor_down },
+  { "moveWindowToMonitorDown", cmd_move_to_monitor_down },
+  { "focusMonitorNext", cmd_focus_monitor_next },
+  { "moveWindowToMonitorNext", cmd_move_to_monitor_next },
+  { "focusMonitorPrevious", cmd_focus_monitor_previous },
+  { "moveWindowToMonitorPrevious", cmd_move_to_monitor_previous },
+  { "focusMonitor", cmd_focus_monitor },
+  { "moveWindowToMonitor", cmd_move_window_to_monitor },
   { "setOption", cmd_set_option },
   { "layoutToggle", cmd_layout_toggle },
   { "toggleFloating", cmd_toggle_floating },

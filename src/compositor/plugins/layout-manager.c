@@ -112,6 +112,8 @@ struct _MetaLayoutManager
 
   LGrab grab;
 
+  int explicit_monitor;      /* focused monitor while no window has focus, or -1 */
+
   gulong focus_id;
   gulong entered_monitor_id;
   gulong monitors_changed_id;
@@ -441,6 +443,9 @@ focused_monitor (MetaLayoutManager *self)
   if (lw)
     return lw->monitor;
 
+  if (get_monitor (self, self->explicit_monitor))
+    return self->explicit_monitor;
+
   return CLAMP (meta_display_get_current_monitor (self->display),
                 0, (int) self->monitors->len - 1);
 }
@@ -638,6 +643,8 @@ on_focus_window_changed (MetaDisplay       *display,
 
   if (!lw)
     return;
+
+  self->explicit_monitor = -1;
 
   /* Most recently focused first. */
   ws = lwin_workspace (self, lw);
@@ -1373,6 +1380,122 @@ meta_layout_manager_set_option (MetaLayoutManager *self,
 }
 
 
+/* --- monitors ---------------------------------------------------------- */
+
+/* @spec: left|right|up|down (geometric), next|previous (cyclic) or a 1-based
+ * index. Returns the monitor index or -1. */
+static int
+resolve_monitor (MetaLayoutManager *self,
+                 int                from,
+                 const char        *spec)
+{
+  int n = self->monitors->len;
+  int target = -1;
+  gint64 idx;
+
+  if (!spec)
+    return -1;
+
+  if (g_str_equal (spec, "left"))
+    target = meta_display_get_monitor_neighbor_index (self->display, from, META_DISPLAY_LEFT);
+  else if (g_str_equal (spec, "right"))
+    target = meta_display_get_monitor_neighbor_index (self->display, from, META_DISPLAY_RIGHT);
+  else if (g_str_equal (spec, "up"))
+    target = meta_display_get_monitor_neighbor_index (self->display, from, META_DISPLAY_UP);
+  else if (g_str_equal (spec, "down"))
+    target = meta_display_get_monitor_neighbor_index (self->display, from, META_DISPLAY_DOWN);
+  else if (g_str_equal (spec, "next"))
+    target = (from + 1) % n;
+  else if (g_str_equal (spec, "previous"))
+    target = (from + n - 1) % n;
+  else if (g_ascii_string_to_signed (spec, 10, 1, n, &idx, NULL))
+    target = idx - 1;
+
+  if (target < 0 || target >= n || target == from)
+    return -1;
+  return target;
+}
+
+static gboolean
+workspace_has_focusable (LWorkspace *ws)
+{
+  GList *l;
+
+  for (l = ws->windows; l; l = l->next)
+    {
+      if (lwin_focusable (l->data))
+        return TRUE;
+    }
+  return FALSE;
+}
+
+gboolean
+meta_layout_manager_focus_monitor (MetaLayoutManager *self,
+                                   const char        *spec)
+{
+  int target = resolve_monitor (self, focused_monitor (self), spec);
+  LMonitor *mon;
+
+  if (target < 0)
+    return FALSE;
+
+  mon = get_monitor (self, target);
+  if (workspace_has_focusable (g_ptr_array_index (mon->workspaces, mon->active)))
+    {
+      self->explicit_monitor = -1;
+      focus_workspace_window (self, mon);
+    }
+  else
+    {
+      /* Nothing to focus there: the monitor is focused without a window. */
+      meta_display_unset_input_focus (self->display,
+                                      meta_display_get_current_time_roundtrip (self->display));
+      self->explicit_monitor = target;
+    }
+
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_move_window_to_monitor (MetaLayoutManager *self,
+                                            const char        *spec,
+                                            gboolean           follow)
+{
+  LWin *lw = focused_lwin (self);
+  int from, target;
+  MtkRectangle old_geo, new_geo;
+
+  if (!lw)
+    return FALSE;
+
+  from = lw->monitor;
+  target = resolve_monitor (self, from, spec);
+  if (target < 0)
+    return FALSE;
+
+  /* A remembered floating rect follows the window to the new monitor. */
+  meta_display_get_monitor_geometry (self->display, from, &old_geo);
+  meta_display_get_monitor_geometry (self->display, target, &new_geo);
+  lw->float_rect.x += new_geo.x - old_geo.x;
+  lw->float_rect.y += new_geo.y - old_geo.y;
+
+  /* Normally this ends up in on_window_entered_monitor(). */
+  meta_window_move_to_monitor (lw->window, target);
+  if (lw->monitor != target)
+    {
+      lwin_detach (self, lw);
+      lwin_assign (self, lw, target, -1);
+    }
+
+  if (follow)
+    activate_lwin (self, lw);
+  else
+    focus_workspace_window (self, get_monitor (self, from));
+
+  return TRUE;
+}
+
+
 MetaLayoutMode
 meta_layout_manager_get_mode (MetaLayoutManager *self,
                               int                monitor,
@@ -1527,6 +1650,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
     return NULL;
 
   self = g_new0 (MetaLayoutManager, 1);
+  self->explicit_monitor = -1;
   self->plugin = plugin;
   self->display = meta_plugin_get_display (plugin);
   context = meta_display_get_context (self->display);

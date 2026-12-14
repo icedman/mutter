@@ -14,11 +14,23 @@
 #include <math.h>
 
 #include "clutter/clutter.h"
+#include "compositor/plugins/commands.h"
 #include "compositor/plugins/plugin-config.h"
 #include "compositor/plugins/workspace-grab.h"
 #include "meta/display.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
+
+/* "swipes": [{ "fingers": 3, "direction": "left|right|up|down", "command": "focusMonitorRight" }]
+ * direction is the direction the fingers move. */
+#define MAX_SWIPES 16
+
+typedef struct
+{
+  guint fingers;
+  int dx, dy;   /* unit direction */
+  char *command;
+} SwipeBinding;
 
 typedef struct
 {
@@ -28,6 +40,8 @@ typedef struct
   double begin_distance; /* px of horizontal travel before the grab starts */
   double threshold;      /* minimum travel in px to commit ... */
   double threshold_percent; /* ... or this % of the screen width */
+  SwipeBinding swipes[MAX_SWIPES];
+  guint n_swipes;
 } GestureConfig;
 
 struct _MetaGestures
@@ -43,6 +57,7 @@ struct _MetaGestures
   gboolean grabbing;
   double fx;       /* motion since the grab began */
   double last_dx;
+  double bx, by;   /* total motion of a command swipe */
 };
 
 static void
@@ -141,6 +156,75 @@ config_load (GestureConfig *c)
   fingers = c->fingers;
   get_number (obj, "fingers", 3, 5, &fingers);
   c->fingers = (guint) fingers;
+
+  if (json_object_has_member (obj, "swipes"))
+    {
+      JsonNode *sn = json_object_get_member (obj, "swipes");
+      JsonArray *arr;
+      guint i;
+
+      if (!JSON_NODE_HOLDS_ARRAY (sn))
+        {
+          g_warning ("'gestures.swipes' must be an array");
+          return;
+        }
+
+      arr = json_node_get_array (sn);
+      for (i = 0; i < json_array_get_length (arr) && c->n_swipes < MAX_SWIPES; i++)
+        {
+          JsonObject *o;
+          const char *dir, *cmd;
+          SwipeBinding *b;
+          double f = 0;
+
+          if (!JSON_NODE_HOLDS_OBJECT (json_array_get_element (arr, i)))
+            continue;
+
+          o = json_array_get_object_element (arr, i);
+          dir = json_object_get_string_member_with_default (o, "direction", "");
+          cmd = json_object_get_string_member_with_default (o, "command", "");
+          get_number (o, "fingers", 3, 5, &f);
+          b = &c->swipes[c->n_swipes];
+
+          if (f == 0 || !*cmd || !meta_commands_is_known (cmd))
+            {
+              g_warning ("gestures.swipes[%u]: needs fingers (3-5), a direction and a known command", i);
+              continue;
+            }
+
+          if (g_str_equal (dir, "left"))
+            b->dx = -1, b->dy = 0;
+          else if (g_str_equal (dir, "right"))
+            b->dx = 1, b->dy = 0;
+          else if (g_str_equal (dir, "up"))
+            b->dx = 0, b->dy = -1;
+          else if (g_str_equal (dir, "down"))
+            b->dx = 0, b->dy = 1;
+          else
+            {
+              g_warning ("gestures.swipes[%u]: invalid direction '%s'", i, dir);
+              continue;
+            }
+
+          b->fingers = (guint) f;
+          b->command = g_strdup (cmd);
+          c->n_swipes++;
+        }
+    }
+}
+
+static gboolean
+has_swipe_for (GestureConfig *c,
+               guint          fingers)
+{
+  guint i;
+
+  for (i = 0; i < c->n_swipes; i++)
+    {
+      if (c->swipes[i].fingers == fingers)
+        return TRUE;
+    }
+  return FALSE;
 }
 
 static double
@@ -154,8 +238,10 @@ swipe_begin (MetaGestures *self,
              guint         fingers)
 {
   self->fingers = fingers;
-  self->swallow = fingers == self->config.fingers;
+  self->swallow = fingers == self->config.fingers ||
+                  has_swipe_for (&self->config, fingers);
   self->ax = self->ay = 0;
+  self->bx = self->by = 0;
   self->fx = self->last_dx = 0;
 }
 
@@ -173,7 +259,11 @@ swipe_update (MetaGestures *self,
     }
 
   if (self->fingers != self->config.fingers)
-    return FALSE;
+    {
+      self->bx += dx;
+      self->by += dy;
+      return FALSE;
+    }
 
   self->ax += dx;
   self->ay += dy;
@@ -202,7 +292,37 @@ swipe_end (MetaGestures *self,
   int direction = 0;
 
   if (!self->grabbing)
-    return FALSE;
+    {
+      if (!cancelled && self->fingers != self->config.fingers &&
+          has_swipe_for (&self->config, self->fingers))
+        {
+          double ax = fabs (self->bx), ay = fabs (self->by);
+          int dx = 0, dy = 0;
+          guint i;
+
+          meta_display_get_size (meta_plugin_get_display (self->plugin), &width, &height);
+          if (MAX (ax, ay) >= MAX (self->config.threshold,
+                                   width * self->config.threshold_percent / 100.0))
+            {
+              if (ax > ay)
+                dx = self->bx > 0 ? 1 : -1;
+              else
+                dy = self->by > 0 ? 1 : -1;
+
+              for (i = 0; i < self->config.n_swipes; i++)
+                {
+                  SwipeBinding *b = &self->config.swipes[i];
+
+                  if (b->fingers == self->fingers && b->dx == dx && b->dy == dy)
+                    {
+                      meta_commands_dispatch (self->plugin, b->command);
+                      break;
+                    }
+                }
+            }
+        }
+      return FALSE;
+    }
   self->grabbing = FALSE;
 
   display = meta_plugin_get_display (self->plugin);
@@ -278,7 +398,7 @@ meta_gestures_new (MetaPlugin *plugin)
 
   if (!self->config.enabled)
     {
-      g_free (self);
+      meta_gestures_free (self);
       return NULL;
     }
 
@@ -292,8 +412,13 @@ meta_gestures_new (MetaPlugin *plugin)
 void
 meta_gestures_free (MetaGestures *self)
 {
+  guint i;
+
   if (!self)
     return;
+
+  for (i = 0; i < self->config.n_swipes; i++)
+    g_free (self->config.swipes[i].command);
 
   if (self->stage)
     {

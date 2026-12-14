@@ -102,6 +102,14 @@ gboolean meta_layout_manager_set_option      (MetaLayoutManager *manager,
                                               const char        *name,
                                               const char        *value);
 
+/* Monitor commands. @spec is left|right|up|down, next|previous (cyclic) or a
+ * 1-based index. Never triggered by window focus movement. */
+gboolean meta_layout_manager_focus_monitor          (MetaLayoutManager *manager,
+                                                     const char        *spec);
+gboolean meta_layout_manager_move_window_to_monitor (MetaLayoutManager *manager,
+                                                     const char        *spec,
+                                                     gboolean           follow);
+
 MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
                                              int                monitor,
                                              int                workspace);
