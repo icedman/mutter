@@ -47,6 +47,7 @@
 #include "compositor/plugins/wallpaper.h"
 #include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/window-border.h"
+#include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/workspace-grab.h"
 #include "compositor/plugins/xdg-decoration.h"
 
@@ -154,6 +155,7 @@ struct _MetaDefaultPluginPrivate
   MetaWallpaper *wallpaper;
   MetaKeybindings *keybindings;
   MetaGestures *gestures;
+  MetaLayoutManager *layout;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -199,6 +201,7 @@ meta_default_plugin_finalize (GObject *object)
 
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
   g_clear_pointer (&priv->gestures, meta_gestures_free);
+  g_clear_pointer (&priv->layout, meta_layout_manager_free);
   g_clear_pointer (&priv->keybindings, meta_keybindings_free);
   g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
@@ -487,6 +490,7 @@ start (MetaPlugin *plugin)
   meta_window_behavior_load ();
   self->priv->keybindings = meta_keybindings_new (plugin);
   self->priv->gestures = meta_gestures_new (plugin);
+  self->priv->layout = meta_layout_manager_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }
@@ -622,6 +626,11 @@ meta_default_plugin_grab_begin (MetaPlugin *plugin)
   int current = meta_workspace_manager_get_active_workspace_index (wm);
   int width, height, i;
   GList *l;
+
+  /* Virtual-workspace switching has no gesture animation yet (the grab below
+   * animates Mutter workspaces, which the layout system doesn't use). */
+  if (priv->layout)
+    return FALSE;
 
   if (priv->grab_active || priv->tml_switch_workspace1)
     return FALSE;
@@ -920,6 +929,13 @@ minimize (MetaPlugin *plugin, MetaWindowActor *window_actor)
   ClutterActor *actor  = CLUTTER_ACTOR (window_actor);
 
 
+  /* Windows hidden by the layout system (inactive virtual workspace). */
+  if (meta_layout_manager_skip_animation (meta_window))
+    {
+      meta_plugin_minimize_completed (plugin, window_actor);
+      return;
+    }
+
   type = meta_window_get_window_type (meta_window);
 
   if (!meta_window_get_icon_geometry(meta_window, &icon_geometry))
@@ -1124,6 +1140,9 @@ map (MetaPlugin *plugin, MetaWindowActor *window_actor)
   type = meta_window_get_window_type (meta_window);
 
   meta_window_border_attach (window_actor, &priv->border_style);
+
+  if (priv->layout)
+    meta_layout_manager_window_mapped (priv->layout, meta_window);
 
   if (type == META_WINDOW_NORMAL)
     {

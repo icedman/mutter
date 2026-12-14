@@ -10,6 +10,7 @@
 #include "config.h"
 
 #include "compositor/plugins/commands.h"
+#include "compositor/plugins/layout-manager.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -189,6 +190,11 @@ static gboolean
 activate_workspace_index (MetaPlugin *plugin,
                           int         index)
 {
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  if (layout)
+    return meta_layout_manager_workspace (layout, index);
+
   MetaDisplay *display = meta_plugin_get_display (plugin);
   MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
   MetaWorkspace *ws = meta_workspace_manager_get_workspace_by_index (wm, index);
@@ -204,6 +210,11 @@ static gboolean
 activate_workspace_relative (MetaPlugin *plugin,
                              int         delta)
 {
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  if (layout)
+    return meta_layout_manager_workspace_step (layout, delta);
+
   MetaDisplay *display = meta_plugin_get_display (plugin);
   MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
 
@@ -243,6 +254,45 @@ cmd_workspace (MetaPlugin *plugin, char **argv)
   return activate_workspace_index (plugin, (int) n - 1);
 }
 
+/* "moveWindowToWorkspace N|next|previous [follow]" — N is 1-based. */
+static gboolean
+cmd_move_window_to_workspace (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+  gboolean follow = argv[1] && argv[2] && g_str_equal (argv[2], "follow");
+  char *end = NULL;
+  long n;
+
+  if (!layout || !argv[1])
+    return FALSE;
+
+  if (g_str_equal (argv[1], "next"))
+    return meta_layout_manager_move_window_to_workspace_step (layout, 1, follow);
+  if (g_str_equal (argv[1], "previous"))
+    return meta_layout_manager_move_window_to_workspace_step (layout, -1, follow);
+
+  n = strtol (argv[1], &end, 10);
+  if (*end != '\0' || n < 1)
+    {
+      g_warning ("moveWindowToWorkspace: invalid index '%s'", argv[1]);
+      return FALSE;
+    }
+
+  return meta_layout_manager_move_window_to_workspace (layout, (int) n - 1, follow);
+}
+
+static gboolean
+cmd_layout_dump (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  if (!layout)
+    return FALSE;
+
+  meta_layout_manager_dump (layout);
+  return TRUE;
+}
+
 static const Command commands[] = {
   { "exec", cmd_exec },
   { "focusWindowLeft", cmd_focus_left },
@@ -256,6 +306,8 @@ static const Command commands[] = {
   { "workspaceNext", cmd_workspace_next },
   { "workspacePrevious", cmd_workspace_previous },
   { "workspace", cmd_workspace },
+  { "moveWindowToWorkspace", cmd_move_window_to_workspace },
+  { "layoutDump", cmd_layout_dump },
 };
 
 static const Command *

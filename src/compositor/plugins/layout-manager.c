@@ -1,0 +1,743 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+#include "config.h"
+
+#include "compositor/plugins/layout-manager.h"
+
+#include <json-glib/json-glib.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "compositor/plugins/commands.h"
+#include "compositor/plugins/plugin-config.h"
+#include "meta/display.h"
+#include "meta/meta-backend.h"
+#include "meta/meta-context.h"
+#include "meta/meta-monitor-manager.h"
+
+#define SKIP_ANIMATION_KEY "mutterland-layout-skip-animation"
+
+typedef struct _LWin LWin;
+
+typedef struct
+{
+  GList *windows; /* LWin*, most recently focused first */
+} LWorkspace;
+
+typedef struct
+{
+  GPtrArray *workspaces; /* LWorkspace* */
+  int active;
+} LMonitor;
+
+struct _LWin
+{
+  MetaLayoutManager *manager;
+  MetaWindow *window;
+  int monitor;
+  int workspace;
+
+  /* Minimize bookkeeping, see on_minimized_changed(). */
+  gboolean expected_minimized;   /* what we believe Mutter's state to be */
+  gboolean hidden_by_layout;     /* on an inactive virtual workspace */
+  gboolean user_minimized;       /* minimized by the user, stays hidden */
+
+  gulong minimized_id;
+  gulong unmanaged_id;
+};
+
+struct _MetaLayoutManager
+{
+  MetaPlugin *plugin;
+  MetaDisplay *display;
+  MetaMonitorManager *monitor_manager;
+
+  int n_workspaces;
+  gboolean wrap;
+
+  GPtrArray *monitors;       /* LMonitor* */
+  GHashTable *windows;       /* MetaWindow* -> LWin* */
+
+  gulong focus_id;
+  gulong entered_monitor_id;
+  gulong monitors_changed_id;
+};
+
+static MetaLayoutManager *default_manager;
+
+/* --- model helpers ----------------------------------------------------- */
+
+static LWorkspace *
+lworkspace_new (void)
+{
+  return g_new0 (LWorkspace, 1);
+}
+
+static void
+lworkspace_free (LWorkspace *ws)
+{
+  g_list_free (ws->windows);
+  g_free (ws);
+}
+
+static LMonitor *
+lmonitor_new (int n_workspaces)
+{
+  LMonitor *m = g_new0 (LMonitor, 1);
+  int i;
+
+  m->workspaces = g_ptr_array_new_with_free_func ((GDestroyNotify) lworkspace_free);
+  for (i = 0; i < n_workspaces; i++)
+    g_ptr_array_add (m->workspaces, lworkspace_new ());
+  return m;
+}
+
+static void
+lmonitor_free (LMonitor *m)
+{
+  g_ptr_array_free (m->workspaces, TRUE);
+  g_free (m);
+}
+
+static LWorkspace *
+lwin_workspace (MetaLayoutManager *self,
+                LWin              *lw)
+{
+  LMonitor *m = g_ptr_array_index (self->monitors, lw->monitor);
+
+  return g_ptr_array_index (m->workspaces, lw->workspace);
+}
+
+static LMonitor *
+get_monitor (MetaLayoutManager *self,
+             int                index)
+{
+  if (index < 0 || index >= (int) self->monitors->len)
+    return NULL;
+  return g_ptr_array_index (self->monitors, index);
+}
+
+static gboolean
+is_eligible (MetaWindow *window)
+{
+  return meta_window_get_window_type (window) == META_WINDOW_NORMAL &&
+         !meta_window_is_override_redirect (window) &&
+         !meta_window_get_transient_for (window) &&
+         !meta_window_is_skip_taskbar (window) &&
+         meta_window_can_minimize (window);
+}
+
+static gboolean
+window_is_minimized (MetaWindow *window)
+{
+  gboolean minimized = FALSE;
+
+  g_object_get (window, "minimized", &minimized, NULL);
+  return minimized;
+}
+
+/* --- showing / hiding -------------------------------------------------- */
+
+static void
+mark_skip_animation (MetaWindow *window)
+{
+  g_object_set_data (G_OBJECT (window), SKIP_ANIMATION_KEY, GINT_TO_POINTER (1));
+}
+
+gboolean
+meta_layout_manager_skip_animation (MetaWindow *window)
+{
+  gboolean skip = g_object_get_data (G_OBJECT (window), SKIP_ANIMATION_KEY) != NULL;
+
+  if (skip)
+    g_object_set_data (G_OBJECT (window), SKIP_ANIMATION_KEY, NULL);
+  return skip;
+}
+
+static void
+lwin_hide (LWin *lw)
+{
+  lw->hidden_by_layout = TRUE;
+
+  if (!lw->expected_minimized)
+    {
+      lw->expected_minimized = TRUE;
+      mark_skip_animation (lw->window);
+      meta_window_minimize (lw->window);
+    }
+}
+
+static void
+lwin_show (LWin *lw)
+{
+  lw->hidden_by_layout = FALSE;
+
+  if (lw->expected_minimized && !lw->user_minimized)
+    {
+      lw->expected_minimized = FALSE;
+      meta_window_unminimize (lw->window);
+    }
+}
+
+/* --- switching --------------------------------------------------------- */
+
+static void
+focus_workspace_window (MetaLayoutManager *self,
+                        LMonitor          *mon)
+{
+  LWorkspace *ws = g_ptr_array_index (mon->workspaces, mon->active);
+  GList *l;
+
+  for (l = ws->windows; l; l = l->next)
+    {
+      LWin *lw = l->data;
+
+      if (!lw->user_minimized)
+        {
+          meta_window_activate (lw->window,
+                                meta_display_get_current_time_roundtrip (self->display));
+          return;
+        }
+    }
+}
+
+static gboolean
+switch_workspace (MetaLayoutManager *self,
+                  int                monitor,
+                  int                index)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  LWorkspace *old_ws, *new_ws;
+  GList *l;
+
+  if (!mon || index < 0 || index >= (int) mon->workspaces->len)
+    return FALSE;
+
+  if (index == mon->active)
+    return TRUE;
+
+  old_ws = g_ptr_array_index (mon->workspaces, mon->active);
+  new_ws = g_ptr_array_index (mon->workspaces, index);
+
+  for (l = old_ws->windows; l; l = l->next)
+    lwin_hide (l->data);
+
+  mon->active = index;
+
+  for (l = new_ws->windows; l; l = l->next)
+    lwin_show (l->data);
+
+  focus_workspace_window (self, mon);
+  return TRUE;
+}
+
+static int
+focused_monitor (MetaLayoutManager *self)
+{
+  MetaWindow *focus = meta_display_get_focus_window (self->display);
+  LWin *lw = focus ? g_hash_table_lookup (self->windows, focus) : NULL;
+
+  if (lw)
+    return lw->monitor;
+
+  return CLAMP (meta_display_get_current_monitor (self->display),
+                0, (int) self->monitors->len - 1);
+}
+
+static LWin *
+focused_lwin (MetaLayoutManager *self)
+{
+  MetaWindow *focus = meta_display_get_focus_window (self->display);
+
+  return focus ? g_hash_table_lookup (self->windows, focus) : NULL;
+}
+
+/* --- ownership --------------------------------------------------------- */
+
+static void
+lwin_detach (MetaLayoutManager *self,
+             LWin              *lw)
+{
+  LWorkspace *ws = lwin_workspace (self, lw);
+
+  ws->windows = g_list_remove (ws->windows, lw);
+}
+
+/* Puts @lw on @workspace of @monitor (its current monitor's active one if
+ * @workspace < 0), showing or hiding it accordingly. */
+static void
+lwin_assign (MetaLayoutManager *self,
+             LWin              *lw,
+             int                monitor,
+             int                workspace)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  LWorkspace *ws;
+
+  if (!mon)
+    return;
+
+  if (workspace < 0)
+    workspace = mon->active;
+
+  lw->monitor = monitor;
+  lw->workspace = workspace;
+  ws = lwin_workspace (self, lw);
+  ws->windows = g_list_prepend (ws->windows, lw);
+
+  if (workspace == mon->active)
+    lwin_show (lw);
+  else
+    lwin_hide (lw);
+}
+
+static void
+on_minimized_changed (MetaWindow *window,
+                      GParamSpec *pspec,
+                      LWin       *lw)
+{
+  MetaLayoutManager *self = lw->manager;
+  gboolean minimized = window_is_minimized (window);
+
+  /* A change we made ourselves. */
+  if (minimized == lw->expected_minimized)
+    return;
+
+  lw->expected_minimized = minimized;
+
+  if (minimized)
+    {
+      lw->user_minimized = TRUE;
+      return;
+    }
+
+  lw->user_minimized = FALSE;
+
+  /* Something (alt-tab, xdg-activation, a notification…) brought a window of
+   * an inactive virtual workspace back: follow it there. */
+  if (lw->hidden_by_layout)
+    switch_workspace (self, lw->monitor, lw->workspace);
+}
+
+static void
+on_window_unmanaged (MetaWindow *window,
+                     LWin       *lw)
+{
+  MetaLayoutManager *self = lw->manager;
+
+  lwin_detach (self, lw);
+  g_hash_table_remove (self->windows, window);
+}
+
+static void
+lwin_free (LWin *lw)
+{
+  if (lw->minimized_id)
+    g_signal_handler_disconnect (lw->window, lw->minimized_id);
+  if (lw->unmanaged_id)
+    g_signal_handler_disconnect (lw->window, lw->unmanaged_id);
+  g_free (lw);
+}
+
+void
+meta_layout_manager_window_mapped (MetaLayoutManager *self,
+                                   MetaWindow        *window)
+{
+  LWin *lw;
+  int monitor;
+
+  if (g_hash_table_contains (self->windows, window) || !is_eligible (window))
+    return;
+
+  monitor = CLAMP (meta_window_get_monitor (window), 0, (int) self->monitors->len - 1);
+
+  lw = g_new0 (LWin, 1);
+  lw->manager = self;
+  lw->window = window;
+  lw->expected_minimized = window_is_minimized (window);
+  lw->user_minimized = lw->expected_minimized;
+  g_hash_table_insert (self->windows, window, lw);
+
+  /* Present on every Mutter workspace so Mutter's own workspace switching
+   * can never hide it; visibility is ours to manage. */
+  meta_window_stick (window);
+
+  lw->minimized_id = g_signal_connect (window, "notify::minimized",
+                                       G_CALLBACK (on_minimized_changed), lw);
+  lw->unmanaged_id = g_signal_connect (window, "unmanaged",
+                                       G_CALLBACK (on_window_unmanaged), lw);
+
+  lwin_assign (self, lw, monitor, -1);
+}
+
+/* --- display / monitor signals ----------------------------------------- */
+
+static void
+on_focus_window_changed (MetaDisplay       *display,
+                         GParamSpec        *pspec,
+                         MetaLayoutManager *self)
+{
+  MetaWindow *focus = meta_display_get_focus_window (display);
+  LWin *lw = focus ? g_hash_table_lookup (self->windows, focus) : NULL;
+  LWorkspace *ws;
+
+  if (!lw)
+    return;
+
+  /* Most recently focused first. */
+  ws = lwin_workspace (self, lw);
+  ws->windows = g_list_remove (ws->windows, lw);
+  ws->windows = g_list_prepend (ws->windows, lw);
+}
+
+static void
+on_window_entered_monitor (MetaDisplay       *display,
+                           int                monitor,
+                           MetaWindow        *window,
+                           MetaLayoutManager *self)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+
+  if (!lw || lw->monitor == monitor || !get_monitor (self, monitor))
+    return;
+
+  /* Dragged (or otherwise moved) to another monitor: it joins that monitor's
+   * active workspace. */
+  lwin_detach (self, lw);
+  lwin_assign (self, lw, monitor, -1);
+}
+
+static void
+rebuild_monitors (MetaLayoutManager *self)
+{
+  int n = MAX (meta_display_get_n_monitors (self->display), 1);
+  GHashTableIter iter;
+  gpointer value;
+
+  while ((int) self->monitors->len < n)
+    g_ptr_array_add (self->monitors, lmonitor_new (self->n_workspaces));
+
+  if ((int) self->monitors->len == n)
+    return;
+
+  /* Monitors went away: their windows move to the last remaining monitor. */
+  g_hash_table_iter_init (&iter, self->windows);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    {
+      LWin *lw = value;
+
+      if (lw->monitor >= n)
+        {
+          lwin_detach (self, lw);
+          lwin_assign (self, lw, n - 1, -1);
+        }
+    }
+
+  g_ptr_array_set_size (self->monitors, n);
+}
+
+static void
+on_monitors_changed (MetaMonitorManager *manager,
+                     MetaLayoutManager  *self)
+{
+  rebuild_monitors (self);
+}
+
+/* --- commands ---------------------------------------------------------- */
+
+gboolean
+meta_layout_manager_workspace (MetaLayoutManager *self,
+                               int                index)
+{
+  return switch_workspace (self, focused_monitor (self), index);
+}
+
+static gboolean
+resolve_step (MetaLayoutManager *self,
+              int                monitor,
+              int                step,
+              int               *out)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  int n, target;
+
+  if (!mon)
+    return FALSE;
+
+  n = mon->workspaces->len;
+  target = mon->active + step;
+
+  if (target < 0 || target >= n)
+    {
+      if (!self->wrap || n <= 1)
+        return FALSE;
+      target = ((target % n) + n) % n;
+    }
+
+  *out = target;
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_workspace_step (MetaLayoutManager *self,
+                                    int                step)
+{
+  int monitor = focused_monitor (self);
+  int target;
+
+  return resolve_step (self, monitor, step, &target) &&
+         switch_workspace (self, monitor, target);
+}
+
+gboolean
+meta_layout_manager_move_window_to_workspace (MetaLayoutManager *self,
+                                              int                index,
+                                              gboolean           follow)
+{
+  LWin *lw = focused_lwin (self);
+  LMonitor *mon;
+
+  if (!lw)
+    return FALSE;
+
+  mon = get_monitor (self, lw->monitor);
+  if (index < 0 || index >= (int) mon->workspaces->len)
+    return FALSE;
+
+  if (index != lw->workspace)
+    {
+      int monitor = lw->monitor;
+
+      lwin_detach (self, lw);
+      lwin_assign (self, lw, monitor, index);
+
+      if (follow)
+        switch_workspace (self, monitor, index);
+      else
+        focus_workspace_window (self, mon);
+    }
+
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_move_window_to_workspace_step (MetaLayoutManager *self,
+                                                   int                step,
+                                                   gboolean           follow)
+{
+  LWin *lw = focused_lwin (self);
+  int target;
+
+  return lw && resolve_step (self, lw->monitor, step, &target) &&
+         meta_layout_manager_move_window_to_workspace (self, target, follow);
+}
+
+gboolean
+meta_layout_manager_set_wrap (MetaLayoutManager *self,
+                              gboolean           wrap)
+{
+  self->wrap = wrap;
+  return TRUE;
+}
+
+int
+meta_layout_manager_get_n_workspaces (MetaLayoutManager *self)
+{
+  return self->n_workspaces;
+}
+
+void
+meta_layout_manager_dump (MetaLayoutManager *self)
+{
+  MetaWindow *focus = meta_display_get_focus_window (self->display);
+  guint m;
+  int w;
+
+  g_message ("LAYOUT focus='%s' wrap=%d",
+             focus ? meta_window_get_title (focus) : "(none)", self->wrap);
+
+  for (m = 0; m < self->monitors->len; m++)
+    {
+      LMonitor *mon = g_ptr_array_index (self->monitors, m);
+
+      for (w = 0; w < (int) mon->workspaces->len; w++)
+        {
+          LWorkspace *ws = g_ptr_array_index (mon->workspaces, w);
+          GString *s = g_string_new (NULL);
+          GList *l;
+
+          for (l = ws->windows; l; l = l->next)
+            {
+              LWin *lw = l->data;
+
+              g_string_append_printf (s, " %s%s", meta_window_get_title (lw->window),
+                                      lw->hidden_by_layout ? "(hidden)" : "");
+            }
+
+          g_message ("LAYOUT mon%u ws%d%s:%s", m, w + 1,
+                     (int) mon->active == w ? "*" : "", s->str);
+          g_string_free (s, TRUE);
+        }
+    }
+}
+
+/* --- debug script ------------------------------------------------------ */
+
+/* MUTTER_LAYOUT_SCRIPT="2000:workspace 2;4000:layoutDump" dispatches the
+ * given commands after the given delays (ms since start), for headless
+ * testing where no key can be pressed. */
+typedef struct
+{
+  MetaLayoutManager *manager;
+  char *command;
+} ScriptStep;
+
+static gboolean
+run_script_step (gpointer data)
+{
+  ScriptStep *step = data;
+
+  if (meta_layout_manager_get () == step->manager)
+    {
+      g_message ("LAYOUT script: %s", step->command);
+      meta_commands_dispatch (step->manager->plugin, step->command);
+    }
+  g_free (step->command);
+  g_free (step);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_script (MetaLayoutManager *self,
+                 const char        *script)
+{
+  g_auto (GStrv) steps = g_strsplit (script, ";", -1);
+  int i;
+
+  for (i = 0; steps[i]; i++)
+    {
+      char *colon = strchr (steps[i], ':');
+      ScriptStep *step;
+
+      if (!colon)
+        continue;
+
+      step = g_new0 (ScriptStep, 1);
+      step->manager = self;
+      step->command = g_strdup (colon + 1);
+      g_timeout_add_full (G_PRIORITY_DEFAULT, (guint) atoi (steps[i]),
+                          run_script_step, step, NULL);
+    }
+}
+
+/* --- lifecycle --------------------------------------------------------- */
+
+static JsonObject *
+get_layout_config (JsonParser *parser)
+{
+  JsonObject *root;
+
+  if (!parser || !json_parser_get_root (parser) ||
+      !JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+    return NULL;
+
+  root = json_node_get_object (json_parser_get_root (parser));
+  if (!json_object_has_member (root, "layout") ||
+      !JSON_NODE_HOLDS_OBJECT (json_object_get_member (root, "layout")))
+    return NULL;
+
+  return json_object_get_object_member (root, "layout");
+}
+
+MetaLayoutManager *
+meta_layout_manager_new (MetaPlugin *plugin)
+{
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  JsonObject *cfg = get_layout_config (parser);
+  MetaLayoutManager *self;
+  MetaContext *context;
+  MetaBackend *backend;
+  const char *script;
+
+  if (!cfg || !json_object_get_boolean_member_with_default (cfg, "enabled", FALSE))
+    return NULL;
+
+  self = g_new0 (MetaLayoutManager, 1);
+  self->plugin = plugin;
+  self->display = meta_plugin_get_display (plugin);
+  context = meta_display_get_context (self->display);
+  backend = meta_context_get_backend (context);
+  self->monitor_manager = meta_backend_get_monitor_manager (backend);
+
+  self->n_workspaces = CLAMP ((int) json_object_get_int_member_with_default (cfg, "workspaces", 4),
+                              1, 32);
+  self->wrap = json_object_get_boolean_member_with_default (cfg, "wrap_workspaces", FALSE);
+
+  self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
+  self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
+  rebuild_monitors (self);
+
+  self->focus_id = g_signal_connect (self->display, "notify::focus-window",
+                                     G_CALLBACK (on_focus_window_changed), self);
+  self->entered_monitor_id = g_signal_connect (self->display, "window-entered-monitor",
+                                               G_CALLBACK (on_window_entered_monitor), self);
+  self->monitors_changed_id = g_signal_connect (self->monitor_manager, "monitors-changed",
+                                                G_CALLBACK (on_monitors_changed), self);
+
+  default_manager = self;
+
+  script = g_getenv ("MUTTER_LAYOUT_SCRIPT");
+  if (script)
+    schedule_script (self, script);
+
+  g_message ("Layout: enabled (%d workspaces per monitor, wrap %s)",
+             self->n_workspaces, self->wrap ? "on" : "off");
+  return self;
+}
+
+void
+meta_layout_manager_free (MetaLayoutManager *self)
+{
+  if (!self)
+    return;
+
+  if (default_manager == self)
+    default_manager = NULL;
+
+  g_clear_signal_handler (&self->focus_id, self->display);
+  g_clear_signal_handler (&self->entered_monitor_id, self->display);
+  g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);
+
+  /* Leave no window hidden behind. */
+  if (self->windows)
+    {
+      GHashTableIter iter;
+      gpointer value;
+
+      g_hash_table_iter_init (&iter, self->windows);
+      while (g_hash_table_iter_next (&iter, NULL, &value))
+        {
+          LWin *lw = value;
+
+          if (lw->hidden_by_layout && !lw->user_minimized)
+            meta_window_unminimize (lw->window);
+        }
+    }
+
+  g_clear_pointer (&self->windows, g_hash_table_destroy);
+  g_clear_pointer (&self->monitors, g_ptr_array_unref);
+  g_free (self);
+}
+
+MetaLayoutManager *
+meta_layout_manager_get (void)
+{
+  return default_manager;
+}

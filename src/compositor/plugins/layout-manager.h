@@ -1,0 +1,62 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+/*
+ * Per-monitor virtual workspaces (see agents/LAYOUT.md §3-§6).
+ *
+ * Mutter workspaces are global, so the plugin owns its own model: monitors
+ * have workspaces, workspaces have windows. Managed windows are made sticky
+ * (present on every Mutter workspace, so Mutter's own workspace switching can
+ * never hide them) and the windows of inactive virtual workspaces are hidden
+ * by minimizing them. Enabled with  "layout": { "enabled": true }  in
+ * ~/.config/mutterland/config.json (off by default).
+ */
+
+#pragma once
+
+#include <glib.h>
+
+#include "meta/meta-plugin.h"
+#include "meta/window.h"
+
+typedef struct _MetaLayoutManager MetaLayoutManager;
+
+/* Returns NULL (and installs nothing) unless the config enables layout. */
+MetaLayoutManager * meta_layout_manager_new  (MetaPlugin *plugin);
+void                meta_layout_manager_free (MetaLayoutManager *manager);
+
+/* The active manager, or NULL if the layout system is disabled. */
+MetaLayoutManager * meta_layout_manager_get (void);
+
+/* Called from the plugin's map hook: takes ownership of eligible windows. */
+void meta_layout_manager_window_mapped (MetaLayoutManager *manager,
+                                        MetaWindow        *window);
+
+/* TRUE if @window is being shown/hidden by the layout system, in which case
+ * the plugin must not animate it (and must complete the effect at once). */
+gboolean meta_layout_manager_skip_animation (MetaWindow *window);
+
+/* Commands (act on the focused monitor). Indices are 0-based here. */
+gboolean meta_layout_manager_workspace      (MetaLayoutManager *manager,
+                                             int                index);
+gboolean meta_layout_manager_workspace_step (MetaLayoutManager *manager,
+                                             int                step);
+gboolean meta_layout_manager_move_window_to_workspace (MetaLayoutManager *manager,
+                                                       int                index,
+                                                       gboolean           follow);
+gboolean meta_layout_manager_move_window_to_workspace_step (MetaLayoutManager *manager,
+                                                            int                step,
+                                                            gboolean           follow);
+gboolean meta_layout_manager_set_wrap (MetaLayoutManager *manager,
+                                       gboolean           wrap);
+
+int      meta_layout_manager_get_n_workspaces (MetaLayoutManager *manager);
+
+/* Logs the whole model (debug). */
+void     meta_layout_manager_dump (MetaLayoutManager *manager);
