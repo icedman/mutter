@@ -719,6 +719,8 @@ Exit criteria:
 
 ### Phase 7 — Keyboard interactivity and focus policy
 
+Status: implemented, tested (`focus-*` cases). Core gained `meta_window_set_shell_focus_policy(window, focusable, focus_on_click)` (sets `window->input`, lets dock-type windows take focus on click, releases focus when a window becomes unfocusable). Plugin policy: `none` = unfocusable; `on_demand` = focusable and click-to-focus, never focused automatically; `exclusive` on top/overlay = focused on map/commit and re-focused whenever focus moves elsewhere (`notify::focus-window`), highest layer then newest surface wins; `exclusive` on bottom/background behaves like on_demand. Unmapped surfaces are unfocusable, so closing/unmapping an exclusive surface returns focus to the default window. Not verified: real click/keyboard input and popup keyboard behavior (Phase 8), demo dropdown. An exclusive surface also blocks the user from focusing normal windows by click (focus is taken back) — matches the protocol, but note for the shell UX.
+
 Goal: implement `keyboard_interactivity` modes correctly.
 
 Tasks:

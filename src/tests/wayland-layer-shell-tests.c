@@ -607,6 +607,133 @@ layer_shell_stacking_set_layer (void)
   meta_wayland_test_client_finish (client);
 }
 
+/* @width is the width of the window that must have the focus, or 0 for none.
+ * Also checks whether asking for focus on a window of that width works. */
+static void
+assert_focus (int width)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  MetaWindow *focus = meta_display_get_focus_window (display);
+  MtkRectangle rect;
+
+  if (width == 0)
+    {
+      g_assert_null (focus);
+      return;
+    }
+
+  g_assert_nonnull (focus);
+  meta_window_get_frame_rect (focus, &rect);
+  g_assert_cmpint (rect.width, ==, width);
+}
+
+/* Tries to focus the only window as a user click would. */
+static MetaWindow *
+find_window_with_width (int width)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  g_autoptr (GSList) windows = NULL;
+  GSList *l;
+
+  windows = meta_display_list_windows (display, META_LIST_DEFAULT);
+  for (l = windows; l; l = l->next)
+    {
+      MtkRectangle rect;
+
+      meta_window_get_frame_rect (l->data, &rect);
+      if (rect.width == width)
+        return l->data;
+    }
+
+  g_error ("No window of width %d", width);
+}
+
+static void
+run_focus_client (const char *test_case,
+                  int         n_sync_points,
+                  void      (*check) (int sync_point))
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  MetaWaylandTestClient *client;
+  int i;
+
+  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+                                                   test_case, NULL);
+  for (i = 0; i < n_sync_points; i++)
+    {
+      meta_wayland_test_driver_wait_for_sync_point (test_driver, i);
+      wait_for_two_paints (backend);
+      check (i);
+      meta_wayland_test_driver_emit_sync_event (test_driver, i);
+    }
+  meta_wayland_test_client_finish (client);
+}
+
+static void
+check_focus_none (int sync_point)
+{
+  assert_focus (0);
+  meta_window_focus (find_window_with_width (30),
+                     meta_display_get_current_time_roundtrip (
+                       meta_context_get_display (test_context)));
+  assert_focus (0);
+}
+
+static void
+check_focus_on_demand (int sync_point)
+{
+  assert_focus (0);
+  meta_window_focus (find_window_with_width (30),
+                     meta_display_get_current_time_roundtrip (
+                       meta_context_get_display (test_context)));
+  assert_focus (30);
+}
+
+static void
+check_focus_exclusive (int sync_point)
+{
+  assert_focus (sync_point == 0 ? 30 : 0);
+}
+
+static void
+check_focus_exclusive_bottom (int sync_point)
+{
+  assert_focus (0);
+}
+
+static void
+check_focus_exclusive_priority (int sync_point)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+
+  assert_focus (40);
+
+  /* Others can't steal the focus. */
+  meta_window_focus (find_window_with_width (30),
+                     meta_display_get_current_time_roundtrip (display));
+  assert_focus (40);
+}
+
+static void
+check_focus_change (int sync_point)
+{
+  assert_focus (sync_point == 1 ? 30 : 0);
+}
+
+#define FOCUS_TEST(name, case_name, n) \
+  static void \
+  layer_shell_##name (void) \
+  { \
+    run_focus_client (case_name, n, check_##name); \
+  }
+
+FOCUS_TEST (focus_none, "focus-none", 1)
+FOCUS_TEST (focus_on_demand, "focus-on-demand", 1)
+FOCUS_TEST (focus_exclusive, "focus-exclusive", 2)
+FOCUS_TEST (focus_exclusive_bottom, "focus-exclusive-bottom", 1)
+FOCUS_TEST (focus_exclusive_priority, "focus-exclusive-priority", 1)
+FOCUS_TEST (focus_change, "focus-change", 3)
+
 static void
 reload_monitors (void)
 {
@@ -775,6 +902,18 @@ init_tests (void)
                    layer_shell_stacking_layers);
   g_test_add_func ("/wayland/layer-shell/stacking-set-layer",
                    layer_shell_stacking_set_layer);
+  g_test_add_func ("/wayland/layer-shell/focus-none",
+                   layer_shell_focus_none);
+  g_test_add_func ("/wayland/layer-shell/focus-on-demand",
+                   layer_shell_focus_on_demand);
+  g_test_add_func ("/wayland/layer-shell/focus-exclusive",
+                   layer_shell_focus_exclusive);
+  g_test_add_func ("/wayland/layer-shell/focus-exclusive-bottom",
+                   layer_shell_focus_exclusive_bottom);
+  g_test_add_func ("/wayland/layer-shell/focus-exclusive-priority",
+                   layer_shell_focus_exclusive_priority);
+  g_test_add_func ("/wayland/layer-shell/focus-change",
+                   layer_shell_focus_change);
   g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",

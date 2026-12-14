@@ -73,6 +73,8 @@ struct _MetaLayerShell
   gboolean arranging;
   MetaMonitorManager *monitor_manager;
   gulong monitors_changed_id;
+  gulong focus_window_id;
+  gboolean updating_focus;
 };
 
 struct _LayerSurface
@@ -585,6 +587,91 @@ update_window_type (LayerSurface *layer_surface)
                                         stack_layer);
 }
 
+/*
+ * Keyboard interactivity: none surfaces never take focus, on-demand ones can
+ * be focused by the user, and an exclusive surface on the top or overlay
+ * layer holds the focus while it is mapped. Exclusive on the other layers is
+ * treated as on-demand, as other compositors do.
+ */
+static gboolean
+is_exclusive_focus_holder (const LayerSurface *layer_surface)
+{
+  return layer_surface->mapped && !layer_surface->closed &&
+         layer_surface->window &&
+         layer_surface->current.keyboard_interactivity ==
+         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
+         (layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+          layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
+}
+
+static void
+update_focus_policy (LayerSurface *layer_surface)
+{
+  gboolean none;
+
+  if (!layer_surface->window)
+    return;
+
+  none = layer_surface->current.keyboard_interactivity ==
+         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+  /* An unmapped surface can't hold the focus either. */
+  meta_window_set_shell_focus_policy (layer_surface->window,
+                                      !none && layer_surface->mapped,
+                                      !none);
+}
+
+/* The exclusive surface that should hold the focus: the highest layer, and
+ * the most recently created one among equals. */
+static LayerSurface *
+find_exclusive_focus_holder (MetaLayerShell *shell)
+{
+  LayerSurface *best = NULL;
+  GList *l;
+
+  for (l = shell->surfaces; l; l = l->next)
+    {
+      LayerSurface *layer_surface = l->data;
+
+      if (!is_exclusive_focus_holder (layer_surface))
+        continue;
+
+      if (!best ||
+          layer_surface->current.layer > best->current.layer ||
+          (layer_surface->current.layer == best->current.layer &&
+           layer_surface->seq > best->seq))
+        best = layer_surface;
+    }
+
+  return best;
+}
+
+static void
+update_keyboard_focus (MetaLayerShell *shell)
+{
+  LayerSurface *holder;
+
+  if (!shell || shell->updating_focus)
+    return;
+
+  holder = find_exclusive_focus_holder (shell);
+  if (!holder || meta_window_has_focus (holder->window))
+    return;
+
+  shell->updating_focus = TRUE;
+  meta_window_focus (holder->window,
+                     meta_display_get_current_time_roundtrip (shell->display));
+  shell->updating_focus = FALSE;
+}
+
+static void
+on_focus_window_changed (MetaDisplay    *display,
+                         GParamSpec     *pspec,
+                         MetaLayerShell *shell)
+{
+  /* Nobody else may take the focus away from an exclusive surface. */
+  update_keyboard_focus (shell);
+}
+
 /* Reserve (or release) the work area space for normal windows. */
 static void
 update_strut (LayerSurface *layer_surface,
@@ -620,6 +707,7 @@ arrange_surface (LayerSurface       *layer_surface,
   if (exclusive && layer_surface->mapped)
     apply_exclusive_zone (layer_surface, full, usable, &strut);
   update_window_type (layer_surface);
+  update_focus_policy (layer_surface);
   update_strut (layer_surface, &strut);
 
   /* Initial configure, or the arranged size changed. Sizes the client asked
@@ -797,6 +885,8 @@ arrange_all (MetaLayerShell *shell)
     }
 
   shell->arranging = FALSE;
+
+  update_keyboard_focus (shell);
 }
 
 static void
@@ -919,6 +1009,7 @@ role_unmap (MetaWaylandExternalShellRole *role)
   layer_surface->mapped = FALSE;
   reset_configure_state (layer_surface);
   update_strut (layer_surface, NULL);
+  update_focus_policy (layer_surface);
 
   /* Whatever this surface reserved is available to the others again. */
   arrange_all (layer_surface->shell);
@@ -1376,6 +1467,9 @@ meta_layer_shell_new (MetaPlugin *plugin)
   shell->monitors_changed_id =
     g_signal_connect (shell->monitor_manager, "monitors-changed",
                       G_CALLBACK (on_monitors_changed), shell);
+  shell->focus_window_id =
+    g_signal_connect (shell->display, "notify::focus-window",
+                      G_CALLBACK (on_focus_window_changed), shell);
 
   return shell;
 }
@@ -1389,6 +1483,7 @@ meta_layer_shell_free (MetaLayerShell *shell)
     return;
 
   g_clear_signal_handler (&shell->monitors_changed_id, shell->monitor_manager);
+  g_clear_signal_handler (&shell->focus_window_id, shell->display);
   if (shell->rearrange_later_id)
     {
       MetaCompositor *compositor = meta_display_get_compositor (shell->display);

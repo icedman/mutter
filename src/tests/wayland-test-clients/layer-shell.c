@@ -1121,6 +1121,97 @@ test_geometry_exclusive_any_layer (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+static LayerClient *
+map_with_interactivity (WaylandDisplay *display,
+                        uint32_t        layer,
+                        uint32_t        size,
+                        uint32_t        interactivity)
+{
+  const SurfaceSpec spec = { layer, 0, size, size, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    interactivity);
+  wl_surface_commit (client->surface);
+  assert_no_error (client);
+
+  return client;
+}
+
+#define KB(x) ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_##x
+#define LAYER(x) ZWLR_LAYER_SHELL_V1_LAYER_##x
+
+static int
+test_focus_none (WaylandDisplay *display)
+{
+  map_with_interactivity (display, LAYER (TOP), 30, KB (NONE));
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_focus_on_demand (WaylandDisplay *display)
+{
+  map_with_interactivity (display, LAYER (TOP), 30, KB (ON_DEMAND));
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_focus_exclusive (WaylandDisplay *display)
+{
+  LayerClient *client =
+    map_with_interactivity (display, LAYER (TOP), 30, KB (EXCLUSIVE));
+
+  check_in_with_compositor (display, 0);
+  layer_client_unmap (client);
+  check_in_with_compositor (display, 1);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_focus_exclusive_bottom (WaylandDisplay *display)
+{
+  map_with_interactivity (display, LAYER (BOTTOM), 30, KB (EXCLUSIVE));
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_focus_exclusive_priority (WaylandDisplay *display)
+{
+  map_with_interactivity (display, LAYER (TOP), 30, KB (EXCLUSIVE));
+  map_with_interactivity (display, LAYER (OVERLAY), 40, KB (EXCLUSIVE));
+  map_with_interactivity (display, LAYER (TOP), 50, KB (EXCLUSIVE));
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+/* Changing the interactivity of a mapped surface takes effect on commit. */
+static int
+test_focus_change (WaylandDisplay *display)
+{
+  LayerClient *client =
+    map_with_interactivity (display, LAYER (TOP), 30, KB (NONE));
+
+  check_in_with_compositor (display, 0);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    KB (EXCLUSIVE));
+  wl_surface_commit (client->surface);
+  check_in_with_compositor (display, 1);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (client->layer_surface,
+                                                    KB (NONE));
+  wl_surface_commit (client->surface);
+  check_in_with_compositor (display, 2);
+
+  return EXIT_SUCCESS;
+}
+
 /* Each layer gets a surface of its own size, so the windows can be told apart. */
 static int
 test_stacking_layers (WaylandDisplay *display)
@@ -1242,6 +1333,12 @@ static const struct
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },
   { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "focus-none", test_focus_none },
+  { "focus-on-demand", test_focus_on_demand },
+  { "focus-exclusive", test_focus_exclusive },
+  { "focus-exclusive-bottom", test_focus_exclusive_bottom },
+  { "focus-exclusive-priority", test_focus_exclusive_priority },
+  { "focus-change", test_focus_change },
   { "stacking-layers", test_stacking_layers },
   { "stacking-set-layer", test_stacking_set_layer },
   { "geometry-exclusive-right", test_geometry_exclusive_right },

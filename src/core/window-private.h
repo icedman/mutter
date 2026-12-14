@@ -308,6 +308,10 @@ struct _MetaWindow
   gboolean has_stack_layer_override;
   MetaStackLayer stack_layer_override;
 
+  /* Set by shells that decide whether a dock-like window takes focus when
+   * clicked */
+  gboolean focus_on_click;
+
   /* Number of UnmapNotify that are caused by us, if
    * we get UnmapNotify with none pending then the client
    * is withdrawing the window.
@@ -729,6 +733,11 @@ void meta_window_get_tile_area                  (MetaWindow    *window,
 void meta_window_free_delete_dialog (MetaWindow *window);
 
 MetaStackLayer meta_window_get_default_layer (MetaWindow *window);
+
+META_EXPORT_TEST
+void meta_window_set_shell_focus_policy (MetaWindow *window,
+                                         gboolean    focusable,
+                                         gboolean    focus_on_click);
 
 META_EXPORT_TEST
 void meta_window_set_stack_layer_override (MetaWindow     *window,

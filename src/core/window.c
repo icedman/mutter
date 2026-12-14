@@ -6476,6 +6476,39 @@ meta_window_get_default_layer (MetaWindow *window)
 }
 
 /**
+ * meta_window_set_shell_focus_policy:
+ * @window: a #MetaWindow
+ * @focusable: whether the window may take keyboard focus at all
+ * @focus_on_click: whether clicking the window focuses it even though it is
+ *   a dock-type window
+ *
+ * Lets a shell decide how a dock-like window takes focus. A window that
+ * becomes unfocusable gives up the focus.
+ */
+void
+meta_window_set_shell_focus_policy (MetaWindow *window,
+                                    gboolean    focusable,
+                                    gboolean    focus_on_click)
+{
+  window->focus_on_click = focus_on_click;
+
+  if (window->input == focusable)
+    return;
+
+  window->input = focusable;
+
+  if (!focusable && meta_window_has_focus (window))
+    {
+      MetaWorkspaceManager *workspace_manager =
+        window->display->workspace_manager;
+
+      meta_workspace_focus_default_window (workspace_manager->active_workspace,
+                                           window,
+                                           meta_display_get_current_time_roundtrip (window->display));
+    }
+}
+
+/**
  * meta_window_set_stack_layer_override:
  * @window: a #MetaWindow
  * @enabled: whether to override the stacking layer
@@ -7797,7 +7830,7 @@ meta_window_handle_ungrabbed_event (MetaWindow         *window,
   /* Don't focus panels--they must explicitly request focus.
    * See bug 160470
    */
-  if (window->type != META_WINDOW_DOCK)
+  if (window->type != META_WINDOW_DOCK || window->focus_on_click)
     {
       meta_topic (META_DEBUG_FOCUS,
                   "Focusing %s due to button %u press (display.c)",
