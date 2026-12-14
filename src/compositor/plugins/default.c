@@ -21,6 +21,8 @@
 
 #include "config.h"
 
+#include <math.h>
+
 #include "meta/display.h"
 
 #include <glib/gi18n-lib.h>
@@ -32,17 +34,20 @@
 #include "meta/meta-background-actor.h"
 #include "meta/meta-background-content.h"
 #include "meta/meta-background-group.h"
+#include "meta/meta-workspace-manager.h"
 #include "meta/meta-context.h"
 #include "meta/meta-monitor-manager.h"
 #include "meta/meta-plugin.h"
 #include "meta/util.h"
 #include "meta/window.h"
 
+#include "compositor/plugins/gestures.h"
 #include "compositor/plugins/keybindings.h"
 #include "compositor/plugins/layer-shell.h"
 #include "compositor/plugins/wallpaper.h"
 #include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/window-border.h"
+#include "compositor/plugins/workspace-grab.h"
 #include "compositor/plugins/xdg-decoration.h"
 
 typedef enum
@@ -132,6 +137,15 @@ struct _MetaDefaultPluginPrivate
   ClutterActor          *desktop1;
   ClutterActor          *desktop2;
 
+  /* Interactive (gesture driven) workspace switch: panels for the previous,
+   * current and next workspace. */
+  ClutterActor          *grab_panels[3];
+  ClutterTimeline       *tml_grab[3];
+  gboolean               grab_active;
+  gboolean               grab_committing;
+  gboolean               grab_completes_switch;
+  float                  grab_offset;
+
   ClutterActor          *background_group;
 
   MetaKeymapDescription *keymap_description;
@@ -139,6 +153,7 @@ struct _MetaDefaultPluginPrivate
   MetaLayerShell *layer_shell;
   MetaWallpaper *wallpaper;
   MetaKeybindings *keybindings;
+  MetaGestures *gestures;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -183,6 +198,7 @@ meta_default_plugin_finalize (GObject *object)
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
+  g_clear_pointer (&priv->gestures, meta_gestures_free);
   g_clear_pointer (&priv->keybindings, meta_keybindings_free);
   g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
@@ -470,8 +486,263 @@ start (MetaPlugin *plugin)
   meta_border_style_load (&self->priv->border_style);
   meta_window_behavior_load ();
   self->priv->keybindings = meta_keybindings_new (plugin);
+  self->priv->gestures = meta_gestures_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
+}
+
+/*
+ * Interactive workspace switch (touchpad gestures). The previous, current and
+ * next workspaces are placed in three panels one screen apart and the panels
+ * are translated while the gesture runs. On commit the compositor's regular
+ * switch_workspace() is called by meta_workspace_activate() and finishes the
+ * slide; on cancel the panels animate back.
+ */
+#define GRAB_PANELS 3
+
+static void
+grab_release (MetaPlugin *plugin)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaCompositor *compositor = meta_display_get_compositor (display);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  MetaWorkspace *active = meta_workspace_manager_get_active_workspace (wm);
+  GList *l;
+  int i;
+
+  if (!priv->grab_active)
+    return;
+
+  for (l = meta_compositor_get_window_actors (compositor); l; l = l->next)
+    {
+      MetaWindowActor *window_actor = l->data;
+      ActorPrivate *apriv = get_actor_private (window_actor);
+      ClutterActor *a = CLUTTER_ACTOR (window_actor);
+      MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
+      MetaWorkspace *workspace = meta_window_get_workspace (window);
+
+      if (apriv->orig_parent)
+        {
+          g_object_ref (a);
+          clutter_actor_remove_child (clutter_actor_get_parent (a), a);
+          clutter_actor_add_child (apriv->orig_parent, a);
+          g_object_unref (a);
+          apriv->orig_parent = NULL;
+        }
+
+      if (!workspace || meta_window_is_on_all_workspaces (window))
+        continue;
+
+      if (workspace == active && !meta_window_is_hidden (window))
+        clutter_actor_show (a);
+      else
+        clutter_actor_hide (a);
+    }
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    {
+      g_clear_pointer (&priv->grab_panels[i], clutter_actor_destroy);
+      priv->tml_grab[i] = NULL;
+    }
+
+  priv->grab_active = FALSE;
+  priv->grab_offset = 0;
+}
+
+static void
+on_grab_animation_stopped (ClutterTimeline *timeline,
+                           gboolean         is_finished,
+                           gpointer         data)
+{
+  MetaPlugin *plugin = META_PLUGIN (data);
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  gboolean completes = priv->grab_completes_switch;
+
+  priv->grab_completes_switch = FALSE;
+  grab_release (plugin);
+
+  if (completes)
+    meta_plugin_switch_workspace_completed (plugin);
+}
+
+/* direction: -1 previous, 1 next, 0 back to the current workspace. */
+static void
+grab_run (MetaPlugin *plugin,
+          int         direction,
+          gboolean    completes_switch)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  int width, height, i;
+  float final_offset, remaining;
+  unsigned int duration;
+
+  meta_display_get_size (display, &width, &height);
+
+  final_offset = -direction * (float) width;
+  remaining = fabsf (final_offset - priv->grab_offset) / (float) width;
+  duration = CLAMP ((unsigned int) (remaining * get_animation_duration (ANIMATION_SWITCH)),
+                    100, 350);
+
+  priv->grab_completes_switch = completes_switch;
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    {
+      ClutterActor *panel = priv->grab_panels[i];
+      ClutterTransition *transition;
+
+      clutter_actor_save_easing_state (panel);
+      clutter_actor_set_easing_mode (panel, CLUTTER_EASE_OUT_QUAD);
+      clutter_actor_set_easing_duration (panel, duration);
+      clutter_actor_set_translation (panel,
+                                     (i - 1) * (float) width + final_offset,
+                                     0, 0);
+      transition = clutter_actor_get_transition (panel, "translation-x");
+      clutter_actor_restore_easing_state (panel);
+
+      priv->tml_grab[i] = transition ? CLUTTER_TIMELINE (transition) : NULL;
+    }
+
+  if (priv->tml_grab[1])
+    g_signal_connect (priv->tml_grab[1], "stopped",
+                      G_CALLBACK (on_grab_animation_stopped), plugin);
+  else
+    on_grab_animation_stopped (NULL, TRUE, plugin);
+}
+
+gboolean
+meta_default_plugin_grab_begin (MetaPlugin *plugin)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaCompositor *compositor = meta_display_get_compositor (display);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  ClutterActor *stage = CLUTTER_ACTOR (meta_compositor_get_stage (compositor));
+  int current = meta_workspace_manager_get_active_workspace_index (wm);
+  int width, height, i;
+  GList *l;
+
+  if (priv->grab_active || priv->tml_switch_workspace1)
+    return FALSE;
+
+  meta_display_get_size (display, &width, &height);
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    {
+      ClutterActor *panel = clutter_actor_new ();
+
+      clutter_actor_set_accessible_name (panel, "Workspace gesture panel");
+      clutter_actor_set_size (panel, width, height);
+      clutter_actor_set_translation (panel, (i - 1) * (float) width, 0, 0);
+      clutter_actor_add_child (stage, panel);
+      priv->grab_panels[i] = panel;
+    }
+
+  for (l = g_list_last (meta_compositor_get_window_actors (compositor));
+       l;
+       l = l->prev)
+    {
+      MetaWindowActor *window_actor = l->data;
+      ActorPrivate *apriv = get_actor_private (window_actor);
+      ClutterActor *actor = CLUTTER_ACTOR (window_actor);
+      MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
+      MetaWorkspace *workspace = meta_window_get_workspace (window);
+      int delta;
+
+      apriv->orig_parent = NULL;
+
+      if (!workspace)
+        {
+          clutter_actor_hide (actor);
+          continue;
+        }
+
+      if (meta_window_is_on_all_workspaces (window))
+        continue;
+
+      delta = meta_workspace_index (workspace) - current;
+      if (delta < -1 || delta > 1)
+        {
+          clutter_actor_hide (actor);
+          continue;
+        }
+
+      if (meta_window_is_hidden (window))
+        continue;
+
+      apriv->orig_parent = clutter_actor_get_parent (actor);
+      clutter_actor_show (actor);
+
+      g_object_ref (actor);
+      clutter_actor_remove_child (apriv->orig_parent, actor);
+      clutter_actor_add_child (priv->grab_panels[delta + 1], actor);
+      clutter_actor_set_child_below_sibling (priv->grab_panels[delta + 1],
+                                             actor, NULL);
+      g_object_unref (actor);
+    }
+
+  priv->grab_active = TRUE;
+  priv->grab_offset = 0;
+  return TRUE;
+}
+
+void
+meta_default_plugin_grab_update (MetaPlugin *plugin,
+                                 float       offset)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  int current = meta_workspace_manager_get_active_workspace_index (wm);
+  int n = meta_workspace_manager_get_n_workspaces (wm);
+  int width, height, i;
+
+  if (!priv->grab_active || priv->tml_grab[1])
+    return;
+
+  /* Rubber band where there is no workspace to go to. */
+  if ((offset > 0 && current == 0) || (offset < 0 && current == n - 1))
+    offset *= 0.25f;
+
+  meta_display_get_size (display, &width, &height);
+  priv->grab_offset = offset;
+
+  for (i = 0; i < GRAB_PANELS; i++)
+    clutter_actor_set_translation (priv->grab_panels[i],
+                                   (i - 1) * (float) width + offset, 0, 0);
+}
+
+void
+meta_default_plugin_grab_end (MetaPlugin *plugin,
+                              int         direction)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  MetaWorkspace *target = NULL;
+
+  if (!priv->grab_active || priv->tml_grab[1])
+    return;
+
+  if (direction != 0)
+    target = meta_workspace_manager_get_workspace_by_index (
+      wm, meta_workspace_manager_get_active_workspace_index (wm) + direction);
+
+  if (!target)
+    {
+      grab_run (plugin, 0, FALSE);
+      return;
+    }
+
+  priv->grab_committing = TRUE;
+  meta_workspace_activate (target, meta_display_get_last_user_time (display));
+  priv->grab_committing = FALSE;
+
+  /* switch_workspace() was not called (or bailed out): don't leave the
+   * windows stuck in the panels. */
+  if (priv->grab_active && !priv->tml_grab[1])
+    grab_release (plugin);
 }
 
 static void
@@ -486,6 +757,18 @@ switch_workspace (MetaPlugin *plugin,
   ClutterActor *stage;
   ClutterActor *workspace1, *workspace2;
   int           screen_width, screen_height;
+
+  if (priv->grab_active)
+    {
+      if (priv->grab_committing && from != to)
+        {
+          grab_run (plugin, to > from ? 1 : -1, TRUE);
+          return;
+        }
+
+      /* Someone else switched workspace under an unfinished gesture. */
+      grab_release (plugin);
+    }
 
   if (from == to)
     {
@@ -1044,6 +1327,20 @@ static void
 kill_switch_workspace (MetaPlugin *plugin)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+
+  if (priv->grab_active)
+    {
+      g_autoptr (ClutterTimeline) tml = NULL;
+
+      if (priv->tml_grab[1])
+        tml = g_object_ref (priv->tml_grab[1]);
+
+      if (tml)
+        finish_timeline (tml);
+      else
+        grab_release (plugin);
+      return;
+    }
 
   if (priv->tml_switch_workspace1)
     {
