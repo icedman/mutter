@@ -532,27 +532,40 @@ meta_commands_is_known (const char *command)
   return find_command (argv[0]) != NULL;
 }
 
-gboolean
-meta_commands_dispatch (MetaPlugin *plugin,
-                        const char *command)
+MetaCommandResult
+meta_commands_dispatch_full (MetaPlugin         *plugin,
+                             const char         *command,
+                             MetaCommandFlags    flags)
 {
   g_autoptr (GError) error = NULL;
   g_auto (GStrv) argv = NULL;
   const Command *cmd;
 
-  if (!g_shell_parse_argv (command, NULL, &argv, &error) || !argv || !argv[0])
+  if (!command ||
+      !g_shell_parse_argv (command, NULL, &argv, &error) || !argv || !argv[0])
     {
-      g_warning ("Invalid command '%s': %s", command,
+      g_warning ("Invalid command '%s': %s", command ? command : "(null)",
                  error ? error->message : "empty");
-      return FALSE;
+      return META_COMMAND_INVALID;
     }
 
   cmd = find_command (argv[0]);
   if (!cmd)
     {
       g_warning ("Unknown command '%s'", argv[0]);
-      return FALSE;
+      return META_COMMAND_UNKNOWN;
     }
 
-  return cmd->func (plugin, argv);
+  /* The only command that spawns processes. Keep this the single gate. */
+  if ((flags & META_COMMAND_FLAG_NO_EXEC) && cmd->func == cmd_exec)
+    return META_COMMAND_DENIED;
+
+  return cmd->func (plugin, argv) ? META_COMMAND_OK : META_COMMAND_FAILED;
+}
+
+gboolean
+meta_commands_dispatch (MetaPlugin *plugin,
+                        const char *command)
+{
+  return meta_commands_dispatch_full (plugin, command, 0) == META_COMMAND_OK;
 }

@@ -19,6 +19,7 @@
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/layout-anim.h"
 #include "compositor/plugins/plugin-config.h"
+#include "compositor/plugins/plugin-events.h"
 #include "compositor/plugins/layout-tree.h"
 #include "compositor/plugins/layout-focus.h"
 #include "clutter/clutter.h"
@@ -485,6 +486,8 @@ arrange_workspace (MetaLayoutManager *self,
   LWorkspace *ws;
   guint i;
 
+  meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
+
   if (!mon || index != mon->active)
     return;
 
@@ -610,6 +613,8 @@ switch_workspace (MetaLayoutManager *self,
   LWorkspace *old_ws, *new_ws;
   GList *l;
 
+  meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
+
   if (!mon || index < 0 || index >= (int) mon->workspaces->len)
     return FALSE;
 
@@ -685,6 +690,8 @@ lwin_assign (MetaLayoutManager *self,
 
   if (!mon)
     return;
+
+  meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
 
   if (workspace < 0)
     workspace = mon->active;
@@ -823,8 +830,12 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
                                   G_CALLBACK (on_window_geometry_changed), lw);
   record_float_rect (window, lw);
 
-  /* Can't be sized by us: keep it out of the tree. */
-  if (!meta_window_allows_resize (window))
+  /* Can't be sized by us: keep it out of the tree. meta_window_allows_resize()
+   * is FALSE for any maximized/fullscreen window, which is how many clients
+   * (kitty, firefox...) map, so that state must not count against it; the
+   * arrange step unmaximizes tiled windows. */
+  if (!meta_window_allows_resize (window) &&
+      !meta_window_is_maximized (window) && !meta_window_is_fullscreen (window))
     lw->floating = TRUE;
 
   /* Rules: the first match setting a field wins for that field. */
@@ -972,25 +983,38 @@ static void
 grab_release (MetaLayoutManager *self)
 {
   LGrab *g = &self->grab;
-  GList *l;
+  GList *l, *hidden;
+  ClutterActor *clip;
 
   if (!g->active)
     return;
 
-  for (l = g->hidden; l; l = l->next)
+  hidden = g->hidden;
+  clip = g->clip;
+
+  /* Reset first: destroying the panels stops their transitions, whose
+   * completion callback would re-enter here via grab_finish(). */
+  memset (g, 0, sizeof (*g));
+
+  for (l = hidden; l; l = l->next)
     {
       MetaWindowActor *actor = l->data;
-      LWin *lw = g_hash_table_lookup (self->windows,
-                                      meta_window_actor_get_meta_window (actor));
+      LWin *lw;
 
+      /* Weak pointers nulled by the actor going away are left in place. */
+      if (!actor)
+        continue;
+
+      lw = g_hash_table_lookup (self->windows,
+                                meta_window_actor_get_meta_window (actor));
       if (lw && !lw->hidden_by_layout && !window_is_minimized (lw->window))
         clutter_actor_show (CLUTTER_ACTOR (actor));
       g_object_remove_weak_pointer (G_OBJECT (actor), (gpointer *) &l->data);
     }
-  g_list_free (g->hidden);
+  g_list_free (hidden);
 
-  g_clear_pointer (&g->clip, clutter_actor_destroy);
-  memset (g, 0, sizeof (*g));
+  if (clip)
+    clutter_actor_destroy (clip);
 }
 
 static void     activate_lwin    (MetaLayoutManager *self, LWin *lw);
@@ -1415,6 +1439,7 @@ meta_layout_manager_set_mode (MetaLayoutManager *self,
     return TRUE;
 
   ws->mode = mode;
+  meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
 
   if (mode == META_LAYOUT_MODE_TILING)
     {
@@ -1460,6 +1485,7 @@ meta_layout_manager_toggle_floating (MetaLayoutManager *self)
   if (!lw)
     return FALSE;
 
+  meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
   ws = lwin_workspace (self, lw);
 
   if (lw->floating)
@@ -2082,6 +2108,51 @@ int
 meta_layout_manager_get_n_workspaces (MetaLayoutManager *self)
 {
   return self->n_workspaces;
+}
+
+gboolean
+meta_layout_manager_get_window_info (MetaLayoutManager *self,
+                                     MetaWindow        *window,
+                                     int               *monitor,
+                                     int               *workspace,
+                                     gboolean          *floating,
+                                     gboolean          *minimized)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+
+  if (!lw)
+    return FALSE;
+
+  if (monitor)
+    *monitor = lw->monitor;
+  if (workspace)
+    *workspace = lw->workspace;
+  if (floating)
+    *floating = lw->floating;
+  if (minimized)
+    *minimized = lw->user_minimized;
+  return TRUE;
+}
+
+int
+meta_layout_manager_get_active_workspace (MetaLayoutManager *self,
+                                          int                monitor)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+
+  return mon ? mon->active : -1;
+}
+
+int
+meta_layout_manager_get_n_monitors (MetaLayoutManager *self)
+{
+  return self->monitors->len;
+}
+
+int
+meta_layout_manager_focused_monitor (MetaLayoutManager *self)
+{
+  return focused_monitor (self);
 }
 
 static const char *

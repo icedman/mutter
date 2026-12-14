@@ -135,5 +135,21 @@ MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
 
 int      meta_layout_manager_get_n_workspaces (MetaLayoutManager *manager);
 
+/* Read-only model access (used by the IPC core, agents/IPC.md). Indices are
+ * 0-based. Returns FALSE if @window is not managed by the layout system.
+ * Any out parameter may be NULL. @floating = kept out of the tiling tree by
+ * the user/rules; @minimized = minimized by the user (not merely hidden
+ * because its virtual workspace is inactive). */
+gboolean meta_layout_manager_get_window_info (MetaLayoutManager *manager,
+                                              MetaWindow        *window,
+                                              int               *monitor,
+                                              int               *workspace,
+                                              gboolean          *floating,
+                                              gboolean          *minimized);
+int      meta_layout_manager_get_active_workspace (MetaLayoutManager *manager,
+                                                   int                monitor);
+int      meta_layout_manager_get_n_monitors       (MetaLayoutManager *manager);
+int      meta_layout_manager_focused_monitor      (MetaLayoutManager *manager);
+
 /* Logs the whole model (debug). */
 void     meta_layout_manager_dump (MetaLayoutManager *manager);

@@ -1,0 +1,117 @@
+#!/bin/sh
+# Headless smoke test for the IPC D-Bus transport (agents/IPC.md).
+#
+# Starts the *uninstalled* build headless with two virtual monitors on a
+# private session bus, opens/closes clients, and prints what `gdbus monitor`
+# sees plus the results of a few calls.
+#
+# Usage: agents/test-ipc.sh [layout|nolayout] [logfile]
+#   layout   (default) layout system on  -> virtual per-monitor workspaces
+#   nolayout           layout system off -> Mutter workspaces, no "floating"
+#
+# ANIM=1 keeps animations on (to count signals per operation).
+# Exit status is non-zero if a check fails.
+
+set -u
+cd "$(dirname "$0")/.."
+B="$PWD/build"
+MODE="${1:-layout}"
+LOG="${2:-/tmp/ipc-test.log}"
+OUT="${OUT:-/tmp/ipc-test.out}"
+CFG="$(mktemp -d)"
+mkdir -p "$CFG/mutterland"
+if [ "$MODE" = layout ]; then
+  cat > "$CFG/mutterland/config.json" <<JSON
+{ "layout": { "enabled": true, "workspaces": 4, "default": "tiling" } }
+JSON
+else
+  echo '{}' > "$CFG/mutterland/config.json"
+fi
+
+export XDG_CONFIG_HOME="$CFG"
+[ "${ANIM:-0}" = 1 ] || export MUTTER_DEBUG_DISABLE_ANIMATIONS=1
+: > "$OUT"
+
+dbus-run-session -- sh -c '
+  B="$1"; LOG="$2"; OUT="$3"
+  N=org.mutterland.Compositor; P=/org/mutterland/Compositor; I=org.mutterland.Compositor1
+  call() { gdbus call --session -d $N -o $P -m $I.$1 "${@:2}" 2>&1; }
+  "$B/src/mutter" --headless --wayland \
+    --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
+    --wayland-display=ipc-test-0 \
+    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >"$LOG" 2>&1 &
+  M=$!
+  gdbus wait --session --timeout 15 $N || { echo "NO BUS NAME" >>"$OUT"; kill $M; exit 1; }
+  gdbus monitor --session -d $N >"$OUT.monitor" 2>&1 &
+  W=$!
+  sleep 1
+  echo "== GetState (empty)" >>"$OUT"; call GetState >>"$OUT"
+  export WAYLAND_DISPLAY=ipc-test-0
+  foot -T C1 sleep 60 >/dev/null 2>&1 & P1=$!
+  sleep 2
+  foot -T C2 sleep 60 >/dev/null 2>&1 & P2=$!
+  sleep 2
+  echo "== GetState (2 clients)" >>"$OUT"; call GetState >>"$OUT"
+  echo "== properties" >>"$OUT"
+  for p in Version Serial Features ExecAllowed; do
+    printf "%s = " $p >>"$OUT"
+    gdbus call --session -d $N -o $P -m org.freedesktop.DBus.Properties.Get $I $p >>"$OUT" 2>&1
+  done
+  echo "== Dispatch focusWindowLeft" >>"$OUT"; call Dispatch focusWindowLeft >>"$OUT"
+  echo "== Dispatch exec true (must be Denied)" >>"$OUT"; call Dispatch "exec true" >>"$OUT"
+  echo "== Dispatch nonsense (must be InvalidArgs)" >>"$OUT"; call Dispatch nonsense >>"$OUT"
+  echo "== FocusWindow 999999 (must be NotFound)" >>"$OUT"; call FocusWindow 999999 >>"$OUT"
+  # (stock switch_workspace in default.c logs CRITICALs with animations off
+  # and layout off; unrelated to IPC, so only exercise it with layout on.)
+  if [ "$4" = layout ]; then
+    echo "== workspace switch" >>"$OUT"; call Dispatch "workspace 2" >>"$OUT"; sleep 2
+    call Dispatch "workspace 1" >>"$OUT"; sleep 2
+  fi
+  echo "== CloseWindow via id of first window" >>"$OUT"
+  ID=$(gdbus call --session -d $N -o $P -m $I.GetState | grep -o "uint64 [0-9]*" | sed -n 2p | cut -d" " -f2)
+  call CloseWindow "$ID" >>"$OUT"
+  sleep 2
+  echo "== GetState (after close)" >>"$OUT"; call GetState >>"$OUT"
+  kill $P1 $P2 $W $M 2>/dev/null
+  wait 2>/dev/null
+' sh "$B" "$LOG" "$OUT" "$MODE" >/dev/null 2>&1
+
+rm -rf "$CFG"
+cat "$OUT"
+echo "== monitor"; cat "$OUT.monitor"
+echo "== log"; grep -E "IPC|CRITICAL|WARNING|assert" "$LOG"
+
+# ---- checks -------------------------------------------------------------
+FAIL=0
+ok()  { echo "ok   $1"; }
+bad() { echo "FAIL $1"; FAIL=1; }
+chk() { desc="$1"; shift; if "$@"; then ok "$desc"; else bad "$desc"; fi; }
+has() { grep -q -- "$1" "$2"; }
+
+M="$OUT.monitor"
+SERIALS=$(grep -o "^/org/mutterland/Compositor: org.mutterland.Compositor1\.[A-Za-z]* (uint64 [0-9]*" "$M" | grep -o "[0-9]*$")
+chk "signals seen" test -n "$SERIALS"
+chk "serials strictly increase" sh -c 'echo "$1" | awk "NR>1 && \$1<=p {exit 1} {p=\$1}"' sh "$SERIALS"
+LAST=$(echo "$SERIALS" | tail -1)
+FINAL=$(grep -o "^(uint64 [0-9]*" "$OUT" | tail -1 | grep -o "[0-9]*$")
+chk "final GetState serial ($FINAL) == last signal ($LAST)" test "$FINAL" = "$LAST"
+chk "exec Denied"          has "org.mutterland.Error.Denied" "$OUT"
+chk "bad command InvalidArgs" has "org.mutterland.Error.InvalidArgs" "$OUT"
+chk "unknown window NotFound" has "org.mutterland.Error.NotFound" "$OUT"
+if [ "$MODE" = layout ]; then
+  chk "Features has layout" has "Features = .*layout" "$OUT"
+  chk "windows carry floating" has "'floating'" "$OUT"
+else
+  chk "Features lacks layout" sh -c '! grep -q "Features = .*layout" "$1"' sh "$OUT"
+  chk "no floating key" sh -c '! grep -q "'"'"'floating'"'"': <" "$1"' sh "$OUT"
+fi
+chk "no CRITICAL in log" sh -c '! grep -q CRITICAL "$1"' sh "$LOG"
+# every window id named by a WindowChanged/WindowClosed/FocusChanged was
+# announced by a WindowOpened earlier in the stream
+UNKNOWN=$(sed -n \
+  -e "s/.*\\.WindowOpened (uint64 [0-9]*, {'id': <uint64 \\([0-9]*\\)>.*/O \\1/p" \
+  -e "s/.*\\.\\(WindowChanged\\|WindowClosed\\|FocusChanged\\) (uint64 [0-9]*, uint64 \\([0-9]*\\).*/U \\2/p" "$M" |
+  awk '$1=="O"{s[$2]=1} $1=="U"&&$2!=0&&!s[$2]{print $2}')
+chk "no event names an unannounced window" test -z "$UNKNOWN"
+echo "signals per type:"; grep -o "Compositor1\.[A-Za-z]*" "$M" | sort | uniq -c
+exit $FAIL

@@ -42,6 +42,7 @@
 #include "meta/window.h"
 
 #include "compositor/plugins/gestures.h"
+#include "compositor/plugins/ipc-core.h"
 #include "compositor/plugins/keybindings.h"
 #include "compositor/plugins/layer-shell.h"
 #include "compositor/plugins/wallpaper.h"
@@ -157,6 +158,7 @@ struct _MetaDefaultPluginPrivate
   MetaKeybindings *keybindings;
   MetaGestures *gestures;
   MetaLayoutManager *layout;
+  MetaIpc *ipc;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -200,6 +202,7 @@ meta_default_plugin_finalize (GObject *object)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
+  g_clear_pointer (&priv->ipc, meta_ipc_free);
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
   g_clear_pointer (&priv->gestures, meta_gestures_free);
   g_clear_pointer (&priv->layout, meta_layout_manager_free);
@@ -479,6 +482,7 @@ start (MetaPlugin *plugin)
   self->priv->keybindings = meta_keybindings_new (plugin);
   self->priv->gestures = meta_gestures_new (plugin);
   self->priv->layout = meta_layout_manager_new (plugin);
+  self->priv->ipc = meta_ipc_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }
@@ -999,6 +1003,15 @@ size_change (MetaPlugin      *plugin,
     }
 
   apriv = get_actor_private (window_actor);
+
+  /* A previous size change has not played out yet (tiling can resize a window
+   * twice in quick succession). Freezing again would leak the first clone and
+   * leave the actor frozen for good, as size_changed() thaws only once. */
+  if (apriv->actor_clone || apriv->tml_size_changed)
+    {
+      meta_plugin_size_change_completed (plugin, window_actor);
+      return;
+    }
 
   actor_content = meta_window_actor_paint_to_content (window_actor, NULL, NULL);
   actor_clone = clutter_actor_new ();

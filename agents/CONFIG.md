@@ -110,6 +110,17 @@ Server-side window border (`border` object). Env `MUTTER_BORDER` (`key=value,key
 
 Values may be given as JSON strings, numbers or booleans.
 
+### GSettings keybindings are ignored
+
+When the config has a `bindings` array, every key in
+`org.gnome.desktop.wm.keybindings`, `org.gnome.mutter.keybindings` and
+`org.gnome.mutter.wayland.keybindings` is emptied, so only `bindings` is
+active (`switch-to-session-*` VT switching is kept). This only happens with
+`GSETTINGS_BACKEND=memory` (set by `mutterland.desktop` and `test-run.sh`):
+writes then stay in the Mutter process and dconf is never touched. Without it
+the plugin logs a warning and leaves GSettings alone. Side effect: all other
+Mutter GSettings also fall back to schema defaults.
+
 ## window behavior
 
 Top-level keys. Unset keys keep the GSettings behaviour.
@@ -120,6 +131,17 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `focus_mode` | string | unset | `"click"`, `"sloppy"`, `"mouse"`; if both are set, `focus_mode` wins |
 | `raise_on_click` | bool | unset | |
 | `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
+
+## ipc
+Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). Read once at startup (not hot-reloaded).
+
+| key | type | default | notes |
+|---|---|---|---|
+| `dbus` | bool | `true` | own `org.mutterland.Compositor` on the session bus |
+| `socket` | bool | `false` | JSON socket transport (not implemented yet; logs a notice) |
+| `allow_exec` | bool | `false` | permit the `exec` command via `Dispatch`; other commands are always allowed |
+
+Any process on the session bus can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.
 
 ## background
 
@@ -144,6 +166,7 @@ When `background` is absent the GSettings background is used. This is the only s
 | `MUTTER_XDG_DECORATION` | `server`, `client`, `off` (no global advertised) | `server` |
 | `MUTTER_LAYER_SHELL` | `1` (all clients), `restricted` (compositor-launched clients only), `0` (off) | `1` |
 | `MUTTER_DEBUG_DISABLE_ANIMATIONS` | `1` | unset |
+| `MUTTER_IPC_DBUS_NAME` | D-Bus name to own instead of `org.mutterland.Compositor` (tests, nested runs) | unset |
 | `MUTTER_LAYOUT_SCRIPT` | path to a layout test script (test harness only) | unset |
 
 Invalid `MUTTER_XDG_DECORATION` / `MUTTER_LAYER_SHELL` values disable the protocol and log a warning.
