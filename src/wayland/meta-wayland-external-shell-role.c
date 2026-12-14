@@ -20,6 +20,7 @@
 #include "wayland/meta-wayland-external-shell-role.h"
 
 #include "core/display-private.h"
+#include "core/window-private.h"
 #include "wayland/meta-wayland-actor-surface.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland.h"
@@ -146,6 +147,26 @@ meta_wayland_external_shell_role_apply_state (MetaWaylandSurfaceRole  *surface_r
   gboolean mapped;
 
   surface_role_class->apply_state (surface_role, pending);
+
+  /* Like xdg-shell does: complete the window's pending configurations from
+   * the client's acks and let the new buffer size and position take effect. */
+  if (meta_wayland_surface_get_buffer (surface) &&
+      pending->has_acked_configure_serial)
+    {
+      MetaWindow *window = meta_wayland_surface_get_toplevel_window (surface);
+      int width = meta_wayland_surface_get_width (surface);
+      int height = meta_wayland_surface_get_height (surface);
+
+      if (window && width > 0 && height > 0)
+        {
+          meta_window_wayland_finish_move_resize (window,
+                                                  (MtkRectangle) {
+                                                    .width = width,
+                                                    .height = height,
+                                                  },
+                                                  pending);
+        }
+    }
 
   if (role->vtable && role->vtable->commit)
     role->vtable->commit (role, pending);
@@ -303,6 +324,10 @@ meta_wayland_external_shell_role_create_window (MetaWaylandExternalShellRole *ro
   window = meta_window_wayland_new (display_from_surface (surface), surface);
   meta_wayland_shell_surface_set_window (shell_surface, window);
 
+  /* The shell positions these windows itself; don't let Mutter's default
+   * placement move them on first map. */
+  window->placed = TRUE;
+
   return window;
 }
 
@@ -320,6 +345,34 @@ meta_wayland_external_shell_role_get_surface (MetaWaylandExternalShellRole *role
   g_return_val_if_fail (META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (role), NULL);
 
   return meta_wayland_surface_role_get_surface (META_WAYLAND_SURFACE_ROLE (role));
+}
+
+/**
+ * meta_wayland_external_shell_role_ack_configure:
+ * @role: an external shell role
+ * @serial: the configure serial the client acknowledged
+ *
+ * Records that the client acknowledged @serial, to be applied with the next
+ * commit. Configures of window-initiated size changes must use the serial of
+ * the #MetaWaylandWindowConfiguration passed to the role's configure vfunc
+ * for this to complete them.
+ */
+void
+meta_wayland_external_shell_role_ack_configure (MetaWaylandExternalShellRole *role,
+                                                uint32_t                      serial)
+{
+  MetaWaylandSurface *surface;
+  MetaWaylandSurfaceState *pending;
+
+  g_return_if_fail (META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (role));
+
+  surface = meta_wayland_surface_role_get_surface (META_WAYLAND_SURFACE_ROLE (role));
+  pending = meta_wayland_surface_get_pending_state (surface);
+  if (!pending)
+    return;
+
+  pending->has_acked_configure_serial = TRUE;
+  pending->acked_configure_serial = serial;
 }
 
 /**

@@ -592,6 +592,23 @@ Exit criteria:
 
 ### Phase 4 — Arrangement engine
 
+Status: implemented and tested (`geometry-*` cases in `wayland-layer-shell`, 40 cases total).
+
+How it works (`arrange_all()` in `layer-shell.c`, run on every commit/map/unmap/destroy and `monitors-changed`):
+- Eligible surfaces (state committed, not closed) are grouped by target monitor and sorted by creation order.
+- Per monitor: `full` = monitor geometry, `usable` = full. Pass 1 handles surfaces with `exclusive_zone > 0`, pass 2 the rest; within a pass layers go overlay → top → bottom → background. A zone of `-1` uses `full` as bounds, everything else `usable`. Only *mapped* surfaces shrink `usable` (using the edge from `get_effective_exclusive_edge()`, plus the margin on that edge).
+- Box calculation follows the sway/wlroots rules (stretch when size 0 + opposite anchors, margins only on anchored edges, centering otherwise).
+- Initial configure and pre-map size changes are sent by the arrangement pass. Once mapped, the pass moves/resizes the window and the window machinery asks the role for the configure (`role_configure`), whose serial the client's ack completes.
+
+Core changes this needed (all generic, in the external shell role):
+- `apply_state` now calls `meta_window_wayland_finish_move_resize()` for commits carrying an ack, like xdg-shell, so size/position changes actually apply. Without it windows stayed 0x0.
+- `meta_wayland_external_shell_role_ack_configure()` (new) records the client's ack in the pending state.
+- Windows are created with `placed = TRUE` so Mutter's default placement doesn't recenter them.
+- `meta_window_calculate_bounds()` ignores a main logical monitor that's no longer in the layout (crashed when a monitor holding a resized layer window was removed).
+- Plugin re-arranges once more from a `META_LATER_BEFORE_REDRAW` later after a map, because moving a window before Mutter has shown it has no effect.
+
+Known gaps / next: exclusive zones don't yet reserve space for *normal* windows (Phase 5 struts); the stacking order between layers is not applied (Phase 6); client-driven size changes after map are ignored (the compositor decides sizes); negative box sizes are clamped to 0 rather than closing the surface.
+
 Goal: correct geometry for layers, anchors, margins, configured sizes, and multiple surfaces.
 
 Tasks:
@@ -836,9 +853,9 @@ Use this as the working punch list.
 | Exclusive-edge validation | implemented, tested | 2 |
 | Output selection | implemented, tested | 3 |
 | Output hotplug/removal | implemented, tested | 3 |
-| Per-output arrangement | missing | 4 |
-| Margins/anchors full geometry | partial | 4 |
-| Multiple layer surfaces | missing/partial | 4 |
+| Per-output arrangement | implemented, tested | 4 |
+| Margins/anchors full geometry | implemented, tested | 4 |
+| Multiple layer surfaces | implemented, tested | 4 |
 | Exclusive zones | stored only | 5 |
 | Work-area struts | missing | 5 |
 | Stacking layers | missing | 6 |

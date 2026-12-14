@@ -34,6 +34,7 @@ typedef struct _LayerClient
   struct wl_surface *surface;
   struct zwlr_layer_surface_v1 *layer_surface;
   struct wl_buffer *buffer;
+  struct wp_viewport *viewport;
   struct wl_output *output;
   uint32_t last_serial;
   int n_configures;
@@ -80,6 +81,8 @@ layer_client_new (WaylandDisplay *display)
 
   client->display = display;
   client->surface = wl_compositor_create_surface (display->compositor);
+  client->viewport = wp_viewporter_get_viewport (display->viewporter,
+                                                 client->surface);
   client->buffer =
     wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer (
       display->single_pixel_mgr, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff);
@@ -108,6 +111,7 @@ static void
 layer_client_free (LayerClient *client)
 {
   g_clear_pointer (&client->layer_surface, zwlr_layer_surface_v1_destroy);
+  g_clear_pointer (&client->viewport, wp_viewport_destroy);
   g_clear_pointer (&client->buffer, wl_buffer_destroy);
   g_clear_pointer (&client->surface, wl_surface_destroy);
   g_free (client);
@@ -116,6 +120,11 @@ layer_client_free (LayerClient *client)
 static void
 layer_client_commit_buffer (LayerClient *client)
 {
+  /* Make the surface as large as the last configure asked for. */
+  if (client->width > 0 && client->height > 0)
+    wp_viewport_set_destination (client->viewport,
+                                 client->width, client->height);
+
   wl_surface_attach (client->surface, client->buffer, 0, 0);
   wl_surface_damage_buffer (client->surface, 0, 0, 1, 1);
   wl_surface_commit (client->surface);
@@ -919,6 +928,250 @@ test_output_already_removed (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/* Geometry; the compositor side checks the resulting window rectangles. */
+
+typedef struct _SurfaceSpec
+{
+  uint32_t layer;
+  uint32_t anchor;
+  uint32_t width;
+  uint32_t height;
+  int32_t zone;
+  int32_t margin[4]; /* top, right, bottom, left */
+} SurfaceSpec;
+
+static LayerClient *
+map_surface (WaylandDisplay     *display,
+             const SurfaceSpec  *spec)
+{
+  LayerClient *client = layer_client_new (display);
+
+  client->layer_surface =
+    zwlr_layer_shell_v1_get_layer_surface (display->layer_shell,
+                                           client->surface,
+                                           NULL,
+                                           spec->layer,
+                                           "mutter-test");
+  zwlr_layer_surface_v1_add_listener (client->layer_surface,
+                                      &layer_surface_listener,
+                                      client);
+  zwlr_layer_surface_v1_set_size (client->layer_surface,
+                                  spec->width, spec->height);
+  zwlr_layer_surface_v1_set_anchor (client->layer_surface, spec->anchor);
+  zwlr_layer_surface_v1_set_exclusive_zone (client->layer_surface, spec->zone);
+  zwlr_layer_surface_v1_set_margin (client->layer_surface,
+                                    spec->margin[0], spec->margin[1],
+                                    spec->margin[2], spec->margin[3]);
+
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  return client;
+}
+
+/* Wait for the compositor to inspect the windows. */
+static void
+check_in_with_compositor (WaylandDisplay *display,
+                          int             sync_point)
+{
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  test_driver_sync_point (display->test_driver, sync_point, NULL);
+  wait_for_sync_event (display, sync_point);
+}
+
+#define T ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+#define B ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+#define L ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+#define R ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
+
+#define TOP_LAYER ZWLR_LAYER_SHELL_V1_LAYER_TOP
+
+static int
+test_geometry_anchors (WaylandDisplay *display)
+{
+  const SurfaceSpec specs[] = {
+    { TOP_LAYER, T | L, 100, 50, 0, { 10, 0, 0, 20 } },
+    { TOP_LAYER, B | R, 110, 60, 0, { 0, 7, 5, 0 } },
+    { TOP_LAYER, 0, 120, 70, 0, { 0, 0, 0, 0 } },
+    { TOP_LAYER, T, 130, 40, 0, { 3, 0, 0, 0 } },
+  };
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (specs); i++)
+    map_surface (display, &specs[i]);
+
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_stretch (WaylandDisplay *display)
+{
+  const SurfaceSpec spec =
+    { TOP_LAYER, T | B | L | R, 0, 0, 0, { 5, 10, 15, 20 } };
+
+  map_surface (display, &spec);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_exclusive_top (WaylandDisplay *display)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } };
+  const SurfaceSpec other = { TOP_LAYER, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } };
+
+  map_surface (display, &panel);
+  map_surface (display, &other);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_exclusive_multiple (WaylandDisplay *display)
+{
+  const SurfaceSpec specs[] = {
+    { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } },
+    { TOP_LAYER, B | L | R, 0, 20, 20, { 0, 0, 0, 0 } },
+    { TOP_LAYER, T | B | L, 40, 0, 40, { 0, 0, 0, 0 } },
+    { TOP_LAYER, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } },
+  };
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (specs); i++)
+    map_surface (display, &specs[i]);
+
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_zone_minus_one (WaylandDisplay *display)
+{
+  const SurfaceSpec specs[] = {
+    { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } },
+    { TOP_LAYER, T | B | L | R, 0, 0, -1, { 0, 0, 0, 0 } },
+    { TOP_LAYER, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } },
+  };
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (specs); i++)
+    map_surface (display, &specs[i]);
+
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_exclusive_margin (WaylandDisplay *display)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | L | R, 0, 30, 30, { 10, 0, 0, 0 } };
+  const SurfaceSpec other = { TOP_LAYER, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } };
+
+  map_surface (display, &panel);
+  map_surface (display, &other);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static void
+apply_latest_configure (LayerClient *client)
+{
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+}
+
+/* Exclusive zones are honored whatever layer their surface is in. */
+static int
+test_geometry_exclusive_any_layer (WaylandDisplay *display)
+{
+  const SurfaceSpec panel =
+    { ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } };
+  const SurfaceSpec other =
+    { ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } };
+
+  LayerClient *other_client = map_surface (display, &other);
+
+  map_surface (display, &panel);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpuint (other_client->height, ==, 450);
+  apply_latest_configure (other_client);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+/*
+ * A surface mapped before a panel is reconfigured when the panel appears,
+ * and again when the panel goes away (@destroy: by destroying it, otherwise
+ * by unmapping it).
+ */
+static int
+reconfigure_around_panel (WaylandDisplay *display,
+                          gboolean        destroy)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } };
+  const SurfaceSpec other = { TOP_LAYER, T | B | L | R, 0, 0, 0, { 0, 0, 0, 0 } };
+  LayerClient *other_client;
+  LayerClient *panel_client;
+  int n_configures;
+
+  other_client = map_surface (display, &other);
+  g_assert_cmpuint (other_client->width, ==, 640);
+  g_assert_cmpuint (other_client->height, ==, 480);
+  n_configures = other_client->n_configures;
+
+  panel_client = map_surface (display, &panel);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpint (other_client->n_configures, >, n_configures);
+  g_assert_cmpuint (other_client->width, ==, 640);
+  g_assert_cmpuint (other_client->height, ==, 450);
+  apply_latest_configure (other_client);
+
+  check_in_with_compositor (display, 0);
+
+  n_configures = other_client->n_configures;
+  if (destroy)
+    g_clear_pointer (&panel_client->layer_surface, zwlr_layer_surface_v1_destroy);
+  else
+    layer_client_unmap (panel_client);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpint (other_client->n_configures, >, n_configures);
+  g_assert_cmpuint (other_client->width, ==, 640);
+  g_assert_cmpuint (other_client->height, ==, 480);
+  apply_latest_configure (other_client);
+
+  check_in_with_compositor (display, 1);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_geometry_unmap_releases_zone (WaylandDisplay *display)
+{
+  return reconfigure_around_panel (display, FALSE);
+}
+
+static int
+test_geometry_destroy_releases_zone (WaylandDisplay *display)
+{
+  return reconfigure_around_panel (display, TRUE);
+}
+
+#undef T
+#undef B
+#undef L
+#undef R
+
 static const struct
 {
   const char *name;
@@ -936,6 +1189,15 @@ static const struct
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
   { "invalid-layer", test_invalid_layer },
+  { "geometry-anchors", test_geometry_anchors },
+  { "geometry-stretch", test_geometry_stretch },
+  { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "geometry-exclusive-multiple", test_geometry_exclusive_multiple },
+  { "geometry-zone-minus-one", test_geometry_zone_minus_one },
+  { "geometry-exclusive-margin", test_geometry_exclusive_margin },
+  { "geometry-exclusive-any-layer", test_geometry_exclusive_any_layer },
+  { "geometry-unmap-releases-zone", test_geometry_unmap_releases_zone },
+  { "geometry-destroy-releases-zone", test_geometry_destroy_releases_zone },
   { "output-explicit", test_output_explicit },
   { "output-default", test_output_default },
   { "output-removed", test_output_removed },

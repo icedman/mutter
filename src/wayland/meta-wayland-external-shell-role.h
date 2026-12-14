@@ -69,6 +69,11 @@ meta_wayland_external_shell_role_get_user_data (MetaWaylandExternalShellRole *ro
 
 META_EXPORT
 void
+meta_wayland_external_shell_role_ack_configure (MetaWaylandExternalShellRole *role,
+                                                uint32_t                      serial);
+
+META_EXPORT
+void
 meta_wayland_external_shell_role_pong (MetaWaylandExternalShellRole *role,
                                        uint32_t                      serial);
 

@@ -14,7 +14,9 @@
 #include <wayland-server-core.h>
 
 #include "backends/meta-monitor-private.h"
+#include "meta/compositor.h"
 #include "meta/display.h"
+#include "meta/meta-later.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
 #include "meta/meta-logical-monitor.h"
@@ -64,6 +66,9 @@ struct _MetaLayerShell
   struct wl_display *wl_display;
   struct wl_global *global;
   GList *surfaces;
+  uint64_t next_seq;
+  unsigned int rearrange_later_id;
+  gboolean arranging;
   MetaMonitorManager *monitor_manager;
   gulong monitors_changed_id;
 };
@@ -88,6 +93,19 @@ struct _LayerSurface
 
   /* Edge the exclusive zone applies to, explicit or deduced; 0 if none. */
   uint32_t effective_exclusive_edge;
+
+  /* Order of creation; surfaces in a layer are arranged in this order. */
+  uint64_t seq;
+
+  /* The pending state was applied by a commit since the last (re)map
+   * cycle started, so a configure may be sent. */
+  gboolean state_applied;
+  gboolean mapped;
+
+  /* Result of the last arrangement pass. */
+  MtkRectangle arranged;
+  uint32_t last_configure_width;
+  uint32_t last_configure_height;
 
   gboolean configure_sent;
   gboolean configured;
@@ -210,6 +228,7 @@ apply_pending_state (LayerSurface *layer_surface)
     return FALSE;
 
   layer_surface->current = layer_surface->pending;
+  layer_surface->state_applied = TRUE;
   layer_surface->effective_exclusive_edge =
     get_effective_exclusive_edge (&layer_surface->current);
 
@@ -226,18 +245,12 @@ layer_surface_state_init (LayerSurfaceState *state,
   };
 }
 
-static gboolean
-has_anchor (LayerSurface *layer_surface,
-            uint32_t      anchor)
-{
-  return (layer_surface->current.anchor & anchor) == anchor;
-}
-
 static void
 reset_configure_state (LayerSurface *layer_surface)
 {
   layer_surface->configured = FALSE;
   layer_surface->configure_sent = FALSE;
+  layer_surface->state_applied = FALSE;
   layer_surface->last_configure_serial = 0;
   g_queue_clear (&layer_surface->configure_serials);
 }
@@ -288,15 +301,24 @@ find_monitor_by_connector (LayerSurface *layer_surface,
 }
 
 static int
-get_monitor_index (MetaMonitor *monitor)
+get_monitor_index (MetaMonitorManager *monitor_manager,
+                   MetaMonitor        *monitor)
 {
   MetaLogicalMonitor *logical_monitor;
+  int number;
 
   logical_monitor = meta_monitor_get_logical_monitor (monitor);
   if (!logical_monitor)
     return -1;
 
-  return meta_logical_monitor_get_number (logical_monitor);
+  /* A monitor that was just removed can still be reachable here, with a
+   * logical monitor that is no longer part of the layout. */
+  number = meta_logical_monitor_get_number (logical_monitor);
+  if (number < 0 ||
+      number >= g_list_length (meta_monitor_manager_get_logical_monitors (monitor_manager)))
+    return -1;
+
+  return number;
 }
 
 /* Default output when the client doesn't pick one: the monitor the pointer
@@ -317,14 +339,14 @@ choose_default_monitor (LayerSurface *layer_surface)
     {
       MetaMonitor *monitor = l->data;
 
-      if (get_monitor_index (monitor) == index)
+      if (get_monitor_index (layer_surface->shell->monitor_manager, monitor) == index)
         return monitor;
     }
 
   for (l = meta_monitor_manager_get_monitors (layer_surface->shell->monitor_manager);
        l; l = l->next)
     {
-      if (get_monitor_index (l->data) >= 0)
+      if (get_monitor_index (layer_surface->shell->monitor_manager, l->data) >= 0)
         return l->data;
     }
 
@@ -354,59 +376,21 @@ get_target_monitor (LayerSurface *layer_surface)
   if (!monitor)
     return -1;
 
-  return get_monitor_index (monitor);
+  return get_monitor_index (layer_surface->shell->monitor_manager, monitor);
 }
 
 static void
-calculate_configure_size (LayerSurface *layer_surface,
-                          uint32_t     *width,
-                          uint32_t     *height)
+send_configure_with_serial (LayerSurface *layer_surface,
+                            uint32_t      serial,
+                            uint32_t      width,
+                            uint32_t      height)
 {
-  LayerSurfaceState *state = &layer_surface->pending;
-  MtkRectangle monitor_rect;
-
-  int monitor = get_target_monitor (layer_surface);
-
-  if (monitor < 0)
-    {
-      *width = state->desired_width;
-      *height = state->desired_height;
-      return;
-    }
-
-  meta_display_get_monitor_geometry (layer_surface->shell->display,
-                                     monitor,
-                                     &monitor_rect);
-
-  if (state->desired_width > 0)
-    *width = state->desired_width;
-  else if ((state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) &&
-           (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-    *width = MAX (0, monitor_rect.width - state->margin_left - state->margin_right);
-  else
-    *width = 0;
-
-  if (state->desired_height > 0)
-    *height = state->desired_height;
-  else if ((state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) &&
-           (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-    *height = MAX (0, monitor_rect.height - state->margin_top - state->margin_bottom);
-  else
-    *height = 0;
-}
-
-static void
-send_configure (LayerSurface *layer_surface)
-{
-  uint32_t width, height;
-
   if (!layer_surface->resource || layer_surface->closed)
     return;
 
-  calculate_configure_size (layer_surface, &width, &height);
-
-  layer_surface->last_configure_serial =
-    wl_display_next_serial (layer_surface->shell->wl_display);
+  layer_surface->last_configure_serial = serial;
+  layer_surface->last_configure_width = width;
+  layer_surface->last_configure_height = height;
   layer_surface->configure_sent = TRUE;
   g_queue_push_tail (&layer_surface->configure_serials,
                      GUINT_TO_POINTER (layer_surface->last_configure_serial));
@@ -418,77 +402,314 @@ send_configure (LayerSurface *layer_surface)
 }
 
 static void
-arrange_layer_surface (LayerSurface *layer_surface)
+send_configure (LayerSurface *layer_surface,
+                uint32_t      width,
+                uint32_t      height)
 {
-  MetaWaylandSurface *surface;
-  MtkRectangle monitor_rect;
-  int surface_width;
-  int surface_height;
-  int width;
-  int height;
-  int x;
-  int y;
-  int monitor;
-
-  if (!layer_surface->window || !layer_surface->configured ||
-      layer_surface->closed)
+  if (!layer_surface->shell)
     return;
 
-  monitor = get_target_monitor (layer_surface);
-  if (monitor < 0)
+  send_configure_with_serial (layer_surface,
+                              wl_display_next_serial (layer_surface->shell->wl_display),
+                              width, height);
+}
+
+/* The part of the zone given by @bounds a surface with this state covers. */
+static MtkRectangle
+calculate_surface_box (const LayerSurfaceState *state,
+                       const MtkRectangle      *bounds)
+{
+  MtkRectangle box = {
+    .width = state->desired_width,
+    .height = state->desired_height,
+  };
+  gboolean stretch_h =
+    (state->anchor & ANCHOR_HORIZONTAL) == ANCHOR_HORIZONTAL;
+  gboolean stretch_v =
+    (state->anchor & ANCHOR_VERTICAL) == ANCHOR_VERTICAL;
+
+  if (stretch_h && box.width == 0)
+    {
+      box.x = bounds->x;
+      box.width = bounds->width;
+    }
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT)
+    box.x = bounds->x;
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+    box.x = bounds->x + bounds->width - box.width;
+  else
+    box.x = bounds->x + bounds->width / 2 - box.width / 2;
+
+  if (stretch_v && box.height == 0)
+    {
+      box.y = bounds->y;
+      box.height = bounds->height;
+    }
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)
+    box.y = bounds->y;
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
+    box.y = bounds->y + bounds->height - box.height;
+  else
+    box.y = bounds->y + bounds->height / 2 - box.height / 2;
+
+  /* Margins only apply on anchored edges. */
+  if (stretch_h)
+    {
+      box.x += state->margin_left;
+      box.width -= state->margin_left + state->margin_right;
+    }
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT)
+    box.x += state->margin_left;
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+    box.x -= state->margin_right;
+
+  if (stretch_v)
+    {
+      box.y += state->margin_top;
+      box.height -= state->margin_top + state->margin_bottom;
+    }
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)
+    box.y += state->margin_top;
+  else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
+    box.y -= state->margin_bottom;
+
+  box.width = MAX (box.width, 0);
+  box.height = MAX (box.height, 0);
+
+  return box;
+}
+
+/* Remove the area reserved by an exclusive surface from the usable area. */
+static void
+apply_exclusive_zone (LayerSurface *layer_surface,
+                      MtkRectangle *usable)
+{
+  const LayerSurfaceState *state = &layer_surface->current;
+  int zone = state->exclusive_zone;
+
+  if (zone <= 0)
     return;
 
-  surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
+  switch (layer_surface->effective_exclusive_edge)
+    {
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP:
+      zone += state->margin_top;
+      usable->y += zone;
+      usable->height -= zone;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM:
+      zone += state->margin_bottom;
+      usable->height -= zone;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT:
+      zone += state->margin_left;
+      usable->x += zone;
+      usable->width -= zone;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT:
+      zone += state->margin_right;
+      usable->width -= zone;
+      break;
+    default:
+      return;
+    }
 
-  meta_display_get_monitor_geometry (layer_surface->shell->display,
-                                     monitor,
-                                     &monitor_rect);
+  usable->width = MAX (usable->width, 0);
+  usable->height = MAX (usable->height, 0);
+}
 
-  surface_width = meta_wayland_surface_get_width (surface);
-  surface_height = meta_wayland_surface_get_height (surface);
+static void
+arrange_surface (LayerSurface       *layer_surface,
+                 const MtkRectangle *full,
+                 MtkRectangle       *usable,
+                 gboolean            exclusive)
+{
+  const MtkRectangle *bounds;
+  MtkRectangle box;
 
-  if (layer_surface->current.desired_width > 0)
-    width = layer_surface->current.desired_width;
-  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) &&
-           has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-    width = MAX (1, monitor_rect.width -
-                    layer_surface->current.margin_left -
-                    layer_surface->current.margin_right);
-  else
-    width = MAX (1, surface_width);
+  /* A zone of -1 means "extend to the edges, ignoring other exclusive zones" */
+  bounds = layer_surface->current.exclusive_zone == -1 ? full : usable;
+  box = calculate_surface_box (&layer_surface->current, bounds);
+  layer_surface->arranged = box;
 
-  if (layer_surface->current.desired_height > 0)
-    height = layer_surface->current.desired_height;
-  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) &&
-           has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-    height = MAX (1, monitor_rect.height -
-                     layer_surface->current.margin_top -
-                     layer_surface->current.margin_bottom);
-  else
-    height = MAX (1, surface_height);
+  if (exclusive && layer_surface->mapped)
+    apply_exclusive_zone (layer_surface, usable);
 
-  if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT))
-    x = monitor_rect.x + layer_surface->current.margin_left;
-  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-    x = monitor_rect.x + monitor_rect.width - width -
-        layer_surface->current.margin_right;
-  else
-    x = monitor_rect.x + (monitor_rect.width - width) / 2;
+  /* Initial configure, or the arranged size changed. Sizes the client asked
+   * for explicitly are echoed back, so reacting to our own configure can't
+   * start a loop: the same input yields the same configure, which isn't sent
+   * twice. */
+  if (layer_surface->mapped && layer_surface->configured &&
+      layer_surface->window)
+    {
+      /* Resizing the window makes the window machinery request a configure
+       * (see role_configure). */
+      meta_window_move_resize_frame (layer_surface->window, FALSE,
+                                     box.x, box.y, MAX (box.width, 1),
+                                     MAX (box.height, 1));
+    }
+  else if (!layer_surface->configure_sent ||
+           box.width != layer_surface->last_configure_width ||
+           box.height != layer_surface->last_configure_height)
+    {
+      /* Initial configure, or the size changed before the surface mapped. */
+      send_configure (layer_surface, box.width, box.height);
+    }
+}
 
-  if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))
-    y = monitor_rect.y + layer_surface->current.margin_top;
-  else if (has_anchor (layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-    y = monitor_rect.y + monitor_rect.height - height -
-        layer_surface->current.margin_bottom;
-  else
-    y = monitor_rect.y + (monitor_rect.height - height) / 2;
+static const uint32_t layers_top_down[] = {
+  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+  ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+  ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+  ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
+};
 
-  meta_window_move_resize_frame (layer_surface->window,
-                                 FALSE,
-                                 x,
-                                 y,
-                                 width,
-                                 height);
+static void
+arrange_monitor (MetaLayerShell *shell,
+                 int             monitor,
+                 GList          *surfaces)
+{
+  MtkRectangle full;
+  MtkRectangle usable;
+  int pass, i;
+  GList *l;
+
+  meta_display_get_monitor_geometry (shell->display, monitor, &full);
+  usable = full;
+
+  /* Exclusive surfaces first, so all other surfaces see the area they
+   * leave; within a pass, higher layers first. */
+  for (pass = 0; pass < 2; pass++)
+    {
+      gboolean exclusive = pass == 0;
+
+      for (i = 0; i < G_N_ELEMENTS (layers_top_down); i++)
+        {
+          for (l = surfaces; l; l = l->next)
+            {
+              LayerSurface *layer_surface = l->data;
+
+              if (layer_surface->current.layer != layers_top_down[i])
+                continue;
+
+              if ((layer_surface->current.exclusive_zone > 0) != exclusive)
+                continue;
+
+              arrange_surface (layer_surface, &full, &usable, exclusive);
+            }
+        }
+    }
+}
+
+static void arrange_all (MetaLayerShell *shell);
+
+static gboolean
+rearrange_later_cb (gpointer user_data)
+{
+  MetaLayerShell *shell = user_data;
+
+  shell->rearrange_later_id = 0;
+  arrange_all (shell);
+
+  return G_SOURCE_REMOVE;
+}
+
+/*
+ * Moving a window that was only just mapped has no effect until Mutter has
+ * shown it, so arrange once more before the next frame.
+ */
+static void
+queue_rearrange (MetaLayerShell *shell)
+{
+  MetaCompositor *compositor;
+
+  if (!shell || shell->rearrange_later_id)
+    return;
+
+  compositor = meta_display_get_compositor (shell->display);
+  shell->rearrange_later_id =
+    meta_laters_add (meta_compositor_get_laters (compositor),
+                     META_LATER_BEFORE_REDRAW,
+                     rearrange_later_cb, shell, NULL);
+}
+
+static int
+compare_surface_seq (gconstpointer a,
+                     gconstpointer b)
+{
+  const LayerSurface *surface_a = a;
+  const LayerSurface *surface_b = b;
+
+  if (surface_a->seq == surface_b->seq)
+    return 0;
+
+  return surface_a->seq < surface_b->seq ? -1 : 1;
+}
+
+/*
+ * Arrange every output: work out the geometry of every layer surface that
+ * has committed its state, send configures for new or changed sizes and move
+ * the mapped windows. Called whenever something that affects the result
+ * changes; it is cheap and idempotent.
+ */
+static void
+arrange_all (MetaLayerShell *shell)
+{
+  g_autoptr (GList) eligible = NULL;
+  GList *l;
+
+  if (!shell || shell->arranging)
+    return;
+
+  shell->arranging = TRUE;
+
+  for (l = shell->surfaces; l; l = l->next)
+    {
+      LayerSurface *layer_surface = l->data;
+
+      if (layer_surface->resource && !layer_surface->closed &&
+          layer_surface->state_applied)
+        eligible = g_list_prepend (eligible, layer_surface);
+    }
+  eligible = g_list_sort (eligible, compare_surface_seq);
+
+  while (eligible)
+    {
+      g_autoptr (GList) on_monitor = NULL;
+      GList *rest = NULL;
+      int monitor = -1;
+
+      for (l = eligible; l; l = l->next)
+        {
+          LayerSurface *layer_surface = l->data;
+          int surface_monitor = get_target_monitor (layer_surface);
+
+          if (monitor < 0 && surface_monitor >= 0)
+            monitor = surface_monitor;
+
+          if (surface_monitor < 0)
+            continue;
+
+          if (surface_monitor == monitor)
+            on_monitor = g_list_prepend (on_monitor, layer_surface);
+          else
+            rest = g_list_prepend (rest, layer_surface);
+        }
+
+      if (monitor < 0)
+        {
+          g_list_free (rest);
+          break;
+        }
+
+      on_monitor = g_list_reverse (on_monitor);
+      arrange_monitor (shell, monitor, on_monitor);
+
+      g_list_free (eligible);
+      eligible = g_list_reverse (rest);
+    }
+
+  shell->arranging = FALSE;
 }
 
 static void
@@ -498,6 +719,7 @@ close_layer_surface (LayerSurface *layer_surface)
     return;
 
   layer_surface->closed = TRUE;
+  layer_surface->mapped = FALSE;
   g_queue_clear (&layer_surface->configure_serials);
 
   if (layer_surface->resource)
@@ -535,12 +757,6 @@ update_layer_surface_output (LayerSurface *layer_surface)
         return;
     }
 
-  if (layer_surface->configured)
-    {
-      /* The usable size may have changed with the monitor layout. */
-      send_configure (layer_surface);
-      arrange_layer_surface (layer_surface);
-    }
 }
 
 static void
@@ -557,6 +773,9 @@ on_monitors_changed (MetaMonitorManager *monitor_manager,
         update_layer_surface_output (l->data);
     }
   g_list_free (surfaces);
+
+  /* Sizes and positions follow the new layout. */
+  arrange_all (shell);
 }
 
 static void
@@ -582,15 +801,15 @@ role_commit (MetaWaylandExternalShellRole *role,
       if (!apply_pending_state (layer_surface))
         return;
 
-      if (!layer_surface->configure_sent)
-        send_configure (layer_surface);
+      /* Sends the initial configure. */
+      arrange_all (layer_surface->shell);
       return;
     }
 
   if (!apply_pending_state (layer_surface))
     return;
 
-  arrange_layer_surface (layer_surface);
+  arrange_all (layer_surface->shell);
 }
 
 static void
@@ -599,7 +818,9 @@ role_map (MetaWaylandExternalShellRole *role)
   LayerSurface *layer_surface =
     meta_wayland_external_shell_role_get_user_data (role);
 
-  arrange_layer_surface (layer_surface);
+  layer_surface->mapped = TRUE;
+  arrange_all (layer_surface->shell);
+  queue_rearrange (layer_surface->shell);
 }
 
 static void
@@ -608,7 +829,11 @@ role_unmap (MetaWaylandExternalShellRole *role)
   LayerSurface *layer_surface =
     meta_wayland_external_shell_role_get_user_data (role);
 
+  layer_surface->mapped = FALSE;
   reset_configure_state (layer_surface);
+
+  /* Whatever this surface reserved is available to the others again. */
+  arrange_all (layer_surface->shell);
 }
 
 static void
@@ -618,12 +843,17 @@ role_configure (MetaWaylandExternalShellRole    *role,
   LayerSurface *layer_surface =
     meta_wayland_external_shell_role_get_user_data (role);
 
-  if (!configuration->has_size)
+  /* The arrangement pass moves and resizes the window; the window machinery
+   * then asks for the configure to be sent. Use its serial so the client's
+   * ack completes the pending move/resize. */
+  if (!configuration->has_size || !layer_surface->resource ||
+      layer_surface->closed)
     return;
 
-  layer_surface->pending.desired_width = configuration->width;
-  layer_surface->pending.desired_height = configuration->height;
-  send_configure (layer_surface);
+  send_configure_with_serial (layer_surface,
+                              configuration->serial,
+                              configuration->width / configuration->scale,
+                              configuration->height / configuration->scale);
 }
 
 static void
@@ -785,6 +1015,7 @@ layer_surface_ack_configure (struct wl_client   *client,
     }
 
   layer_surface->configured = TRUE;
+  meta_wayland_external_shell_role_ack_configure (layer_surface->role, serial);
 }
 
 static void
@@ -854,12 +1085,16 @@ layer_surface_resource_destroy (struct wl_resource *resource)
 
   layer_surface->resource = NULL;
   layer_surface->closed = TRUE;
+  layer_surface->mapped = FALSE;
   if (layer_surface->shell)
     layer_surface->shell->surfaces =
       g_list_remove (layer_surface->shell->surfaces, layer_surface);
 
   if (layer_surface->role)
     meta_wayland_external_shell_role_destroy_window (layer_surface->role);
+
+  /* Give back whatever the surface reserved. */
+  arrange_all (layer_surface->shell);
 }
 
 static void
@@ -977,6 +1212,7 @@ layer_shell_get_layer_surface (struct wl_client   *client,
   layer_surface->window =
     meta_wayland_external_shell_role_create_window (layer_surface->role);
 
+  layer_surface->seq = shell->next_seq++;
   shell->surfaces = g_list_prepend (shell->surfaces, layer_surface);
 
   /* The requested wl_output is already gone or inactive. */
@@ -1065,6 +1301,14 @@ meta_layer_shell_free (MetaLayerShell *shell)
     return;
 
   g_clear_signal_handler (&shell->monitors_changed_id, shell->monitor_manager);
+  if (shell->rearrange_later_id)
+    {
+      MetaCompositor *compositor = meta_display_get_compositor (shell->display);
+
+      meta_laters_remove (meta_compositor_get_laters (compositor),
+                          shell->rearrange_later_id);
+      shell->rearrange_later_id = 0;
+    }
   g_clear_pointer (&shell->global, wl_global_destroy);
 
   for (l = shell->surfaces; l; l = l->next)

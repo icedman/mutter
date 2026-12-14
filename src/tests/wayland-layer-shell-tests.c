@@ -23,6 +23,7 @@
 #include "compositor/compositor-private.h"
 #include "compositor/meta-plugin-manager.h"
 #include "core/display-private.h"
+#include "meta/window.h"
 #include "tests/meta-wayland-test-runner.h"
 #include "tests/meta-test-utils.h"
 #include "tests/meta-wayland-test-utils.h"
@@ -268,6 +269,196 @@ layer_shell_invalid_layer_set (void)
   run_client_protocol_error ("invalid-layer-set");
 }
 
+/* The windows of the layer surfaces must be exactly these rectangles. */
+static void
+assert_window_rects (const MtkRectangle *expected,
+                     int                 n_expected)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  g_autoptr (GSList) windows = NULL;
+  GSList *l;
+  int i;
+
+  windows = meta_display_list_windows (display, META_LIST_DEFAULT);
+  g_assert_cmpint (g_slist_length (windows), ==, n_expected);
+
+  for (i = 0; i < n_expected; i++)
+    {
+      gboolean found = FALSE;
+
+      for (l = windows; l; l = l->next)
+        {
+          MtkRectangle rect;
+
+          meta_window_get_frame_rect (l->data, &rect);
+          if (mtk_rectangle_equal (&rect, &expected[i]))
+            {
+              found = TRUE;
+              break;
+            }
+        }
+
+      if (!found)
+        {
+          g_autoptr (GString) actual = g_string_new (NULL);
+
+          for (l = windows; l; l = l->next)
+            {
+              MtkRectangle rect;
+
+              meta_window_get_frame_rect (l->data, &rect);
+              g_string_append_printf (actual, " [%d,%d %dx%d]",
+                                      rect.x, rect.y,
+                                      rect.width, rect.height);
+            }
+
+          g_error ("No window with rectangle %d,%d %dx%d, have:%s",
+                   expected[i].x, expected[i].y,
+                   expected[i].width, expected[i].height,
+                   actual->str);
+        }
+    }
+}
+
+typedef struct
+{
+  const MtkRectangle *rects;
+  int n_rects;
+} Expected;
+
+#define EXPECT(...) \
+  (&(Expected) { \
+    (const MtkRectangle[]) { __VA_ARGS__ }, \
+    G_N_ELEMENTS (((const MtkRectangle[]) { __VA_ARGS__ })) \
+  })
+
+/* Runs the client, checking the windows at each of its sync points. */
+static void
+run_geometry_client (const char      *test_case,
+                     const Expected **checks,
+                     int              n_checks)
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  MetaWaylandTestClient *wayland_test_client;
+  int i;
+
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            test_case,
+                                            NULL);
+  for (i = 0; i < n_checks; i++)
+    {
+      meta_wayland_test_driver_wait_for_sync_point (test_driver, i);
+      /* Pending move/resize operations are processed before a frame; wait
+       * for two, as one might already have been in flight. */
+      meta_wait_for_paint (CLUTTER_STAGE (meta_backend_get_stage (backend)));
+      meta_wait_for_paint (CLUTTER_STAGE (meta_backend_get_stage (backend)));
+      assert_window_rects (checks[i]->rects, checks[i]->n_rects);
+      meta_wayland_test_driver_emit_sync_event (test_driver, i);
+    }
+  meta_wayland_test_client_finish (wayland_test_client);
+}
+
+static void
+run_geometry_client_once (const char     *test_case,
+                          const Expected *expected)
+{
+  run_geometry_client (test_case, &expected, 1);
+}
+
+static void
+layer_shell_geometry_anchors (void)
+{
+  run_geometry_client_once ("geometry-anchors",
+    EXPECT ({ 20, 10, 100, 50 },
+            { 523, 415, 110, 60 },
+            { 260, 205, 120, 70 },
+            { 255, 3, 130, 40 }));
+}
+
+static void
+layer_shell_geometry_stretch (void)
+{
+  run_geometry_client_once ("geometry-stretch",
+    EXPECT ({ 20, 5, 610, 460 }));
+}
+
+static void
+layer_shell_geometry_exclusive_top (void)
+{
+  run_geometry_client_once ("geometry-exclusive-top",
+    EXPECT ({ 0, 0, 640, 30 },
+            { 0, 30, 640, 450 }));
+}
+
+static void
+layer_shell_geometry_exclusive_multiple (void)
+{
+  run_geometry_client_once ("geometry-exclusive-multiple",
+    EXPECT ({ 0, 0, 640, 30 },
+            { 0, 460, 640, 20 },
+            { 0, 30, 40, 430 },
+            { 40, 30, 600, 430 }));
+}
+
+static void
+layer_shell_geometry_zone_minus_one (void)
+{
+  run_geometry_client_once ("geometry-zone-minus-one",
+    EXPECT ({ 0, 0, 640, 30 },
+            { 0, 0, 640, 480 },
+            { 0, 30, 640, 450 }));
+}
+
+static void
+layer_shell_geometry_exclusive_margin (void)
+{
+  run_geometry_client_once ("geometry-exclusive-margin",
+    EXPECT ({ 0, 10, 640, 30 },
+            { 0, 40, 640, 440 }));
+}
+
+static void
+layer_shell_geometry_exclusive_any_layer (void)
+{
+  run_geometry_client_once ("geometry-exclusive-any-layer",
+    EXPECT ({ 0, 0, 640, 30 },
+            { 0, 30, 640, 450 }));
+}
+
+static void
+run_releases_zone (const char *test_case,
+                   int         n_windows_after)
+{
+  const Expected *checks[] = {
+    EXPECT ({ 0, 0, 640, 30 },
+            { 0, 30, 640, 450 }),
+    NULL,
+  };
+
+  if (n_windows_after == 2)
+    checks[1] = EXPECT ({ 0, 0, 640, 30 },
+                        { 0, 0, 640, 480 });
+  else
+    checks[1] = EXPECT ({ 0, 0, 640, 480 });
+
+  run_geometry_client (test_case, checks, G_N_ELEMENTS (checks));
+}
+
+static void
+layer_shell_geometry_unmap_releases_zone (void)
+{
+  /* The unmapped panel keeps its window, but no longer reserves anything. */
+  run_releases_zone ("geometry-unmap-releases-zone", 2);
+}
+
+static void
+layer_shell_geometry_destroy_releases_zone (void)
+{
+  run_releases_zone ("geometry-destroy-releases-zone", 1);
+}
+
 static void
 reload_monitors (void)
 {
@@ -399,7 +590,25 @@ init_tests (void)
   g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-not-anchored",
                    layer_shell_invalid_exclusive_edge_not_anchored);
   g_test_add_func ("/wayland/layer-shell/invalid-layer-set",
-                   layer_shell_invalid_layer_set);  g_test_add_func ("/wayland/layer-shell/output-explicit",
+                   layer_shell_invalid_layer_set);  g_test_add_func ("/wayland/layer-shell/geometry-anchors",
+                   layer_shell_geometry_anchors);
+  g_test_add_func ("/wayland/layer-shell/geometry-stretch",
+                   layer_shell_geometry_stretch);
+  g_test_add_func ("/wayland/layer-shell/geometry-exclusive-top",
+                   layer_shell_geometry_exclusive_top);
+  g_test_add_func ("/wayland/layer-shell/geometry-exclusive-multiple",
+                   layer_shell_geometry_exclusive_multiple);
+  g_test_add_func ("/wayland/layer-shell/geometry-zone-minus-one",
+                   layer_shell_geometry_zone_minus_one);
+  g_test_add_func ("/wayland/layer-shell/geometry-exclusive-margin",
+                   layer_shell_geometry_exclusive_margin);
+  g_test_add_func ("/wayland/layer-shell/geometry-exclusive-any-layer",
+                   layer_shell_geometry_exclusive_any_layer);
+  g_test_add_func ("/wayland/layer-shell/geometry-unmap-releases-zone",
+                   layer_shell_geometry_unmap_releases_zone);
+  g_test_add_func ("/wayland/layer-shell/geometry-destroy-releases-zone",
+                   layer_shell_geometry_destroy_releases_zone);
+  g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",
                    layer_shell_output_default);

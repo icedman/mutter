@@ -8084,9 +8084,22 @@ meta_window_calculate_bounds (MetaWindow *window,
                               int        *bounds_width,
                               int        *bounds_height)
 {
+  MetaContext *context = meta_display_get_context (window->display);
+  MetaBackend *backend = meta_context_get_backend (context);
+  MetaMonitorManager *monitor_manager =
+    meta_backend_get_monitor_manager (backend);
   MetaLogicalMonitor *main_monitor;
 
   main_monitor = meta_window_get_main_logical_monitor (window);
+
+  /* While the monitor layout is being updated, the window can still refer to
+   * a logical monitor that's already gone; there are no bounds to calculate
+   * for that. */
+  if (main_monitor &&
+      !g_list_find (meta_monitor_manager_get_logical_monitors (monitor_manager),
+                    main_monitor))
+    main_monitor = NULL;
+
   if (main_monitor)
     {
       MtkRectangle work_area;
