@@ -520,7 +520,7 @@ start (MetaPlugin *plugin)
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
-  meta_border_style_load_from_env (&self->priv->border_style);
+  meta_border_style_load (&self->priv->border_style);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }

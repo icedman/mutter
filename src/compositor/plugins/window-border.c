@@ -18,6 +18,7 @@
 #include "compositor/plugins/window-border.h"
 
 #include <math.h>
+#include <json-glib/json-glib.h>
 #include <stdio.h>
 
 #include "compositor/plugins/xdg-decoration.h"
@@ -341,8 +342,116 @@ parse_color (const char *str,
   return TRUE;
 }
 
+static gboolean
+apply_option (MetaBorderStyle *style,
+              const char      *key,
+              const char      *value)
+{
+  char *end = NULL;
+  double d;
+
+  if (g_str_equal (key, "thickness") || g_str_equal (key, "radius"))
+    {
+      d = g_ascii_strtod (value, &end);
+      if (*value == '\0' || *end != '\0' || !isfinite (d) || d < 0 ||
+          d > 256)
+        return FALSE;
+      if (g_str_equal (key, "thickness"))
+        style->thickness = (float) d;
+      else
+        style->radius = (float) d;
+      return TRUE;
+    }
+  else if (g_str_equal (key, "color"))
+    return parse_color (value, style->color);
+  else if (g_str_equal (key, "color_unfocused"))
+    return parse_color (value, style->color_unfocused);
+  else if (g_str_equal (key, "scope"))
+    {
+      if (g_str_equal (value, "ssd"))
+        style->scope = META_BORDER_SCOPE_SSD;
+      else if (g_str_equal (value, "all"))
+        style->scope = META_BORDER_SCOPE_ALL;
+      else
+        return FALSE;
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
+static void
+load_from_config_file (MetaBorderStyle *style)
+{
+  g_autofree char *path = NULL;
+  g_autoptr (JsonParser) parser = NULL;
+  g_autoptr (GError) error = NULL;
+  JsonNode *root;
+  JsonObject *border;
+  GList *members, *l;
+
+  path = g_build_filename (g_get_user_config_dir (), "mutterland",
+                           "config.json", NULL);
+  if (!g_file_test (path, G_FILE_TEST_IS_REGULAR))
+    return;
+
+  parser = json_parser_new ();
+  if (!json_parser_load_from_file (parser, path, &error))
+    {
+      g_warning ("Failed to parse %s: %s", path, error->message);
+      return;
+    }
+
+  root = json_parser_get_root (parser);
+  if (!root || !JSON_NODE_HOLDS_OBJECT (root))
+    return;
+
+  if (!json_object_has_member (json_node_get_object (root), "border"))
+    return;
+
+  {
+    JsonNode *node = json_object_get_member (json_node_get_object (root),
+                                             "border");
+
+    if (!JSON_NODE_HOLDS_OBJECT (node))
+      {
+        g_warning ("%s: \"border\" must be an object", path);
+        return;
+      }
+    border = json_node_get_object (node);
+  }
+
+  members = json_object_get_members (border);
+  for (l = members; l; l = l->next)
+    {
+      const char *key = l->data;
+      JsonNode *node = json_object_get_member (border, key);
+      g_autofree char *value = NULL;
+
+      if (JSON_NODE_HOLDS_VALUE (node))
+        {
+          GType type = json_node_get_value_type (node);
+
+          if (type == G_TYPE_STRING)
+            value = g_strdup (json_node_get_string (node));
+          else if (type == G_TYPE_DOUBLE || type == G_TYPE_INT64)
+            {
+              char buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+              g_ascii_dtostr (buf, sizeof buf, json_node_get_double (node));
+              value = g_strdup (buf);
+            }
+        }
+
+      if (!value || !apply_option (style, key, value))
+        g_warning ("%s: ignoring invalid border option '%s'", path, key);
+    }
+  g_list_free (members);
+}
+
+/* Defaults < ~/.config/mutterland/config.json ("border") < MUTTER_BORDER. */
 void
-meta_border_style_load_from_env (MetaBorderStyle *style)
+meta_border_style_load (MetaBorderStyle *style)
 {
   const char *value = g_getenv ("MUTTER_BORDER");
   g_auto (GStrv) items = NULL;
@@ -353,8 +462,10 @@ meta_border_style_load_from_env (MetaBorderStyle *style)
     .radius = 0.0f,
     .color = { 0x88 / 255.0f, 0xc0 / 255.0f, 0xd0 / 255.0f, 1.0f },
     .color_unfocused = { 0x4c / 255.0f, 0x56 / 255.0f, 0x6a / 255.0f, 1.0f },
-    .scope = META_BORDER_SCOPE_SSD,
+    .scope = META_BORDER_SCOPE_ALL,
   };
+
+  load_from_config_file (style);
 
   if (!value || !*value)
     return;
@@ -363,48 +474,8 @@ meta_border_style_load_from_env (MetaBorderStyle *style)
   for (i = 0; items[i]; i++)
     {
       g_auto (GStrv) kv = g_strsplit (items[i], "=", 2);
-      char *end = NULL;
-      double d;
 
-      if (!kv[0] || !kv[1])
-        goto bad;
-
-      if (g_str_equal (kv[0], "thickness") || g_str_equal (kv[0], "radius"))
-        {
-          d = g_ascii_strtod (kv[1], &end);
-          if (*kv[1] == '\0' || *end != '\0' || !isfinite (d) || d < 0 ||
-              d > 256)
-            goto bad;
-          if (g_str_equal (kv[0], "thickness"))
-            style->thickness = (float) d;
-          else
-            style->radius = (float) d;
-        }
-      else if (g_str_equal (kv[0], "color"))
-        {
-          if (!parse_color (kv[1], style->color))
-            goto bad;
-        }
-      else if (g_str_equal (kv[0], "color_unfocused"))
-        {
-          if (!parse_color (kv[1], style->color_unfocused))
-            goto bad;
-        }
-      else if (g_str_equal (kv[0], "scope"))
-        {
-          if (g_str_equal (kv[1], "ssd"))
-            style->scope = META_BORDER_SCOPE_SSD;
-          else if (g_str_equal (kv[1], "all"))
-            style->scope = META_BORDER_SCOPE_ALL;
-          else
-            goto bad;
-        }
-      else
-        goto bad;
-
-      continue;
-
-bad:
-      g_warning ("Ignoring invalid MUTTER_BORDER entry '%s'", items[i]);
+      if (!kv[0] || !kv[1] || !apply_option (style, kv[0], kv[1]))
+        g_warning ("Ignoring invalid MUTTER_BORDER entry '%s'", items[i]);
     }
 }

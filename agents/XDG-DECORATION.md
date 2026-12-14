@@ -195,3 +195,12 @@ Verified (headless, `--virtual-monitor`, `foot` as client, `WAYLAND_DEBUG=client
 - **`orphaned` error is not posted.** The plugin can't hook xdg_toplevel destruction. A client that destroys its toplevel but keeps the decoration object alive leaves qdata on the (longer-lived) `wl_surface`; a new toplevel on that surface would get `ALREADY_CONSTRUCTED`, and `meta_xdg_decoration_window_is_ssd` could read stale mode. Well-behaved clients destroy the decoration first, which steals the qdata (no double free; the destructor uses `g_object_steal_qdata`, the destroy-notify only nulls `->surface`). Fix would need a core hook on toplevel destruction.
 - **Border scale assumption:** texture px per logical px = texture width / `buffer_rect.width`. If the offscreen texture covers a paint volume larger than `buffer_rect` (subsurfaces/popups), the ring may be mis-scaled or offset. Needs a visual check.
 - Rendering has never been looked at; no screenshot was taken.
+
+## 11. Decisions (user) and config
+- Border-only SSD is the intended end state; optional drag-to-move may be added later.
+- Default `scope` is now **`all`** (every eligible normal Wayland window gets the border, not only SSD-negotiated ones).
+- Config: `~/.config/mutterland/config.json` (`$XDG_CONFIG_HOME/mutterland/config.json`), object `"border"`:
+  `{"border": {"thickness": 3, "radius": 10, "color": "#88c0d0", "color_unfocused": "#4c566a", "scope": "all"}}`.
+  Precedence: defaults < config file < `MUTTER_BORDER` env. Read once at plugin start (no live reload yet). Invalid keys/values are warned and ignored. Adds a `json-glib` dependency to the default plugin.
+- The decoration policy (`MUTTER_XDG_DECORATION`) is still env-only.
+- FBO cost accepted for v1.

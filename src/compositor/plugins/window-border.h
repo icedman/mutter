@@ -27,8 +27,8 @@ typedef struct _MetaBorderStyle
   MetaBorderScope scope;
 } MetaBorderStyle;
 
-/* Style from MUTTER_BORDER (comma list, see agents/XDG-DECORATION.md). */
-void meta_border_style_load_from_env (MetaBorderStyle *style);
+/* Style from defaults, ~/.config/mutterland/config.json and MUTTER_BORDER. */
+void meta_border_style_load (MetaBorderStyle *style);
 
 /*
  * Adds the border effect to @window_actor if the window is eligible under
