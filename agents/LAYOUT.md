@@ -216,7 +216,11 @@ New files in `src/compositor/plugins/`, registered in `meson.build`, behind the 
 
 ## 10. Phasing and open spikes
 
-1. **Spike #1 — hiding inactive virtual workspaces.** Prove a single-Mutter-workspace + plugin-hidden-actors scheme keeps correct focus, alt-tab/Overview independence, and X11/Xwayland sanity. Fallback: map per-monitor virtual workspaces to minimized state.
+1. **Spike #1 — hiding inactive virtual workspaces: DONE (2026-12-14), mechanism viable.** Headless nested Mutter (`--headless --virtual-monitor`) + 4 `foot` clients; toggling `meta_window_minimize()/unminimize()` from the plugin every few seconds:
+   - minimized windows have `actor_visible=0, mapped=0, meta_window_is_hidden=1`; unminimize restores them (so no separate actor hiding is needed — the existing `minimize`/`map` plugin hooks already fire);
+   - Mutter never leaves focus on a hidden window (it auto-picks another visible one), so hidden workspaces are naturally excluded from focus/input;
+   - no criticals/warnings in the log.
+   Caveats to handle in the implementation: (a) track "hidden by layout" separately from user-minimize (a user-minimized window must stay hidden on workspace switch-in); (b) skip the minimize/unminimize animation for layout-hide (flag in the plugin hooks); (c) after hiding, explicitly focus the target workspace's remembered window (Mutter's auto-pick is arbitrary); (d) minimized state is visible to foreign-toplevel/taskbar clients — acceptable, revisit with `ext-workspace`. Xwayland not exercised yet.
 2. Model + floating mode + workspace commands (no tree).
 3. Tiling tree (insert/remove/arrange), `layoutSet`, `toggleFloating`.
 4. Directional focus + workspace spill + wrap.
