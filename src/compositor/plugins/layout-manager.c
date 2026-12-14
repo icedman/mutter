@@ -19,6 +19,7 @@
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/plugin-config.h"
 #include "compositor/plugins/layout-tree.h"
+#include "compositor/plugins/layout-focus.h"
 #include "clutter/clutter.h"
 #include "meta/compositor.h"
 #include "meta/display.h"
@@ -102,6 +103,8 @@ struct _MetaLayoutManager
   int outer_gap;
   int min_size;
   double min_ratio;
+  LayoutWorkspaceAxis ws_axis;
+  gboolean spill_skip_empty;
   int new_split;             /* -1 auto, else LayoutOrientation */
 
   GPtrArray *monitors;       /* LMonitor* */
@@ -1149,6 +1152,227 @@ meta_layout_manager_toggle_floating (MetaLayoutManager *self)
   return TRUE;
 }
 
+/* --- directional focus ------------------------------------------------- */
+
+static gboolean
+lwin_focusable (LWin *lw)
+{
+  return !lw->user_minimized;
+}
+
+/* Frame rects of the focusable windows of @ws. */
+static GArray *
+workspace_rects (LWorkspace *ws)
+{
+  GArray *rects = g_array_new (FALSE, FALSE, sizeof (LayoutFocusRect));
+  GList *l;
+
+  for (l = ws->windows; l; l = l->next)
+    {
+      LWin *lw = l->data;
+      LayoutFocusRect fr;
+      MtkRectangle r;
+
+      if (!lwin_focusable (lw))
+        continue;
+
+      meta_window_get_frame_rect (lw->window, &r);
+      fr.window = lw;
+      fr.rect = (LayoutRect) { r.x, r.y, r.width, r.height };
+      g_array_append_val (rects, fr);
+    }
+
+  return rects;
+}
+
+static void
+activate_lwin (MetaLayoutManager *self,
+               LWin              *lw)
+{
+  meta_window_activate (lw->window,
+                        meta_display_get_current_time_roundtrip (self->display));
+}
+
+/* The window of @ws to land on when entering it while moving in @dir. */
+static LWin *
+workspace_entry (MetaLayoutManager *self,
+                 int                monitor,
+                 LWorkspace        *ws,
+                 LayoutDirection    dir,
+                 int                cross_pos)
+{
+  LWin *lw = NULL;
+
+  if (ws->mode == META_LAYOUT_MODE_TILING &&
+      layout_tree_get_n_windows (ws->tree) > 0)
+    {
+      ws_prepare_tree (self, monitor, ws);
+      lw = layout_tree_entry_leaf (ws->tree, dir, cross_pos);
+    }
+
+  if (!lw)
+    {
+      g_autoptr (GArray) rects = workspace_rects (ws);
+
+      lw = layout_focus_floating_entry ((LayoutFocusRect *) rects->data,
+                                        rects->len, dir, cross_pos);
+    }
+
+  return lw;
+}
+
+gboolean
+meta_layout_manager_focus_direction (MetaLayoutManager *self,
+                                     int                dir)
+{
+  LWin *lw = focused_lwin (self);
+  LMonitor *mon;
+  LWorkspace *ws;
+  LWin *target = NULL;
+  MtkRectangle fr;
+  LayoutRect from;
+  gboolean *non_empty;
+  int monitor, cur_ws, target_ws, i, cross;
+
+  if (lw)
+    {
+      monitor = lw->monitor;
+      cur_ws = lw->workspace;
+    }
+  else
+    {
+      /* Nothing focused (empty workspace): continue from the monitor. */
+      monitor = focused_monitor (self);
+      if (!get_monitor (self, monitor))
+        return FALSE;
+      cur_ws = ((LMonitor *) get_monitor (self, monitor))->active;
+    }
+
+  mon = get_monitor (self, monitor);
+  ws = g_ptr_array_index (mon->workspaces, cur_ws);
+
+  /* 1. Within the workspace. */
+  if (!lw)
+    target = NULL;
+  else if (ws->mode == META_LAYOUT_MODE_TILING && layout_tree_contains (ws->tree, lw))
+    {
+      ws_prepare_tree (self, lw->monitor, ws);
+      target = layout_tree_neighbor (ws->tree, lw, dir);
+    }
+  else
+    {
+      g_autoptr (GArray) rects = workspace_rects (ws);
+
+      target = layout_focus_floating_neighbor ((LayoutFocusRect *) rects->data,
+                                               rects->len, lw, dir);
+    }
+
+  if (target)
+    {
+      activate_lwin (self, target);
+      return TRUE;
+    }
+
+  /* 2. At the edge: spill to the neighbouring workspace of this monitor. */
+  non_empty = g_new0 (gboolean, mon->workspaces->len);
+  for (i = 0; i < (int) mon->workspaces->len; i++)
+    {
+      GList *l;
+
+      for (l = ((LWorkspace *) g_ptr_array_index (mon->workspaces, i))->windows; l; l = l->next)
+        {
+          if (lwin_focusable (l->data))
+            {
+              non_empty[i] = TRUE;
+              break;
+            }
+        }
+    }
+
+  if (!layout_focus_spill_target (dir, self->ws_axis, cur_ws,
+                                  mon->workspaces->len, self->wrap,
+                                  self->spill_skip_empty, non_empty, &target_ws))
+    {
+      g_free (non_empty);
+      return FALSE;
+    }
+  g_free (non_empty);
+
+  if (lw)
+    meta_window_get_frame_rect (lw->window, &fr);
+  else
+    meta_display_get_monitor_geometry (self->display, monitor, &fr);
+  from = (LayoutRect) { fr.x, fr.y, fr.width, fr.height };
+  cross = layout_focus_cross_pos (&from, dir);
+
+  if (!switch_workspace (self, monitor, target_ws))
+    return FALSE;
+
+  target = workspace_entry (self, monitor,
+                            g_ptr_array_index (mon->workspaces, target_ws),
+                            dir, cross);
+  if (target)
+    activate_lwin (self, target);
+
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_set_option (MetaLayoutManager *self,
+                                const char        *name,
+                                const char        *value)
+{
+  gboolean on = g_strcmp0 (value, "on") == 0 || g_strcmp0 (value, "true") == 0 ||
+                g_strcmp0 (value, "1") == 0;
+  gboolean off = g_strcmp0 (value, "off") == 0 || g_strcmp0 (value, "false") == 0 ||
+                 g_strcmp0 (value, "0") == 0;
+  gint64 n;
+
+  if (!name || !value)
+    return FALSE;
+
+  if (g_str_equal (name, "wrap_workspaces") && (on || off))
+    self->wrap = on;
+  else if (g_str_equal (name, "spill_skip_empty") && (on || off))
+    self->spill_skip_empty = on;
+  else if (g_str_equal (name, "workspace_axis"))
+    {
+      if (g_str_equal (value, "horizontal"))
+        self->ws_axis = LAYOUT_WS_AXIS_HORIZONTAL;
+      else if (g_str_equal (value, "vertical"))
+        self->ws_axis = LAYOUT_WS_AXIS_VERTICAL;
+      else if (g_str_equal (value, "both"))
+        self->ws_axis = LAYOUT_WS_AXIS_BOTH;
+      else
+        return FALSE;
+    }
+  else if (g_str_equal (name, "new_split"))
+    {
+      if (g_str_equal (value, "horizontal"))
+        self->new_split = LAYOUT_ORIENT_HORIZONTAL;
+      else if (g_str_equal (value, "vertical"))
+        self->new_split = LAYOUT_ORIENT_VERTICAL;
+      else if (g_str_equal (value, "auto"))
+        self->new_split = -1;
+      else
+        return FALSE;
+    }
+  else if ((g_str_equal (name, "gap") || g_str_equal (name, "outer_gap")) &&
+           g_ascii_string_to_signed (value, 10, 0, 200, &n, NULL))
+    {
+      if (g_str_equal (name, "gap"))
+        self->gap = n;
+      else
+        self->outer_gap = n;
+      arrange_all (self);
+    }
+  else
+    return FALSE;
+
+  return TRUE;
+}
+
+
 MetaLayoutMode
 meta_layout_manager_get_mode (MetaLayoutManager *self,
                               int                monitor,
@@ -1330,6 +1554,15 @@ meta_layout_manager_new (MetaPlugin *plugin)
     else
       self->new_split = -1;
   }
+
+  {
+    const char *axis = json_object_get_string_member_with_default (cfg, "workspace_axis", "horizontal");
+
+    self->ws_axis = g_str_equal (axis, "vertical") ? LAYOUT_WS_AXIS_VERTICAL :
+                    g_str_equal (axis, "both") ? LAYOUT_WS_AXIS_BOTH :
+                    LAYOUT_WS_AXIS_HORIZONTAL;
+  }
+  self->spill_skip_empty = json_object_get_boolean_member_with_default (cfg, "spill_skip_empty", FALSE);
 
   self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);

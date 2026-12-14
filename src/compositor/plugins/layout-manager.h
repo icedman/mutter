@@ -91,6 +91,17 @@ gboolean meta_layout_manager_toggle_mode     (MetaLayoutManager *manager);
 /* Takes the focused window out of / back into the tiling tree. */
 gboolean meta_layout_manager_toggle_floating (MetaLayoutManager *manager);
 
+/* Directional focus (dir is a LayoutDirection): within the workspace first,
+ * then spills to the previous/next workspace of the monitor. Returns FALSE
+ * if there was nowhere to go. */
+gboolean meta_layout_manager_focus_direction (MetaLayoutManager *manager,
+                                              int                dir);
+
+/* wrap_workspaces, spill_skip_empty, workspace_axis, new_split, gap, outer_gap */
+gboolean meta_layout_manager_set_option      (MetaLayoutManager *manager,
+                                              const char        *name,
+                                              const char        *value);
+
 MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
                                              int                monitor,
                                              int                workspace);

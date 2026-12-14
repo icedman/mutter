@@ -11,6 +11,7 @@
 
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/layout-manager.h"
+#include "compositor/plugins/layout-tree.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -121,13 +122,32 @@ cmd_focus_direction (MetaPlugin  *plugin,
 }
 
 static gboolean
-cmd_focus_left (MetaPlugin *p, char **a)  { return cmd_focus_direction (p, a, -1, 0); }
+cmd_focus_dir (MetaPlugin *p, char **a, int dx, int dy, int layout_dir)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  if (layout)
+    return meta_layout_manager_focus_direction (layout, layout_dir);
+  return cmd_focus_direction (p, a, dx, dy);
+}
+
 static gboolean
-cmd_focus_right (MetaPlugin *p, char **a) { return cmd_focus_direction (p, a, 1, 0); }
+cmd_focus_left (MetaPlugin *p, char **a)  { return cmd_focus_dir (p, a, -1, 0, LAYOUT_DIR_LEFT); }
 static gboolean
-cmd_focus_top (MetaPlugin *p, char **a)   { return cmd_focus_direction (p, a, 0, -1); }
+cmd_focus_right (MetaPlugin *p, char **a) { return cmd_focus_dir (p, a, 1, 0, LAYOUT_DIR_RIGHT); }
 static gboolean
-cmd_focus_bottom (MetaPlugin *p, char **a){ return cmd_focus_direction (p, a, 0, 1); }
+cmd_focus_top (MetaPlugin *p, char **a)   { return cmd_focus_dir (p, a, 0, -1, LAYOUT_DIR_UP); }
+static gboolean
+cmd_focus_bottom (MetaPlugin *p, char **a){ return cmd_focus_dir (p, a, 0, 1, LAYOUT_DIR_DOWN); }
+
+static gboolean
+cmd_set_option (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && argv[1] && argv[2] &&
+         meta_layout_manager_set_option (layout, argv[1], argv[2]);
+}
 
 static MetaWindow *
 get_focus (MetaPlugin *plugin)
@@ -340,6 +360,7 @@ static const Command commands[] = {
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
   { "layoutSet", cmd_layout_set },
+  { "setOption", cmd_set_option },
   { "layoutToggle", cmd_layout_toggle },
   { "toggleFloating", cmd_toggle_floating },
 };
