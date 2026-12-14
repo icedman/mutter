@@ -225,7 +225,7 @@ New files in `src/compositor/plugins/`, registered in `meson.build`, behind the 
 3. **Tiling tree, `layoutSet`, `toggleFloating` — DONE.**
 4. **Directional focus + workspace spill + wrap — DONE.**
 5. **Monitor commands + gesture→command mapping — DONE.**
-6. **swap/move/resize/orientation — DONE.** `rotateGroup` and moving a window into/out of groups are done (see below). `moveWorkspaceToMonitor` is done. Still open: stacks, interactive swap mode.
+6. **swap/move/resize/orientation — DONE.** `rotateGroup` and moving a window into/out of groups are done (see below). `moveWorkspaceToMonitor` is done. Still open: stacks (deferred, designed in `agents/STACKS.md`), interactive swap mode.
 7. **Window rules (`rules`) — DONE**, see §10.2.
 8. Tests: `layout-tree`/`layout-focus` unit tests (`meson test -C build layout-tests`); headless scenario scripts `agents/test-layout*.sh` (see §10.3).
 
