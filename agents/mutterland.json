@@ -1,0 +1,131 @@
+{
+  "vars": {
+    "$term": "kitty",
+    "$launcher": "fuzzel",
+    "$browser": "firefox",
+    "$files": "nautilus"
+  },
+
+  "layout": {
+    "enabled": true,
+    "default": "tiling",
+    "workspaces": 4,
+    "wrap_workspaces": false,
+    "workspace_axis": "horizontal",
+    "spill_skip_empty": false,
+    "gap": 8,
+    "outer_gap": 8,
+    "min_size": 120,
+    "step": 40,
+    "min_ratio": 0.1,
+    "new_split": "auto"
+  },
+
+  "rules": [
+    { "match": { "app_id": "pavucontrol" }, "floating": true },
+    { "match": { "app_id": "org.gnome.Calculator" }, "floating": true },
+    { "match": { "title": "^Picture-in-Picture$" }, "floating": true }
+  ],
+
+  "animations": {
+    "enabled": true,
+    "duration": 200,
+    "workspace_min": 100,
+    "workspace_max": 350
+  },
+
+  "gestures": {
+    "enabled": true,
+    "fingers": 4,
+    "natural_scroll": true,
+    "begin_distance": 8,
+    "threshold": 100,
+    "threshold_percent": 10,
+    "flick_velocity": 2,
+    "swipes": [
+      { "fingers": 3, "direction": "left",  "command": "focusMonitorRight" },
+      { "fingers": 3, "direction": "right", "command": "focusMonitorLeft" }
+    ]
+  },
+
+  "border": {
+    "thickness": 2,
+    "radius": 8,
+    "color": "#88c0d0",
+    "color_unfocused": "#4c566a",
+    "scope": "all",
+    "resize_handles": true,
+    "drag_height": 10
+  },
+
+  "focus_mode": "click",
+  "raise_on_click": true,
+  "maximize_on_double_click": true,
+
+  "background": {
+    "mode": "zoom",
+    "color": "#2e3440",
+    "color2": "#3b4252",
+    "shading": "vertical",
+    "vignette": false
+  },
+
+  "bindings": [
+    { "keys": "<Super>Return", "dispatch": "exec $term" },
+    { "keys": "<Super>d",      "dispatch": "exec $launcher" },
+    { "keys": "<Super>b",      "dispatch": "exec $browser" },
+    { "keys": "<Super>e",      "dispatch": "exec $files" },
+
+    { "keys": "<Super>q",         "dispatch": "closeWindow" },
+    { "keys": "<Super>f",         "dispatch": "toggleFullscreen" },
+    { "keys": "<Super>m",         "dispatch": "toggleMaximize" },
+    { "keys": "<Super>n",         "dispatch": "minimizeWindow" },
+    { "keys": "<Super>space",     "dispatch": "toggleFloating" },
+    { "keys": "<Super>t",         "dispatch": "layoutToggle" },
+    { "keys": "<Super>o",         "dispatch": "toggleOrientation" },
+    { "keys": "<Super>r",         "dispatch": "rotateGroup" },
+    { "keys": "<Super><Shift>r",  "dispatch": "rotateGroup reverse" },
+
+    { "keys": "<Super>Left",  "dispatch": "focusWindowLeft" },
+    { "keys": "<Super>Right", "dispatch": "focusWindowRight" },
+    { "keys": "<Super>Up",    "dispatch": "focusWindowTop" },
+    { "keys": "<Super>Down",  "dispatch": "focusWindowBottom" },
+    { "keys": "<Super>h",     "dispatch": "focusWindowLeft" },
+    { "keys": "<Super>l",     "dispatch": "focusWindowRight" },
+    { "keys": "<Super>k",     "dispatch": "focusWindowTop" },
+    { "keys": "<Super>j",     "dispatch": "focusWindowBottom" },
+
+    { "keys": "<Super><Shift>Left",  "dispatch": "moveWindowLeft" },
+    { "keys": "<Super><Shift>Right", "dispatch": "moveWindowRight" },
+    { "keys": "<Super><Shift>Up",    "dispatch": "moveWindowTop" },
+    { "keys": "<Super><Shift>Down",  "dispatch": "moveWindowBottom" },
+
+    { "keys": "<Super><Alt>Left",  "dispatch": "swapWindowLeft" },
+    { "keys": "<Super><Alt>Right", "dispatch": "swapWindowRight" },
+    { "keys": "<Super><Alt>Up",    "dispatch": "swapWindowTop" },
+    { "keys": "<Super><Alt>Down",  "dispatch": "swapWindowBottom" },
+
+    { "keys": "<Super><Ctrl>Left",  "dispatch": "resizeWindowLeft" },
+    { "keys": "<Super><Ctrl>Right", "dispatch": "resizeWindowRight" },
+    { "keys": "<Super><Ctrl>Up",    "dispatch": "resizeWindowTop" },
+    { "keys": "<Super><Ctrl>Down",  "dispatch": "resizeWindowBottom" },
+
+    { "keys": "<Super>1", "dispatch": "workspace 1" },
+    { "keys": "<Super>2", "dispatch": "workspace 2" },
+    { "keys": "<Super>3", "dispatch": "workspace 3" },
+    { "keys": "<Super>4", "dispatch": "workspace 4" },
+    { "keys": "<Super><Shift>1", "dispatch": "moveWindowToWorkspace 1" },
+    { "keys": "<Super><Shift>2", "dispatch": "moveWindowToWorkspace 2" },
+    { "keys": "<Super><Shift>3", "dispatch": "moveWindowToWorkspace 3" },
+    { "keys": "<Super><Shift>4", "dispatch": "moveWindowToWorkspace 4" },
+    { "keys": "<Super>Page_Down", "dispatch": "workspaceNext" },
+    { "keys": "<Super>Page_Up",   "dispatch": "workspacePrevious" },
+    { "keys": "<Super><Shift>Page_Down", "dispatch": "moveWindowToWorkspace next follow" },
+    { "keys": "<Super><Shift>Page_Up",   "dispatch": "moveWindowToWorkspace previous follow" },
+
+    { "keys": "<Super>comma",  "dispatch": "focusMonitorPrevious" },
+    { "keys": "<Super>period", "dispatch": "focusMonitorNext" },
+    { "keys": "<Super><Shift>comma",  "dispatch": "moveWindowToMonitorPrevious" },
+    { "keys": "<Super><Shift>period", "dispatch": "moveWindowToMonitorNext" }
+  ]
+}

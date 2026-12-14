@@ -1,0 +1,166 @@
+# Configuration reference
+
+File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
+
+- Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
+- Each feature reads the file independently, **once at plugin start** (no live reload yet, except where noted). Restart the compositor to apply changes.
+- Precedence where an env var exists: defaults < config file < env var.
+- Colors are `#RRGGBB` or `#RRGGBBAA`.
+
+Sections: [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
+
+---
+
+## layout
+
+Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
+
+| Key | Type | Default | Values / range |
+|---|---|---|---|
+| `enabled` | bool | `false` | `true`, `false` |
+| `default` | string | `"floating"` | `"floating"`, `"tiling"` (initial mode of each workspace; anything else = floating) |
+| `workspaces` | int | `4` | per-monitor workspace count (clamped by the manager) |
+| `wrap_workspaces` | bool | `false` | wrap at first/last workspace for next/previous and focus spill |
+| `workspace_axis` | string | `"horizontal"` | `"horizontal"`, `"vertical"`, `"both"` — which directions spill to a neighbouring workspace |
+| `spill_skip_empty` | bool | `false` | skip empty workspaces when spilling focus |
+| `gap` | int px | `8` | 0–200, space between windows |
+| `outer_gap` | int px | `8` | 0–200, space to the work-area edge |
+| `min_size` | int px | `120` | 1–2000, smallest window dimension when resizing |
+| `step` | int px | `40` | 1–1000, `resizeWindow*` increment |
+| `min_ratio` | float | `0.1` | 0.01–0.5, smallest split share |
+| `new_split` | string | `"auto"` | `"auto"` (wide→horizontal, tall→vertical), `"horizontal"`, `"vertical"` |
+
+Runtime changes (not persisted): `setOption <name> <value>` for `wrap_workspaces`, `spill_skip_empty` (`on|off`), `workspace_axis` (`horizontal|vertical|both`), `new_split` (`auto|horizontal|vertical`), `gap`, `outer_gap`, `step` (integer).
+
+Designed in `agents/LAYOUT.md` but **not read by the code yet**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`).
+
+## rules
+
+Array `rules[]`, applied to windows when the layout manager first places them. Requires `layout.enabled`.
+
+| Key | Type | Values |
+|---|---|---|
+| `match` | object, required | needs `app_id` and/or `title`; when both are given both must match |
+| `match.app_id` | string | exact app id |
+| `match.title` | string | regular expression (GRegex) |
+| `floating` | bool | force floating (`true`) or tiled (`false`) |
+| `workspace` | int | 1-based workspace index |
+
+Each rule needs `floating` and/or `workspace`, otherwise it is dropped with a warning.
+
+## bindings / vars
+
+`bindings[]` — keyboard shortcuts grabbed at startup.
+
+| Key | Type | Notes |
+|---|---|---|
+| `keys` | string, required | GTK accelerator syntax: `<Super>Left`, `<Super><Shift>q`, `<Ctrl><Alt>t`, `XF86AudioMute` |
+| `dispatch` | string, required | a [command](#commands) with arguments, shell-style quoting. Unknown commands are rejected at load |
+
+A binding whose accelerator is invalid or already grabbed is skipped with a warning.
+
+`vars` — optional object of string values. Every `$name` in `keys` and `dispatch` is textually replaced (longest name first, so `$term2` wins over `$term`).
+
+```json
+"vars": { "$term": "kitty" },
+"bindings": [ { "keys": "<Super>Return", "dispatch": "exec $term" } ]
+```
+
+## gestures
+
+Touchpad swipes. Enabled by default; the object may be omitted entirely.
+
+| Key | Type | Default | Values / range |
+|---|---|---|---|
+| `enabled` | bool | `true` | |
+| `fingers` | int | `4` | 3–5; finger count that drags workspaces |
+| `natural_scroll` | bool | `true` | content follows the fingers |
+| `begin_distance` | px | `8` | 0–1000; horizontal travel before the grab starts |
+| `threshold` | px | `100` | 0–10000; minimum travel to commit a switch |
+| `threshold_percent` | % | `10` | 0–100; or this share of the screen width |
+| `flick_velocity` | px/ms | `2` | 0.1–100; release speed that commits regardless of distance |
+| `swipes[]` | array | `[]` | up to 16 command bindings (below) |
+
+`swipes[]` entries: `fingers` (3–5), `direction` (`"left"`, `"right"`, `"up"`, `"down"` — direction the fingers move), `command` (any known [command](#commands)). Entries with a bad direction or unknown command are dropped.
+
+## animations
+
+| Key | Type | Default | Range |
+|---|---|---|---|
+| `enabled` | bool | `true` | overridden by `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` |
+| `duration` | ms | `200` | 0–2000; window geometry changes |
+| `workspace_min` | ms | `100` | 0–2000; shortest workspace slide |
+| `workspace_max` | ms | `350` | `workspace_min`–2000; longest workspace slide |
+
+Map/destroy animations are fixed at 150 ms and have no switches.
+
+## border
+
+Server-side window border (`border` object). Env `MUTTER_BORDER` (`key=value,key=value`) overrides it.
+
+| Key | Type | Default | Values / range |
+|---|---|---|---|
+| `thickness` | px | `2` | 0–256 |
+| `radius` | px | `0` | 0–256, corner radius |
+| `color` | color | `#88c0d0` | focused window |
+| `color_unfocused` | color | `#4c566a` | unfocused windows |
+| `scope` | string | `"all"` | `"all"` (every eligible Wayland window), `"ssd"` (only windows that negotiated server-side decoration) |
+| `resize_handles` | bool | `true` | edge/corner resize areas over the border |
+| `drag_height` | px | `10` | 0–256, strip below the top edge that drags the window; double-click toggles maximize |
+
+Values may be given as JSON strings, numbers or booleans.
+
+## window behavior
+
+Top-level keys. Unset keys keep the GSettings behaviour.
+
+| Key | Type | Default | Values |
+|---|---|---|---|
+| `focus_follows_mouse` | bool | unset | `true` = sloppy, `false` = click |
+| `focus_mode` | string | unset | `"click"`, `"sloppy"`, `"mouse"`; if both are set, `focus_mode` wins |
+| `raise_on_click` | bool | unset | |
+| `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
+
+## background
+
+`background` is either a string (image path) or an object. `~` is expanded in paths.
+
+| Key | Type | Default | Values |
+|---|---|---|---|
+| `image` | string | none | file path |
+| `mode` | string | `"zoom"` | `zoom`/`fill`/`cover`, `scaled`/`fit`/`contain`, `stretched`/`stretch`, `centered`/`center`, `wallpaper`/`tile`, `spanned` |
+| `color` | color | black | primary color (`#RRGGBB[AA]`, `#` required) |
+| `color2` | color | black | second color for gradients |
+| `shading` | string | `"solid"` | `"solid"`, `"vertical"`, `"horizontal"` |
+| `vignette` | bool | `false` | |
+
+When `background` is absent the GSettings background is used.
+
+## environment variables
+
+| Variable | Values | Default |
+|---|---|---|
+| `MUTTER_BORDER` | `thickness=3,radius=10,color=#88c0d0,...` (same keys as [border](#border)) | unset |
+| `MUTTER_XDG_DECORATION` | `server`, `client`, `off` (no global advertised) | `server` |
+| `MUTTER_LAYER_SHELL` | `1` (all clients), `restricted` (compositor-launched clients only), `0` (off) | `1` |
+| `MUTTER_DEBUG_DISABLE_ANIMATIONS` | `1` | unset |
+| `MUTTER_LAYOUT_SCRIPT` | path to a layout test script (test harness only) | unset |
+
+Invalid `MUTTER_XDG_DECORATION` / `MUTTER_LAYER_SHELL` values disable the protocol and log a warning.
+
+## commands
+
+Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow the name, shell-quoted.
+
+| Group | Commands |
+|---|---|
+| Run | `exec <program> [args…]` |
+| Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
+| Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
+| Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom}`, `toggleOrientation`, `rotateGroup [reverse]` |
+| Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
+| Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
+| Layout mode | `layoutToggle`, `layoutSet <tiling\|floating>`, `setOption <name> <value>` |
+| Debug / internal | `layoutDump`, `slideBegin`, `slideUpdate <px>`, `slideEnd` |
+
+`workspace` indices are 1-based.
