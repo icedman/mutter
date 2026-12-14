@@ -350,6 +350,7 @@ lwin_apply_rect (MetaLayoutManager  *self,
   animate = actor && lw->placed && layout_anim_enabled () &&
             self->anim_suppress == 0 && !self->grab.active &&
             !lw->hidden_by_layout && clutter_actor_is_mapped (actor) &&
+            !clutter_actor_get_transition (actor, "opacity") && /* map/destroy running */
             !meta_display_is_grabbed (self->display) &&
             r->width > 0 && r->height > 0;
 

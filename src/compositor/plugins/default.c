@@ -47,6 +47,7 @@
 #include "compositor/plugins/wallpaper.h"
 #include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/window-border.h"
+#include "compositor/plugins/layout-anim.h"
 #include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/workspace-grab.h"
 #include "compositor/plugins/xdg-decoration.h"
@@ -61,9 +62,9 @@ typedef enum
 } Animation;
 
 static unsigned int animation_durations[] = {
-  100, /* destroy */
+  150, /* destroy */
   250, /* minimize */
-  250, /* map */
+  150, /* map */
   250, /* size_change */
   500, /* switch */
 };
@@ -272,20 +273,7 @@ get_actor_private (MetaWindowActor *actor)
 static gboolean
 is_animations_disabled (void)
 {
-  static gboolean is_animations_disabled_set;
-  static gboolean is_animations_disabled;
-
-  if (!is_animations_disabled_set)
-    {
-      if (g_strcmp0 (getenv ("MUTTER_DEBUG_DISABLE_ANIMATIONS"), "1") == 0)
-        is_animations_disabled = TRUE;
-      else
-        is_animations_disabled = FALSE;
-
-      is_animations_disabled_set = TRUE;
-    }
-
-  return is_animations_disabled;
+  return !layout_anim_enabled ();
 }
 
 static unsigned int
@@ -1162,7 +1150,7 @@ map (MetaPlugin *plugin, MetaWindowActor *window_actor)
 
       clutter_actor_set_pivot_point (actor, 0.5, 0.5);
       clutter_actor_set_opacity (actor, 0);
-      clutter_actor_set_scale (actor, 0.5, 0.5);
+      clutter_actor_set_scale (actor, 0.9, 0.9);
       clutter_actor_show (actor);
 
       apriv->tml_map = actor_animate (actor,
@@ -1206,6 +1194,7 @@ on_destroy_effect_stopped (ClutterTimeline    *timeline,
   apriv->tml_destroy = NULL;
 
   meta_plugin_destroy_completed (plugin, window_actor);
+  g_free (data);
 }
 
 /*
@@ -1225,12 +1214,14 @@ destroy (MetaPlugin *plugin, MetaWindowActor *window_actor)
 
   if (type == META_WINDOW_NORMAL)
     {
+      /* scale about the centre, whatever an earlier geometry animation left */
+      clutter_actor_set_pivot_point (actor, 0.5, 0.5);
       timeline = actor_animate (actor,
                                 CLUTTER_EASE_OUT_QUAD,
                                 ANIMATION_DESTROY,
                                 "opacity", 0,
-                                "scale-x", 0.8,
-                                "scale-y", 0.8,
+                                "scale-x", 0.9,
+                                "scale-y", 0.9,
                                 NULL);
     }
 

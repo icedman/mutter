@@ -1,6 +1,6 @@
 # ANIMATION — simple animations for the layout system
 
-Status: design; phases 1 (helper + config) and 2 (geometry FLIP) implemented. Builds on `agents/LAYOUT.md`.
+Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy) implemented. Builds on `agents/LAYOUT.md`.
 Goal: small, predictable animations for window move / split / resize /
 maximize / map / destroy, plus the gesture-driven workspace switch.
 Animations must never be required for correctness: layout state is always
