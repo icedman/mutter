@@ -221,12 +221,39 @@ New files in `src/compositor/plugins/`, registered in `meson.build`, behind the 
    - Mutter never leaves focus on a hidden window (it auto-picks another visible one), so hidden workspaces are naturally excluded from focus/input;
    - no criticals/warnings in the log.
    Caveats to handle in the implementation: (a) track "hidden by layout" separately from user-minimize (a user-minimized window must stay hidden on workspace switch-in); (b) skip the minimize/unminimize animation for layout-hide (flag in the plugin hooks); (c) after hiding, explicitly focus the target workspace's remembered window (Mutter's auto-pick is arbitrary); (d) minimized state is visible to foreign-toplevel/taskbar clients — acceptable, revisit with `ext-workspace`. Xwayland not exercised yet.
-2. Model + floating mode + workspace commands (no tree).
-3. Tiling tree (insert/remove/arrange), `layoutSet`, `toggleFloating`.
-4. Directional focus + workspace spill + wrap.
-5. Monitor commands + gesture-config → command mapping.
-6. move/swap/resize/orientation; stacks; interactive swap mode; workspace move between monitors.
-7. Tests: `layout-tree` unit tests (insert/remove/arrange invariants, focus-direction table incl. edge/wrap cases) built in `src/tests/`; nested-devkit manual run via `agents/test-run.sh`.
+2. **Model + floating mode + workspace commands — DONE.** See §10.1.
+3. **Tiling tree, `layoutSet`, `toggleFloating` — DONE.**
+4. **Directional focus + workspace spill + wrap — DONE.**
+5. **Monitor commands + gesture→command mapping — DONE.**
+6. **swap/move/resize/orientation — DONE.** Still open: `rotateGroup`, stacks, interactive swap mode, moving a window *into* a neighbouring group, moving a workspace between monitors.
+7. **Float rules (`rules`) — see §10.2.**
+8. Tests: `layout-tree`/`layout-focus` unit tests (`meson test -C build layout-tests`); headless scenario scripts `agents/test-layout*.sh` (see §10.3).
+
+### 10.1 Implementation decisions (as built)
+
+Everything is gated by `"layout": {"enabled": true}` (default off); with it off the plugin behaves as before.
+
+- **Virtual workspaces, not Mutter workspaces.** Mutter workspaces are global and `meta_prefs_set_num_workspaces` writes GSettings, so it is not used. Managed windows are made **sticky** (so Mutter's own switching never hides them) and windows of inactive virtual workspaces are hidden with `meta_window_minimize()`. A per-window qdata flag makes `default.c` `minimize()` skip the animation. `is_eligible()` requires a normal, non-transient, non-skip-taskbar window that can be minimized.
+- **Minimize bookkeeping.** `LWin` tracks `expected_minimized`, `hidden_by_layout`, `user_minimized`; `notify::minimized` distinguishes our own changes from external ones. A window un-minimized externally (alt-tab, xdg-activation) pulls its monitor to its workspace. User-minimized windows leave the tiling tree and rejoin when restored.
+- **Tree membership is kept in every mode**; only *applying* the tree (moving windows) depends on the workspace being in tiling mode and active. Switching floating↔tiling is therefore "restore `float_rect`" / "arrange" with no reconcile step. Hidden workspaces are arranged lazily when switched to.
+- **`float_rect` recording** (`position-changed`/`size-changed`) is guarded by *state* (window in the tree of a tiling workspace), not by timing, because Wayland geometry signals arrive after the client acks the configure. The rect is taken before the first insert on map. Moving a window to another monitor shifts the remembered rect by the monitor offset.
+- **Insertion**: next to the most recently focused window of the workspace in the tree; orientation from `new_split` (`auto` splits the longer side). If the tree has no room (`min_size`) or the window cannot be resized, it floats (`LWin.floating`). Maximized windows are unmaximized when tiled; fullscreen ones are skipped.
+- **Workspace slide** (swipe and `workspaceNext/Previous`): per-monitor clipped container with three panels holding `ClutterClone`s of the previous/current/next workspace (clones paint even for minimized actors); the real windows are switched when the animation ends. Direct `workspace N` and focus spill switch instantly.
+- **Focus without a window**: landing on an empty workspace/monitor unsets input focus and remembers the monitor (`explicit_monitor`) until a window is focused; directional/monitor commands continue from there.
+- **Window drag across monitors** reassigns the window to that monitor's active workspace (`window-entered-monitor`). Known limitation: dragging a *tiled* window snaps it back on the next arrange.
+- **Known gaps**: Xwayland untested; slide previews of workspaces changed while hidden can be stale; neighbour-workspace thumbnails are not exposed to clients.
+
+Also fixed on the way: `window-border.c` connected `size-changed` with a `notify::` handler signature (CRITICAL on every resize).
+
+### 10.2 Config keys (under `"layout"`)
+
+`enabled` (false), `workspaces` (4, 1–32), `wrap_workspaces` (false), `default` (`floating`|`tiling`), `gap` (8), `outer_gap` (8), `min_size` (120), `min_ratio` (0.1), `new_split` (`auto`|`horizontal`|`vertical`), `workspace_axis` (`horizontal`|`vertical`|`both`), `spill_skip_empty` (false), `step` (40, px for floating nudge/resize). `setOption <name> <value>` changes `wrap_workspaces`, `spill_skip_empty`, `workspace_axis`, `new_split`, `gap`, `outer_gap`, `step` at runtime.
+Gesture bindings: `"gestures": {"swipes": [{"fingers": 3, "direction": "left|right|up|down", "command": "focusMonitorRight"}]}` (direction = finger motion; same travel threshold as the workspace swipe; 4 fingers horizontal stays the workspace swipe).
+
+### 10.3 Commands implemented
+
+`workspace N`, `workspaceNext/Previous`, `moveWindowToWorkspace N|next|previous [follow]`, `focusWindow{Left,Right,Top,Bottom}`, `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor N`, `moveWindowToMonitor{…} [follow]` and `moveWindowToMonitor <spec> [follow]`, `swapWindow*`, `moveWindow*` (tiling: swap with neighbour, at the edge → adjacent workspace; floating: nudge), `resizeWindow* [px]`, `toggleOrientation`, `layoutSet tiling|floating`, `layoutToggle`, `toggleFloating`, `setOption`, `layoutDump`.
+Debug: `MUTTER_LAYOUT_SCRIPT="delay_ms:command;…"` dispatches commands from inside the compositor. Headless scenarios: `agents/test-layout.sh` (workspaces), `-tiling`, `-focus`, `-monitors`, `-ops`; each prints the model dump (`tree=` s-expression and window rects) and any CRITICAL/WARNING.
 
 ## 11. Open questions
 
