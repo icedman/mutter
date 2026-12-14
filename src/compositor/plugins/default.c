@@ -39,6 +39,8 @@
 #include "meta/window.h"
 
 #include "compositor/plugins/layer-shell.h"
+#include "compositor/plugins/window-border.h"
+#include "compositor/plugins/xdg-decoration.h"
 
 typedef enum
 {
@@ -132,6 +134,8 @@ struct _MetaDefaultPluginPrivate
   MetaKeymapDescription *keymap_description;
 
   MetaLayerShell *layer_shell;
+  MetaXdgDecoration *xdg_decoration;
+  MetaBorderStyle border_style;
 };
 
 META_PLUGIN_DECLARE_WITH_CODE (MetaDefaultPlugin, meta_default_plugin,
@@ -174,6 +178,7 @@ meta_default_plugin_finalize (GObject *object)
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
+  g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
   G_OBJECT_CLASS (meta_default_plugin_parent_class)->finalize (object);
@@ -514,6 +519,8 @@ start (MetaPlugin *plugin)
   init_keymap (self, backend);
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
+  self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
+  meta_border_style_load_from_env (&self->priv->border_style);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }
@@ -877,11 +884,14 @@ on_map_effect_stopped (ClutterTimeline    *timeline,
 static void
 map (MetaPlugin *plugin, MetaWindowActor *window_actor)
 {
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
   MetaWindowType type;
   ClutterActor *actor = CLUTTER_ACTOR (window_actor);
   MetaWindow *meta_window = meta_window_actor_get_meta_window (window_actor);
 
   type = meta_window_get_window_type (meta_window);
+
+  meta_window_border_attach (window_actor, &priv->border_style);
 
   if (type == META_WINDOW_NORMAL)
     {
@@ -948,6 +958,8 @@ destroy (MetaPlugin *plugin, MetaWindowActor *window_actor)
   ClutterTimeline *timeline = NULL;
 
   type = meta_window_get_window_type (meta_window);
+
+  meta_window_border_detach (window_actor);
 
   if (type == META_WINDOW_NORMAL)
     {

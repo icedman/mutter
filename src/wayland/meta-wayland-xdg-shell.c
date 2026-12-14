@@ -1300,6 +1300,26 @@ meta_wayland_xdg_toplevel_get_resource (MetaWaylandXdgToplevel *xdg_toplevel)
   return xdg_toplevel->resource;
 }
 
+/**
+ * meta_wayland_xdg_toplevel_resource_get_surface:
+ * @toplevel_resource: an xdg_toplevel resource
+ *
+ * Returns: (transfer none) (nullable): the #MetaWaylandSurface backing the
+ * toplevel, or %NULL if the toplevel has been destroyed.
+ */
+MetaWaylandSurface *
+meta_wayland_xdg_toplevel_resource_get_surface (struct wl_resource *toplevel_resource)
+{
+  MetaWaylandXdgToplevel *xdg_toplevel =
+    wl_resource_get_user_data (toplevel_resource);
+
+  if (!xdg_toplevel)
+    return NULL;
+
+  return meta_wayland_surface_role_get_surface (
+    META_WAYLAND_SURFACE_ROLE (xdg_toplevel));
+}
+
 void
 meta_wayland_xdg_toplevel_set_hint_restored (MetaWaylandXdgToplevel *xdg_toplevel)
 {
