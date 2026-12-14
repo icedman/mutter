@@ -532,6 +532,31 @@ WORK_AREA_TEST (unmap, "geometry-unmap-releases-zone",
 WORK_AREA_TEST (destroy, "geometry-destroy-releases-zone",
                 { 0, 30, 640, 450 }, { 0, 0, 640, 480 })
 
+WORK_AREA_TEST (surface_destroyed_first, "hardening-surface-destroyed-first",
+                { 0, 30, 640, 450 }, { 0, 0, 640, 480 })
+WORK_AREA_TEST (stress, "hardening-stress", { 0, 0, 640, 480 })
+
+static void
+layer_shell_hardening_abrupt_exit (void)
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  MetaDisplay *display = meta_context_get_display (test_context);
+  MetaWorkspaceManager *workspace_manager =
+    meta_display_get_workspace_manager (display);
+  MetaWorkspace *workspace;
+  MtkRectangle area;
+  const MtkRectangle full = { 0, 0, 640, 480 };
+
+  run_work_area_client ("hardening-abrupt-exit",
+                        &(MtkRectangle) { 0, 30, 640, 450 }, 1);
+  wait_for_two_paints (backend);
+
+  workspace = meta_workspace_manager_get_active_workspace (workspace_manager);
+  meta_workspace_get_work_area_for_monitor (workspace, 0, &area);
+  g_assert_true (mtk_rectangle_equal (&area, &full));
+  g_assert_null (meta_display_get_focus_window (display));
+}
+
 /* The layer of the window with the given width must be @layer. */
 static void
 assert_window_layer (int            width,
@@ -987,6 +1012,12 @@ init_tests (void)
                    layer_shell_popup_parent_unmapped);
   g_test_add_func ("/wayland/layer-shell/popup-already-parented",
                    layer_shell_popup_already_parented);
+  g_test_add_func ("/wayland/layer-shell/hardening/surface-destroyed-first",
+                   layer_shell_work_area_surface_destroyed_first);
+  g_test_add_func ("/wayland/layer-shell/hardening/abrupt-exit",
+                   layer_shell_hardening_abrupt_exit);
+  g_test_add_func ("/wayland/layer-shell/hardening/stress",
+                   layer_shell_work_area_stress);
   g_test_add_func ("/wayland/layer-shell/policy-off",
                    layer_shell_policy_off);
   g_test_add_func ("/wayland/layer-shell/policy-restricted",

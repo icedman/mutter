@@ -1095,6 +1095,10 @@ layer_surface_set_size (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
+
   layer_surface->pending.desired_width = width;
   layer_surface->pending.desired_height = height;
 }
@@ -1105,6 +1109,10 @@ layer_surface_set_anchor (struct wl_client   *client,
                           uint32_t            anchor)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
 
   if (!is_valid_anchor (anchor))
     {
@@ -1124,6 +1132,10 @@ layer_surface_set_exclusive_zone (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
+
   layer_surface->pending.exclusive_zone = zone;
 }
 
@@ -1137,6 +1149,10 @@ layer_surface_set_margin (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
+
   layer_surface->pending.margin_top = top;
   layer_surface->pending.margin_right = right;
   layer_surface->pending.margin_bottom = bottom;
@@ -1149,6 +1165,10 @@ layer_surface_set_keyboard_interactivity (struct wl_client   *client,
                                           uint32_t            keyboard_interactivity)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
 
   if (!is_valid_keyboard_interactivity (keyboard_interactivity,
                                         wl_resource_get_version (resource)))
@@ -1169,6 +1189,10 @@ layer_surface_get_popup (struct wl_client   *client,
                          struct wl_resource *popup)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
   MetaWaylandSurface *surface;
 
   surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
@@ -1187,6 +1211,10 @@ layer_surface_ack_configure (struct wl_client   *client,
                              uint32_t            serial)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
 
   if (!consume_configure_serial (layer_surface, serial))
     {
@@ -1214,6 +1242,10 @@ layer_surface_set_layer (struct wl_client   *client,
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
 
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
+
   if (!is_valid_layer (layer))
     {
       wl_resource_post_error (resource,
@@ -1231,6 +1263,10 @@ layer_surface_set_exclusive_edge (struct wl_client   *client,
                                   uint32_t            edge)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+
+  /* The wl_surface is gone: the layer surface is inert. */
+  if (!layer_surface)
+    return;
 
   /* 0 clears the explicit edge; otherwise exactly one edge bit. */
   if (edge != 0 && !is_single_edge (edge))
@@ -1282,15 +1318,20 @@ layer_surface_resource_destroy (struct wl_resource *resource)
 static void
 layer_surface_destroy (LayerSurface *layer_surface)
 {
+  /* Keep the resource alive but inert; the client destroys it when it
+   * wants to and requests on it must not be a protocol error. */
   if (layer_surface->resource)
-    {
-      wl_resource_set_user_data (layer_surface->resource, NULL);
-      wl_resource_destroy (layer_surface->resource);
-    }
+    wl_resource_set_user_data (layer_surface->resource, NULL);
 
   if (layer_surface->shell)
-    layer_surface->shell->surfaces =
-      g_list_remove (layer_surface->shell->surfaces, layer_surface);
+    {
+      MetaLayerShell *shell = layer_surface->shell;
+
+      shell->surfaces = g_list_remove (shell->surfaces, layer_surface);
+      layer_surface->shell = NULL;
+      /* The wl_surface is being disposed; don't touch focus right now. */
+      queue_rearrange (shell);
+    }
 
   g_queue_clear (&layer_surface->configure_serials);
   g_clear_pointer (&layer_surface->namespace, g_free);

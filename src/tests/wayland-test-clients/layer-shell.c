@@ -1473,6 +1473,112 @@ test_geometry_destroy_releases_zone (WaylandDisplay *display)
   return reconfigure_around_panel (display, TRUE);
 }
 
+/* Destroying the wl_surface before its layer surface leaves the latter
+ * inert; the compositor must drop the window and release its zone. */
+static int
+test_hardening_surface_destroyed_first (WaylandDisplay *display)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &panel);
+
+  check_in_with_compositor (display, 0);
+
+  g_clear_pointer (&client->viewport, wp_viewport_destroy);
+  g_clear_pointer (&client->surface, wl_surface_destroy);
+  check_in_with_compositor (display, 1);
+
+  /* Requests on the inert layer surface must be accepted. */
+  zwlr_layer_surface_v1_set_size (client->layer_surface, 10, 10);
+  zwlr_layer_surface_v1_set_exclusive_zone (client->layer_surface, 5);
+  zwlr_layer_surface_v1_set_keyboard_interactivity (
+    client->layer_surface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+  g_clear_pointer (&client->layer_surface, zwlr_layer_surface_v1_destroy);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpint (wl_display_get_error (display->display), ==, 0);
+
+  return EXIT_SUCCESS;
+}
+
+/* The client vanishes while holding a zone and exclusive keyboard focus. */
+static int
+test_hardening_abrupt_exit (WaylandDisplay *display)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | L | R, 0, 30, 30, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &panel);
+
+  zwlr_layer_surface_v1_set_keyboard_interactivity (
+    client->layer_surface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+  layer_client_commit_buffer (client);
+  check_in_with_compositor (display, 0);
+
+  /* No destroy requests: the connection just goes away. */
+  exit (EXIT_SUCCESS);
+}
+
+/* Create, map, reconfigure and destroy many surfaces in varying orders. */
+static int
+test_hardening_stress (WaylandDisplay *display)
+{
+  int i;
+
+  for (i = 0; i < 60; i++)
+    {
+      SurfaceSpec spec = {
+        i % 4, /* all four layers */
+        (i % 3 == 0) ? (T | L | R) : (i % 3 == 1) ? (T | B | L | R) : B,
+        (i % 3 == 1) ? 0 : 50 + i,
+        20 + i,
+        (i % 5) - 1,
+        { i % 7, 0, 0, i % 11 },
+      };
+      LayerClient *client = map_surface (display, &spec);
+
+      if (i % 2)
+        {
+          layer_client_unmap (client);
+          if (i % 4 == 1)
+            {
+              /* Remap through a fresh configure cycle. */
+              layer_client_commit_empty (client);
+              layer_client_wait_for_configure (client);
+              layer_client_ack_configure (client);
+              layer_client_commit_buffer (client);
+            }
+        }
+
+      switch (i % 3)
+        {
+        case 0:
+          layer_client_free (client);
+          break;
+        case 1:
+          g_clear_pointer (&client->surface, wl_surface_destroy);
+          g_clear_pointer (&client->layer_surface,
+                           zwlr_layer_surface_v1_destroy);
+          g_clear_pointer (&client->viewport, wp_viewport_destroy);
+          g_clear_pointer (&client->buffer, wl_buffer_destroy);
+          g_free (client);
+          break;
+        default:
+          g_clear_pointer (&client->layer_surface,
+                           zwlr_layer_surface_v1_destroy);
+          layer_client_free (client);
+          break;
+        }
+
+      if (i % 10 == 9)
+        {
+          g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+          g_assert_cmpint (wl_display_get_error (display->display), ==, 0);
+        }
+    }
+
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
 #undef T
 #undef B
 #undef L
@@ -1517,6 +1623,9 @@ static const struct
   { "geometry-exclusive-any-layer", test_geometry_exclusive_any_layer },
   { "geometry-unmap-releases-zone", test_geometry_unmap_releases_zone },
   { "geometry-destroy-releases-zone", test_geometry_destroy_releases_zone },
+  { "hardening-surface-destroyed-first", test_hardening_surface_destroyed_first },
+  { "hardening-abrupt-exit", test_hardening_abrupt_exit },
+  { "hardening-stress", test_hardening_stress },
   { "output-explicit", test_output_explicit },
   { "output-default", test_output_default },
   { "output-removed", test_output_removed },

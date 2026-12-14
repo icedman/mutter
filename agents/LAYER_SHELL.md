@@ -858,6 +858,26 @@ Exit criteria:
 - Key protocol paths covered by tests.
 - Manual demo testing no longer the only validation.
 
+Status (done, hardening pass):
+
+- The test suite (`wayland-layer-shell`, 60+ cases) covers lifecycle, invalid
+  requests, geometry, exclusive zones, output selection/removal, stacking,
+  keyboard focus, popups and exposure policy.
+- Hardening tests added: `hardening/surface-destroyed-first`,
+  `hardening/abrupt-exit` (client vanishes holding a zone and exclusive
+  keyboard focus) and `hardening/stress` (60 surfaces, all layers, varied
+  map/unmap/destroy orders).
+- Bug fixed: destroying the wl_surface before the layer surface destroyed the
+  layer surface resource, so any later request on it killed the client with an
+  invalid-object error. The resource now stays alive and inert (requests are
+  ignored, as the protocol specifies) and the remaining surfaces are
+  re-arranged from a later, not from inside surface disposal (which crashed
+  when focus moved while the surface was half destroyed).
+- Known gap: `get_popup` on an inert layer surface creates no xdg_popup
+  resource.
+- Demo smoke test: run `gtk4-layer-demo` (or any wlr-layer-shell client)
+  in a devkit session; still manual.
+
 ---
 
 ## 4. Feature checklist
