@@ -39,6 +39,7 @@
 #include "meta/window.h"
 
 #include "compositor/plugins/layer-shell.h"
+#include "compositor/plugins/wallpaper.h"
 #include "compositor/plugins/window-behavior.h"
 #include "compositor/plugins/window-border.h"
 #include "compositor/plugins/xdg-decoration.h"
@@ -135,6 +136,7 @@ struct _MetaDefaultPluginPrivate
   MetaKeymapDescription *keymap_description;
 
   MetaLayerShell *layer_shell;
+  MetaWallpaper *wallpaper;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -179,6 +181,7 @@ meta_default_plugin_finalize (GObject *object)
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
+  g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
@@ -338,62 +341,6 @@ on_switch_workspace_effect_stopped (ClutterTimeline *timeline,
 }
 
 static void
-on_monitors_changed (MetaMonitorManager *monitor_manager,
-                     MetaPlugin         *plugin)
-{
-  MetaDefaultPlugin *self = META_DEFAULT_PLUGIN (plugin);
-  MetaDisplay *display = meta_plugin_get_display (plugin);
-
-  int i, n;
-  GRand *rand = g_rand_new_with_seed (123456);
-
-  clutter_actor_destroy_all_children (self->priv->background_group);
-
-  n = meta_display_get_n_monitors (display);
-  for (i = 0; i < n; i++)
-    {
-      MetaBackgroundContent *background_content;
-      ClutterContent *content;
-      MtkRectangle rect;
-      ClutterActor *background_actor;
-      MetaBackground *background;
-      uint8_t red;
-      uint8_t green;
-      uint8_t blue;
-
-      meta_display_get_monitor_geometry (display, i, &rect);
-
-      background_actor = meta_background_actor_new (display, i);
-      content = clutter_actor_get_content (background_actor);
-      background_content = META_BACKGROUND_CONTENT (content);
-
-      clutter_actor_set_position (background_actor, rect.x, rect.y);
-      clutter_actor_set_size (background_actor, rect.width, rect.height);
-
-      /* Don't use rand() here, mesa calls srand() internally when
-         parsing the driconf XML, but it's nice if the colors are
-         reproducible.
-      */
-
-      blue = g_rand_int_range (rand, 0, 255);
-      green = g_rand_int_range (rand, 0, 255);
-      red = g_rand_int_range (rand, 0, 255);
-
-      background = meta_background_new (display);
-      meta_background_set_color (background,
-                                 &COGL_COLOR_INIT (red, green, blue, 255));
-      meta_background_content_set_background (background_content, background);
-      g_object_unref (background);
-
-      meta_background_content_set_vignette (background_content, TRUE, 0.5, 0.5);
-
-      clutter_actor_add_child (self->priv->background_group, background_actor);
-    }
-
-  g_rand_free (rand);
-}
-
-static void
 init_keymap (MetaDefaultPlugin *self,
              MetaBackend       *backend)
 {
@@ -498,17 +445,13 @@ start (MetaPlugin *plugin)
   MetaContext *context = meta_display_get_context (display);
   MetaBackend *backend = meta_context_get_backend (context);
   MetaCompositor *compositor = meta_display_get_compositor (display);
-  MetaMonitorManager *monitor_manager =
-    meta_backend_get_monitor_manager (backend);
 
   self->priv->background_group = meta_background_group_new ();
   clutter_actor_insert_child_below (meta_compositor_get_window_group (compositor),
                                     self->priv->background_group, NULL);
 
-  g_signal_connect (monitor_manager, "monitors-changed",
-                    G_CALLBACK (on_monitors_changed), plugin);
-
-  on_monitors_changed (monitor_manager, plugin);
+  self->priv->wallpaper = meta_wallpaper_new (plugin,
+                                              self->priv->background_group);
 
   g_signal_connect (backend, "reset-keymap-description",
                     G_CALLBACK (on_reset_keymap_description), self);
