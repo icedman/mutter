@@ -1138,6 +1138,162 @@ map_with_interactivity (WaylandDisplay *display,
   return client;
 }
 
+typedef struct _PopupClient
+{
+  struct wl_surface *surface;
+  struct xdg_surface *xdg_surface;
+  struct xdg_popup *xdg_popup;
+  struct wl_buffer *buffer;
+  struct wp_viewport *viewport;
+  gboolean done;
+  gboolean configured;
+} PopupClient;
+
+static void
+popup_xdg_surface_configure (void               *data,
+                             struct xdg_surface *xdg_surface,
+                             uint32_t            serial)
+{
+  PopupClient *popup = data;
+
+  xdg_surface_ack_configure (xdg_surface, serial);
+  popup->configured = TRUE;
+}
+
+static const struct xdg_surface_listener popup_xdg_surface_listener = {
+  popup_xdg_surface_configure,
+};
+
+static void
+popup_configure (void             *data,
+                 struct xdg_popup *xdg_popup,
+                 int32_t           x,
+                 int32_t           y,
+                 int32_t           width,
+                 int32_t           height)
+{
+}
+
+static void
+popup_done (void             *data,
+            struct xdg_popup *xdg_popup)
+{
+  PopupClient *popup = data;
+
+  popup->done = TRUE;
+}
+
+static void
+popup_repositioned (void             *data,
+                    struct xdg_popup *xdg_popup,
+                    uint32_t          token)
+{
+}
+
+static const struct xdg_popup_listener popup_listener = {
+  popup_configure,
+  popup_done,
+  popup_repositioned,
+};
+
+/* Creates an xdg_popup without a parent, 20x20 at 10,10 of its parent. */
+static PopupClient *
+popup_client_new (WaylandDisplay *display)
+{
+  PopupClient *popup = g_new0 (PopupClient, 1);
+  struct xdg_positioner *positioner;
+
+  popup->surface = wl_compositor_create_surface (display->compositor);
+  popup->viewport = wp_viewporter_get_viewport (display->viewporter,
+                                                popup->surface);
+  popup->buffer =
+    wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer (
+      display->single_pixel_mgr, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff);
+  popup->xdg_surface = xdg_wm_base_get_xdg_surface (display->xdg_wm_base,
+                                                    popup->surface);
+  xdg_surface_add_listener (popup->xdg_surface,
+                            &popup_xdg_surface_listener, popup);
+
+  positioner = xdg_wm_base_create_positioner (display->xdg_wm_base);
+  xdg_positioner_set_size (positioner, 20, 20);
+  xdg_positioner_set_anchor_rect (positioner, 10, 10, 20, 20);
+  xdg_positioner_set_anchor (positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+  xdg_positioner_set_gravity (positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+  popup->xdg_popup = xdg_surface_get_popup (popup->xdg_surface, NULL,
+                                            positioner);
+  xdg_popup_add_listener (popup->xdg_popup, &popup_listener, popup);
+  xdg_positioner_destroy (positioner);
+
+  return popup;
+}
+
+static void
+popup_client_map (WaylandDisplay *display,
+                  PopupClient    *popup)
+{
+  wl_surface_commit (popup->surface);
+  while (!popup->configured)
+    g_assert_cmpint (wl_display_dispatch (display->display), !=, -1);
+
+  wp_viewport_set_destination (popup->viewport, 20, 20);
+  wl_surface_attach (popup->surface, popup->buffer, 0, 0);
+  wl_surface_damage_buffer (popup->surface, 0, 0, 1, 1);
+  wl_surface_commit (popup->surface);
+}
+
+static int
+test_popup_valid (WaylandDisplay *display)
+{
+  const SurfaceSpec spec = { TOP_LAYER, T | L, 100, 100, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+  PopupClient *popup = popup_client_new (display);
+
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  popup_client_map (display, popup);
+  assert_no_error (client);
+  check_in_with_compositor (display, 0);
+  g_assert_false (popup->done);
+
+  return EXIT_SUCCESS;
+}
+
+/* The popup goes away, without an error, when its parent is unmapped. */
+static int
+test_popup_parent_unmapped (WaylandDisplay *display)
+{
+  const SurfaceSpec spec = { TOP_LAYER, T | L, 100, 100, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+  PopupClient *popup = popup_client_new (display);
+
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  popup_client_map (display, popup);
+  check_in_with_compositor (display, 0);
+
+  layer_client_unmap (client);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  assert_no_error (client);
+  g_assert_true (popup->done);
+  check_in_with_compositor (display, 1);
+
+  return EXIT_SUCCESS;
+}
+
+/* A popup that already has a parent can't be given another one. */
+static int
+test_popup_already_parented (WaylandDisplay *display)
+{
+  const SurfaceSpec spec = { TOP_LAYER, T | L, 100, 100, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+  PopupClient *popup = popup_client_new (display);
+
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  assert_protocol_error (client, &zwlr_layer_surface_v1_interface,
+                         ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE);
+
+  return EXIT_SUCCESS;
+}
+
 #define KB(x) ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_##x
 #define LAYER(x) ZWLR_LAYER_SHELL_V1_LAYER_##x
 
@@ -1333,6 +1489,9 @@ static const struct
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },
   { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "popup-valid", test_popup_valid },
+  { "popup-parent-unmapped", test_popup_parent_unmapped },
+  { "popup-already-parented", test_popup_already_parented },
   { "focus-none", test_focus_none },
   { "focus-on-demand", test_focus_on_demand },
   { "focus-exclusive", test_focus_exclusive },

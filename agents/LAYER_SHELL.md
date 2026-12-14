@@ -753,6 +753,8 @@ Exit criteria:
 
 ### Phase 8 — XDG popup compliance
 
+Status: partially implemented, tested (`popup-valid`, `popup-parent-unmapped`, `popup-already-parented`). Done: `meta_wayland_xdg_popup_set_parent_surface()` now rejects a popup that already has a parent or was already committed (the layer surface gets `invalid_surface_state`; wrong-interface resources are already rejected by libwayland itself). External-shell roles now emit the surface `unmapped` signal when their buffer is removed (the window stays alive), and a popup with an external parent is dismissed with `popup_done` instead of the client getting a `not_the_topmost_popup` error; the handler is disconnected after firing (this fixed a teardown crash). Placement relative to the layer window geometry is covered by `popup-valid`. Not done / not verified: no automated pointer test of explicit grabs, outside-click dismissal or nested popups (they use Mutter's generic popup grab, which layer parents share); the `external_parent` flag (non-grab popups get `window->input = external_parent`) is kept, as it is not a workaround for the old ping wedge. Manual `gtk4-layer-demo` retest is still pending.
+
 Goal: make `zwlr_layer_surface_v1.get_popup` fully compliant instead of approximate.
 
 Tasks:

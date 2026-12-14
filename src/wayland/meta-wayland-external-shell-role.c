@@ -186,6 +186,9 @@ meta_wayland_external_shell_role_apply_state (MetaWaylandSurfaceRole  *surface_r
     {
       if (role->vtable && role->vtable->unmap)
         role->vtable->unmap (role);
+
+      /* The window stays around, but dependents such as popups must go. */
+      meta_wayland_surface_notify_unmapped (surface);
     }
 }
 

@@ -703,6 +703,14 @@ meta_wayland_xdg_popup_set_parent_surface (struct wl_resource *popup_resource,
   if (!meta_wayland_surface_get_window (parent_surface))
     return FALSE;
 
+  /* The popup must have been created without a parent, and not have been
+   * committed yet. */
+  if (xdg_popup->setup.parent_surface || xdg_popup->parent_surface ||
+      meta_wayland_surface_has_ever_committed (
+        meta_wayland_surface_role_get_surface (
+          META_WAYLAND_SURFACE_ROLE (xdg_popup))))
+    return FALSE;
+
   xdg_popup->setup.parent_surface = parent_surface;
   xdg_popup->setup.external_parent =
     META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (parent_surface->role);
@@ -720,9 +728,23 @@ on_parent_surface_unmapped (MetaWaylandSurface  *parent_surface,
   MetaWaylandShellSurface *shell_surface =
     META_WAYLAND_SHELL_SURFACE (xdg_popup);
 
-  wl_resource_post_error (xdg_wm_base_resource,
-                          XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
-                          "destroyed popup not top most popup");
+  /* Only react once */
+  g_clear_signal_handler (&xdg_popup->parent_surface_unmapped_handler_id,
+                          parent_surface);
+
+  if (xdg_popup->external_parent)
+    {
+      /* The shell took the parent away (e.g. a layer surface was unmapped
+       * or closed); that's not the client's fault, so just dismiss. */
+      if (xdg_popup->resource)
+        xdg_popup_send_popup_done (xdg_popup->resource);
+    }
+  else
+    {
+      wl_resource_post_error (xdg_wm_base_resource,
+                              XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
+                              "destroyed popup not top most popup");
+    }
   xdg_popup->parent_surface = NULL;
 
   meta_wayland_shell_surface_destroy_window (shell_surface);

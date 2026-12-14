@@ -735,6 +735,32 @@ FOCUS_TEST (focus_exclusive_priority, "focus-exclusive-priority", 1)
 FOCUS_TEST (focus_change, "focus-change", 3)
 
 static void
+layer_shell_popup_valid (void)
+{
+  run_geometry_client_once ("popup-valid",
+    EXPECT ({ 0, 0, 100, 100 },
+            { 10, 10, 20, 20 }));
+}
+
+static void
+layer_shell_popup_parent_unmapped (void)
+{
+  const Expected *checks[] = {
+    EXPECT ({ 0, 0, 100, 100 },
+            { 10, 10, 20, 20 }),
+    EXPECT ({ 0, 0, 100, 100 }),
+  };
+
+  run_geometry_client ("popup-parent-unmapped", checks, G_N_ELEMENTS (checks));
+}
+
+static void
+layer_shell_popup_already_parented (void)
+{
+  run_client_protocol_error ("popup-already-parented");
+}
+
+static void
 reload_monitors (void)
 {
   MetaBackend *backend = meta_context_get_backend (test_context);
@@ -914,6 +940,12 @@ init_tests (void)
                    layer_shell_focus_exclusive_priority);
   g_test_add_func ("/wayland/layer-shell/focus-change",
                    layer_shell_focus_change);
+  g_test_add_func ("/wayland/layer-shell/popup-valid",
+                   layer_shell_popup_valid);
+  g_test_add_func ("/wayland/layer-shell/popup-parent-unmapped",
+                   layer_shell_popup_parent_unmapped);
+  g_test_add_func ("/wayland/layer-shell/popup-already-parented",
+                   layer_shell_popup_already_parented);
   g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",
