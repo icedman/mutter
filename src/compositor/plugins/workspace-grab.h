@@ -25,4 +25,5 @@ void     meta_default_plugin_grab_update (MetaPlugin *plugin,
 /* direction: -1 previous workspace, 1 next, 0 snap back. If there is no
  * workspace in that direction the grab snaps back. */
 void     meta_default_plugin_grab_end    (MetaPlugin *plugin,
-                                          int         direction);
+                                          int         direction,
+                                          float       velocity);

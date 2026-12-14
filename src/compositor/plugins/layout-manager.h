@@ -65,12 +65,15 @@ gboolean meta_layout_manager_set_wrap (MetaLayoutManager *manager,
 
 /* Interactive slide between workspaces on the focused monitor (touchpad
  * swipe). offset > 0 reveals the previous workspace. direction: -1 previous,
- * 1 next, 0 cancel. */
+ * 1 next, 0 cancel. velocity (px/ms, >= 0) is the release speed along
+ * the travel; the slide continues from the current offset at that pace. Calling
+ * grab_begin while a slide runs continues from where it visually is. */
 gboolean meta_layout_manager_grab_begin  (MetaLayoutManager *manager);
 void     meta_layout_manager_grab_update (MetaLayoutManager *manager,
                                           float              offset);
 void     meta_layout_manager_grab_end    (MetaLayoutManager *manager,
-                                          int                direction);
+                                          int                direction,
+                                          float              velocity);
 
 /* Usable area of a monitor (monitor rectangle minus struts / panels). */
 gboolean meta_layout_manager_get_work_area (MetaLayoutManager *manager,

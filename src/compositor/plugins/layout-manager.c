@@ -98,6 +98,8 @@ typedef struct
   ClutterActor *panels[GRAB_PANELS];
   GList *hidden;            /* real actors hidden while their clones show */
   float offset;
+  float base;               /* carried-over offset when re-grabbing a running slide */
+  int direction;            /* -1/0/1: where the running slide is going */
   int target;               /* workspace to switch to when the slide ends */
   gboolean running;         /* the commit/cancel animation is in progress */
 } LGrab;
@@ -994,9 +996,14 @@ on_slide_done (ClutterActor *panel,
                gpointer      user_data)
 {
   MetaLayoutManager *self = user_data;
+  int monitor, target;
 
-  int monitor = self->grab.monitor;
-  int target = self->grab.target;
+  /* Stale callback of a slide that was re-grabbed or released meanwhile */
+  if (!self->grab.active || !self->grab.running)
+    return;
+
+  monitor = self->grab.monitor;
+  target = self->grab.target;
 
   /* Switch the real windows first, then drop the overlay in the same main
    * loop iteration so nothing flashes. */
@@ -1007,7 +1014,8 @@ on_slide_done (ClutterActor *panel,
 
 static void
 slide_run (MetaLayoutManager *self,
-           int                target)
+           int                target,
+           float              velocity)
 {
   LGrab *g = &self->grab;
   LMonitor *mon = get_monitor (self, g->monitor);
@@ -1027,12 +1035,17 @@ slide_run (MetaLayoutManager *self,
     }
 
   g->target = direction != 0 ? target : -1;
+  g->direction = direction;
   final_offset = -direction * width;
   remaining = fabsf (final_offset - g->offset) / width;
   g->running = TRUE;
 
-  duration = CLAMP ((unsigned int) (remaining * 250),
-                    layout_anim_slide_min (), layout_anim_slide_max ());
+  duration = (unsigned int) (remaining * 250);
+  /* Continue at the release speed: OUT_CUBIC starts three times faster than
+   * its average speed, so duration = 3 * distance / velocity. */
+  if (direction != 0 && velocity > 0.2f)
+    duration = (unsigned int) (3 * remaining * width / velocity);
+  duration = CLAMP (duration, layout_anim_slide_min (), layout_anim_slide_max ());
 
   /* Panels 0 and 2 just follow; the middle one reports completion and goes
    * last: with animations disabled the helper finishes synchronously and the
@@ -1041,7 +1054,9 @@ slide_run (MetaLayoutManager *self,
     {
       int p = (i + 2) % GRAB_PANELS; /* 2, 0, 1 */
 
-      layout_anim_actor_to (g->panels[p], CLUTTER_EASE_OUT_QUAD, duration,
+      layout_anim_actor_to (g->panels[p],
+                            direction != 0 ? CLUTTER_EASE_OUT_CUBIC : CLUTTER_EASE_OUT_QUAD,
+                            duration,
                             p == 1 ? on_slide_done : NULL, self,
                             "translation-x", (p - 1) * width + final_offset,
                             NULL);
@@ -1054,19 +1069,46 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
   LGrab *g = &self->grab;
   MetaCompositor *compositor = meta_display_get_compositor (self->display);
   ClutterActor *stage = CLUTTER_ACTOR (meta_compositor_get_stage (compositor));
-  int monitor = focused_monitor (self);
-  LMonitor *mon = get_monitor (self, monitor);
+  int monitor;
+  LMonitor *mon;
   int target_ws[GRAB_PANELS];
   int step, i;
+  float carry = 0;
   GList *l;
 
-  if (!mon || g->active)
+  if (g->active)
+    {
+      /* A new drag while a commit/cancel slide runs: finish that switch and
+       * pick the content up where it visually is, so nothing snaps. */
+      float live = 0;
+      int pending = g->target, d = g->direction, m = g->monitor;
+      float width = g->rect.width;
+
+      if (!g->running)
+        return FALSE;
+
+      clutter_actor_get_translation (g->panels[1], &live, NULL, NULL);
+      g->running = FALSE;
+      grab_release (self);
+      if (pending >= 0)
+        {
+          switch_workspace (self, m, pending);
+          live += d * width;
+        }
+      carry = live;
+    }
+
+  monitor = focused_monitor (self);
+  mon = get_monitor (self, monitor);
+  if (!mon)
     return FALSE;
 
   memset (g, 0, sizeof (*g));
   g->active = TRUE;
   g->monitor = monitor;
   g->target = -1;
+  g->base = carry;
+  g->offset = carry;
   meta_display_get_monitor_geometry (self->display, monitor, &g->rect);
 
   g->clip = clutter_actor_new ();
@@ -1086,7 +1128,8 @@ meta_layout_manager_grab_begin (MetaLayoutManager *self)
 
       g->panels[i] = clutter_actor_new ();
       clutter_actor_set_size (g->panels[i], g->rect.width, g->rect.height);
-      clutter_actor_set_translation (g->panels[i], step * (float) g->rect.width, 0, 0);
+      clutter_actor_set_translation (g->panels[i],
+                                     step * (float) g->rect.width + carry, 0, 0);
       clutter_actor_add_child (g->clip, g->panels[i]);
     }
 
@@ -1136,6 +1179,8 @@ meta_layout_manager_grab_update (MetaLayoutManager *self,
   if (!g->active || g->running)
     return;
 
+  offset += g->base;
+
   /* Rubber band where there is no workspace to go to. */
   if (!resolve_step (self, g->monitor, offset > 0 ? -1 : 1, &target))
     offset *= 0.25f;
@@ -1148,7 +1193,8 @@ meta_layout_manager_grab_update (MetaLayoutManager *self,
 
 void
 meta_layout_manager_grab_end (MetaLayoutManager *self,
-                              int                direction)
+                              int                direction,
+                              float              velocity)
 {
   LGrab *g = &self->grab;
   int target = -1;
@@ -1159,7 +1205,7 @@ meta_layout_manager_grab_end (MetaLayoutManager *self,
   if (direction != 0)
     resolve_step (self, g->monitor, direction, &target);
 
-  slide_run (self, target);
+  slide_run (self, target, velocity);
 }
 
 /* --- commands ---------------------------------------------------------- */
@@ -1196,7 +1242,7 @@ meta_layout_manager_workspace_step (MetaLayoutManager *self,
   if ((step == 1 || step == -1) && layout_anim_enabled () &&
       meta_layout_manager_grab_begin (self))
     {
-      meta_layout_manager_grab_end (self, step);
+      meta_layout_manager_grab_end (self, step, 0);
       return TRUE;
     }
 

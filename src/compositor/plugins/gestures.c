@@ -32,6 +32,8 @@ typedef struct
   char *command;
 } SwipeBinding;
 
+#define VEL_SAMPLES 6
+
 typedef struct
 {
   gboolean enabled;
@@ -40,6 +42,7 @@ typedef struct
   double begin_distance; /* px of horizontal travel before the grab starts */
   double threshold;      /* minimum travel in px to commit ... */
   double threshold_percent; /* ... or this % of the screen width */
+  double flick_velocity;    /* px/ms at release that commits regardless of travel */
   SwipeBinding swipes[MAX_SWIPES];
   guint n_swipes;
 } GestureConfig;
@@ -56,7 +59,9 @@ struct _MetaGestures
   double ax, ay;   /* motion before the grab begins */
   gboolean grabbing;
   double fx;       /* motion since the grab began */
-  double last_dx;
+  double samples_dx[VEL_SAMPLES]; /* recent offset deltas with event times (ms) */
+  guint32 samples_t[VEL_SAMPLES];
+  guint n_samples;
   double bx, by;   /* total motion of a command swipe */
 };
 
@@ -69,6 +74,7 @@ config_defaults (GestureConfig *c)
   c->begin_distance = 8;
   c->threshold = 100;
   c->threshold_percent = 10;
+  c->flick_velocity = 2;
 }
 
 static void
@@ -152,6 +158,7 @@ config_load (GestureConfig *c)
   get_number (obj, "begin_distance", 0, 1000, &c->begin_distance);
   get_number (obj, "threshold", 0, 10000, &c->threshold);
   get_number (obj, "threshold_percent", 0, 100, &c->threshold_percent);
+  get_number (obj, "flick_velocity", 0.1, 100, &c->flick_velocity);
 
   fingers = c->fingers;
   get_number (obj, "fingers", 3, 5, &fingers);
@@ -242,18 +249,65 @@ swipe_begin (MetaGestures *self,
                   has_swipe_for (&self->config, fingers);
   self->ax = self->ay = 0;
   self->bx = self->by = 0;
-  self->fx = self->last_dx = 0;
+  self->fx = 0;
+  self->n_samples = 0;
+}
+
+/* Remember the last few offset deltas with their times. */
+static void
+add_sample (MetaGestures *self,
+            double        dx,
+            guint32       time)
+{
+  double d = self->config.natural ? dx : -dx;
+
+  if (self->n_samples == VEL_SAMPLES)
+    {
+      memmove (self->samples_dx, self->samples_dx + 1, (VEL_SAMPLES - 1) * sizeof (double));
+      memmove (self->samples_t, self->samples_t + 1, (VEL_SAMPLES - 1) * sizeof (guint32));
+      self->n_samples--;
+    }
+  self->samples_dx[self->n_samples] = d;
+  self->samples_t[self->n_samples] = time;
+  self->n_samples++;
+}
+
+/* Signed velocity (px/ms, along the offset) over the last ~100 ms. */
+static double
+current_velocity (MetaGestures *self)
+{
+  guint newest, i, oldest;
+  double sum = 0;
+  guint32 dt;
+
+  if (self->n_samples < 2)
+    return 0;
+
+  newest = self->n_samples - 1;
+  oldest = newest;
+  while (oldest > 0 && self->samples_t[newest] - self->samples_t[oldest - 1] <= 100)
+    oldest--;
+  if (oldest == newest)
+    oldest = newest - 1;
+
+  /* deltas after the oldest sample happened within (t_oldest, t_newest] */
+  for (i = oldest + 1; i <= newest; i++)
+    sum += self->samples_dx[i];
+
+  dt = self->samples_t[newest] - self->samples_t[oldest];
+  return dt > 0 ? sum / dt : 0;
 }
 
 static gboolean
 swipe_update (MetaGestures *self,
               double        dx,
-              double        dy)
+              double        dy,
+              guint32       time)
 {
   if (self->grabbing)
     {
       self->fx += dx;
-      self->last_dx = dx;
+      add_sample (self, dx, time);
       meta_default_plugin_grab_update (self->plugin, (float) offset_for (self));
       return TRUE;
     }
@@ -274,7 +328,7 @@ swipe_update (MetaGestures *self,
     {
       self->grabbing = TRUE;
       self->fx = self->ax;
-      self->last_dx = dx;
+      add_sample (self, dx, time);
       meta_default_plugin_grab_update (self->plugin, (float) offset_for (self));
       return TRUE;
     }
@@ -288,7 +342,7 @@ swipe_end (MetaGestures *self,
 {
   MetaDisplay *display;
   int width, height;
-  double threshold, travel;
+  double threshold, travel, off, velocity = 0, aligned = 0;
   int direction = 0;
 
   if (!self->grabbing)
@@ -330,13 +384,20 @@ swipe_end (MetaGestures *self,
 
   threshold = MAX (self->config.threshold,
                    width * self->config.threshold_percent / 100.0);
-  /* Count the final velocity so a quick flick commits. */
-  travel = fabs (self->fx) + fabs (self->last_dx) * 5;
+  off = offset_for (self);
+  travel = fabs (off);
+  velocity = current_velocity (self);
+  aligned = off >= 0 ? velocity : -velocity; /* > 0: still moving the way it was dragged */
 
-  if (!cancelled && travel >= threshold)
-    direction = offset_for (self) > 0 ? -1 : 1;
+  /* Commit when dragged far enough unless flung back, or when flicked
+   * forward. Cancel (or flick back) returns the windows. */
+  if (!cancelled && travel > 0 &&
+      ((travel >= threshold && aligned > -self->config.flick_velocity) ||
+       aligned >= self->config.flick_velocity))
+    direction = off > 0 ? -1 : 1;
 
-  meta_default_plugin_grab_end (self->plugin, direction);
+  meta_default_plugin_grab_end (self->plugin, direction,
+                                direction != 0 && aligned > 0 ? (float) aligned : 0.f);
   return TRUE;
 }
 
@@ -367,7 +428,7 @@ on_captured_event (ClutterActor *actor,
       break;
     case CLUTTER_TOUCHPAD_GESTURE_PHASE_UPDATE:
       clutter_event_get_gesture_motion_delta (event, &dx, &dy);
-      swipe_update (self, dx, dy);
+      swipe_update (self, dx, dy, clutter_event_get_time (event));
       break;
     case CLUTTER_TOUCHPAD_GESTURE_PHASE_END:
       swipe_end (self, FALSE);

@@ -1,6 +1,6 @@
 # ANIMATION — simple animations for the layout system
 
-Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy) implemented. Builds on `agents/LAYOUT.md`.
+Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy), 4 (gesture polish) implemented. Builds on `agents/LAYOUT.md`.
 Goal: small, predictable animations for window move / split / resize /
 maximize / map / destroy, plus the gesture-driven workspace switch.
 Animations must never be required for correctness: layout state is always
@@ -228,3 +228,24 @@ Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.
 * Real touchpad events never exercised so far; testing needs a physical
   device or libinput replay (`evemu`/uinput).
 * Stale slide previews for workspaces changed while hidden (known).
+
+## 9. Phase 4 as implemented
+
+* `gestures.c`: release velocity from timestamped deltas over the last
+  ~100 ms (`add_sample` / `current_velocity`, px/ms along the drag).
+  Commit if dragged >= threshold and not flung back, or flicked forward at
+  >= `gestures.flick_velocity` (default 2 px/ms); otherwise cancel. This
+  replaces the old `5 * last_dx` heuristic.
+* `grab_end(direction, velocity)`: the slide continues from the live offset;
+  duration = 3 * distance / velocity (OUT_CUBIC), clamped to
+  `animations.workspace_min..max`; without velocity 250 ms * remaining.
+* Re-grab: `grab_begin` while a slide runs finishes the pending switch and
+  carries the visual offset over (`LGrab.base`), so a fast second swipe
+  never snaps. A stale completion callback is ignored.
+* Cancel never switches (target -1); the manager does not use Mutter's
+  `switch_workspace_completed` for virtual workspaces at all.
+* Debug commands `slideBegin`, `slideUpdate <px>`, `slideEnd <dir> [v]`
+  drive this without a touchpad (see MUTTER_LAYOUT_SCRIPT).
+* Monitor choice stays "focused monitor" (not pointer). Finger count is the
+  existing `gestures.fingers` (3-5, default 4).
+* Not verified with a real touchpad; velocity units depend on libinput.

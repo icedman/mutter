@@ -405,6 +405,39 @@ cmd_toggle_orientation (MetaPlugin *plugin, char **argv)
   return l && meta_layout_manager_toggle_orientation (l);
 }
 
+/* Debug: drive the interactive workspace slide without a touchpad.
+ * slideBegin; slideUpdate <px>; slideEnd <-1|0|1> [velocity px/ms] */
+static gboolean
+cmd_slide_begin (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  return l && meta_layout_manager_grab_begin (l);
+}
+
+static gboolean
+cmd_slide_update (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  if (!l || !argv[1])
+    return FALSE;
+  meta_layout_manager_grab_update (l, (float) g_ascii_strtod (argv[1], NULL));
+  return TRUE;
+}
+
+static gboolean
+cmd_slide_end (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  if (!l || !argv[1])
+    return FALSE;
+  meta_layout_manager_grab_end (l, atoi (argv[1]),
+                                argv[2] ? (float) g_ascii_strtod (argv[2], NULL) : 0.f);
+  return TRUE;
+}
+
 static gboolean
 cmd_rotate_group (MetaPlugin *plugin, char **argv)
 {
@@ -451,6 +484,9 @@ static const Command commands[] = {
   { "resizeWindowBottom", cmd_resize_bottom },
   { "toggleOrientation", cmd_toggle_orientation },
   { "rotateGroup", cmd_rotate_group },
+  { "slideBegin", cmd_slide_begin },
+  { "slideUpdate", cmd_slide_update },
+  { "slideEnd", cmd_slide_end },
   { "moveWorkspaceToMonitor", cmd_move_workspace_to_monitor },
   { "focusMonitorLeft", cmd_focus_monitor_left },
   { "moveWindowToMonitorLeft", cmd_move_to_monitor_left },

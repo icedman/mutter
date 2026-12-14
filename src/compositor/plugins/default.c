@@ -717,7 +717,8 @@ meta_default_plugin_grab_update (MetaPlugin *plugin,
 
 void
 meta_default_plugin_grab_end (MetaPlugin *plugin,
-                              int         direction)
+                              int         direction,
+                              float       velocity)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
   MetaDisplay *display = meta_plugin_get_display (plugin);
@@ -726,7 +727,7 @@ meta_default_plugin_grab_end (MetaPlugin *plugin,
 
   if (priv->layout)
     {
-      meta_layout_manager_grab_end (priv->layout, direction);
+      meta_layout_manager_grab_end (priv->layout, direction, velocity);
       return;
     }
 
