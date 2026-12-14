@@ -34,6 +34,15 @@
 
 typedef struct _LWin LWin;
 
+/* One entry of the top-level "rules" array. */
+typedef struct
+{
+  char *app_id;         /* exact match on app id / WM class, or NULL */
+  GRegex *title;        /* regex on the title, or NULL */
+  int floating;         /* -1 unset, 0, 1 */
+  int workspace;        /* 0-based, -1 unset */
+} LRule;
+
 typedef struct
 {
   MetaLayoutMode mode;
@@ -63,6 +72,7 @@ struct _LWin
   MtkRectangle float_rect;
   gboolean has_float_rect;
 
+  gboolean rule_floating_set;
   gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
   gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
 
@@ -108,6 +118,7 @@ struct _MetaLayoutManager
   int step;                  /* px for floating nudge / resize */
   int new_split;             /* -1 auto, else LayoutOrientation */
 
+  GPtrArray *rules;          /* LRule* */
   GPtrArray *monitors;       /* LMonitor* */
   GHashTable *windows;       /* MetaWindow* -> LWin* */
 
@@ -122,6 +133,120 @@ struct _MetaLayoutManager
 };
 
 static MetaLayoutManager *default_manager;
+
+static void
+lrule_free (LRule *r)
+{
+  g_free (r->app_id);
+  g_clear_pointer (&r->title, g_regex_unref);
+  g_free (r);
+}
+
+static void
+load_rules (MetaLayoutManager *self,
+            JsonParser        *parser)
+{
+  JsonNode *root = json_parser_get_root (parser);
+  JsonObject *obj;
+  JsonArray *arr;
+  guint i;
+
+  self->rules = g_ptr_array_new_with_free_func ((GDestroyNotify) lrule_free);
+
+  if (!root || !JSON_NODE_HOLDS_OBJECT (root))
+    return;
+  obj = json_node_get_object (root);
+  if (!json_object_has_member (obj, "rules"))
+    return;
+  if (!JSON_NODE_HOLDS_ARRAY (json_object_get_member (obj, "rules")))
+    {
+      g_warning ("'rules' must be an array");
+      return;
+    }
+
+  arr = json_object_get_array_member (obj, "rules");
+  for (i = 0; i < json_array_get_length (arr); i++)
+    {
+      JsonObject *o, *match;
+      LRule *r;
+      const char *app_id, *title;
+      g_autoptr (GError) error = NULL;
+
+      if (!JSON_NODE_HOLDS_OBJECT (json_array_get_element (arr, i)))
+        continue;
+      o = json_array_get_object_element (arr, i);
+
+      if (!json_object_has_member (o, "match") ||
+          !JSON_NODE_HOLDS_OBJECT (json_object_get_member (o, "match")))
+        {
+          g_warning ("rules[%u]: needs a 'match' object", i);
+          continue;
+        }
+      match = json_object_get_object_member (o, "match");
+      app_id = json_object_get_string_member_with_default (match, "app_id", NULL);
+      title = json_object_get_string_member_with_default (match, "title", NULL);
+
+      if (!app_id && !title)
+        {
+          g_warning ("rules[%u]: 'match' needs app_id and/or title", i);
+          continue;
+        }
+
+      r = g_new0 (LRule, 1);
+      r->floating = -1;
+      r->workspace = -1;
+      r->app_id = g_strdup (app_id);
+      if (title)
+        {
+          r->title = g_regex_new (title, 0, 0, &error);
+          if (!r->title)
+            {
+              g_warning ("rules[%u]: bad title regex: %s", i, error->message);
+              lrule_free (r);
+              continue;
+            }
+        }
+
+      if (json_object_has_member (o, "floating"))
+        r->floating = json_object_get_boolean_member_with_default (o, "floating", FALSE);
+      if (json_object_has_member (o, "workspace"))
+        r->workspace = (int) json_object_get_int_member_with_default (o, "workspace", 0) - 1;
+
+      if (r->floating < 0 && r->workspace < 0)
+        {
+          g_warning ("rules[%u]: needs 'floating' and/or 'workspace'", i);
+          lrule_free (r);
+          continue;
+        }
+
+      g_ptr_array_add (self->rules, r);
+    }
+}
+
+static gboolean
+rule_matches (LRule      *r,
+              MetaWindow *window)
+{
+  if (r->app_id)
+    {
+      const char *wm_class = meta_window_get_wm_class (window);
+      const char *sandboxed = meta_window_get_sandboxed_app_id (window);
+
+      if (g_strcmp0 (r->app_id, wm_class) != 0 &&
+          g_strcmp0 (r->app_id, sandboxed) != 0)
+        return FALSE;
+    }
+
+  if (r->title)
+    {
+      const char *title = meta_window_get_title (window);
+
+      if (!title || !g_regex_match (r->title, title, 0, NULL))
+        return FALSE;
+    }
+
+  return TRUE;
+}
 
 /* --- model helpers ----------------------------------------------------- */
 
@@ -628,7 +753,31 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
   if (!meta_window_allows_resize (window))
     lw->floating = TRUE;
 
-  lwin_assign (self, lw, monitor, -1);
+  /* Rules: the first match setting a field wins for that field. */
+  {
+    int rule_ws = -1;
+    guint i;
+
+    for (i = 0; i < self->rules->len; i++)
+      {
+        LRule *r = g_ptr_array_index (self->rules, i);
+
+        if (!rule_matches (r, window))
+          continue;
+        if (r->floating >= 0 && !lw->rule_floating_set)
+          {
+            lw->floating = r->floating;
+            lw->rule_floating_set = TRUE;
+          }
+        if (r->workspace >= 0 && rule_ws < 0)
+          rule_ws = r->workspace;
+      }
+
+    if (rule_ws >= (int) get_monitor (self, monitor)->workspaces->len)
+      rule_ws = -1;
+
+    lwin_assign (self, lw, monitor, rule_ws);
+  }
 }
 
 /* --- display / monitor signals ----------------------------------------- */
@@ -1830,6 +1979,8 @@ meta_layout_manager_new (MetaPlugin *plugin)
   }
   self->spill_skip_empty = json_object_get_boolean_member_with_default (cfg, "spill_skip_empty", FALSE);
 
+  load_rules (self, parser);
+
   self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
   rebuild_monitors (self);
@@ -1888,6 +2039,7 @@ meta_layout_manager_free (MetaLayoutManager *self)
 
   g_clear_pointer (&self->windows, g_hash_table_destroy);
   g_clear_pointer (&self->monitors, g_ptr_array_unref);
+  g_clear_pointer (&self->rules, g_ptr_array_unref);
   g_free (self);
 }
 

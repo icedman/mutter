@@ -226,7 +226,7 @@ New files in `src/compositor/plugins/`, registered in `meson.build`, behind the 
 4. **Directional focus + workspace spill + wrap — DONE.**
 5. **Monitor commands + gesture→command mapping — DONE.**
 6. **swap/move/resize/orientation — DONE.** Still open: `rotateGroup`, stacks, interactive swap mode, moving a window *into* a neighbouring group, moving a workspace between monitors.
-7. **Float rules (`rules`) — see §10.2.**
+7. **Window rules (`rules`) — DONE**, see §10.2.
 8. Tests: `layout-tree`/`layout-focus` unit tests (`meson test -C build layout-tests`); headless scenario scripts `agents/test-layout*.sh` (see §10.3).
 
 ### 10.1 Implementation decisions (as built)
@@ -249,6 +249,9 @@ Also fixed on the way: `window-border.c` connected `size-changed` with a `notify
 
 `enabled` (false), `workspaces` (4, 1–32), `wrap_workspaces` (false), `default` (`floating`|`tiling`), `gap` (8), `outer_gap` (8), `min_size` (120), `min_ratio` (0.1), `new_split` (`auto`|`horizontal`|`vertical`), `workspace_axis` (`horizontal`|`vertical`|`both`), `spill_skip_empty` (false), `step` (40, px for floating nudge/resize). `setOption <name> <value>` changes `wrap_workspaces`, `spill_skip_empty`, `workspace_axis`, `new_split`, `gap`, `outer_gap`, `step` at runtime.
 Gesture bindings: `"gestures": {"swipes": [{"fingers": 3, "direction": "left|right|up|down", "command": "focusMonitorRight"}]}` (direction = finger motion; same travel threshold as the workspace swipe; 4 fingers horizontal stays the workspace swipe).
+
+Window rules (top-level `rules`, evaluated once when a window is first mapped; per field the first matching rule wins):
+`"rules": [{"match": {"app_id": "pavucontrol", "title": "^Volume"}, "floating": true, "workspace": 3}]` — `match.app_id` is an exact match on the WM class / app id (or sandboxed app id), `match.title` a regex; at least one is required and both must match. Actions: `floating` (bool; keep out of the tiling tree) and `workspace` (1-based, on the window's monitor). Invalid entries log a warning and are skipped. Rules do not re-apply when a title changes later.
 
 ### 10.3 Commands implemented
 
