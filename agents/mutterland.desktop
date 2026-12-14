@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Mutterland
+Comment=A scrollable-tiling Wayland compositor
+Exec=/home/iceman/Developer/gnome/mutter/build/src/mutter --wayland --mutter-plugin /home/iceman/Developer/gnome/mutter/build/src/compositor/plugins/libdefault.so
+Type=Application
+DesktopNames=mutterland
