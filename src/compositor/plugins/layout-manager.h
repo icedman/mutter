@@ -23,9 +23,16 @@
 #include <glib.h>
 
 #include "meta/meta-plugin.h"
+#include "mtk/mtk.h"
 #include "meta/window.h"
 
 typedef struct _MetaLayoutManager MetaLayoutManager;
+
+typedef enum
+{
+  META_LAYOUT_MODE_FLOATING,
+  META_LAYOUT_MODE_TILING,
+} MetaLayoutMode;
 
 /* Returns NULL (and installs nothing) unless the config enables layout. */
 MetaLayoutManager * meta_layout_manager_new  (MetaPlugin *plugin);
@@ -55,6 +62,21 @@ gboolean meta_layout_manager_move_window_to_workspace_step (MetaLayoutManager *m
                                                             gboolean           follow);
 gboolean meta_layout_manager_set_wrap (MetaLayoutManager *manager,
                                        gboolean           wrap);
+
+/* Usable area of a monitor (monitor rectangle minus struts / panels). */
+gboolean meta_layout_manager_get_work_area (MetaLayoutManager *manager,
+                                            int                monitor,
+                                            MtkRectangle      *area);
+
+/* Last user-chosen floating geometry of a managed window (not recorded while
+ * maximized/fullscreen). Returns FALSE if unknown. */
+gboolean meta_layout_manager_get_float_rect (MetaLayoutManager *manager,
+                                             MetaWindow        *window,
+                                             MtkRectangle      *rect);
+
+MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
+                                             int                monitor,
+                                             int                workspace);
 
 int      meta_layout_manager_get_n_workspaces (MetaLayoutManager *manager);
 

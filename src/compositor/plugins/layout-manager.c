@@ -21,6 +21,8 @@
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
 #include "meta/meta-monitor-manager.h"
+#include "meta/meta-workspace-manager.h"
+#include "meta/workspace.h"
 
 #define SKIP_ANIMATION_KEY "mutterland-layout-skip-animation"
 
@@ -28,6 +30,7 @@ typedef struct _LWin LWin;
 
 typedef struct
 {
+  MetaLayoutMode mode;
   GList *windows; /* LWin*, most recently focused first */
 } LWorkspace;
 
@@ -49,8 +52,13 @@ struct _LWin
   gboolean hidden_by_layout;     /* on an inactive virtual workspace */
   gboolean user_minimized;       /* minimized by the user, stays hidden */
 
+  MtkRectangle float_rect;
+  gboolean has_float_rect;
+
   gulong minimized_id;
   gulong unmanaged_id;
+  gulong position_id;
+  gulong size_id;
 };
 
 struct _MetaLayoutManager
@@ -61,6 +69,7 @@ struct _MetaLayoutManager
 
   int n_workspaces;
   gboolean wrap;
+  MetaLayoutMode default_mode;
 
   GPtrArray *monitors;       /* LMonitor* */
   GHashTable *windows;       /* MetaWindow* -> LWin* */
@@ -75,9 +84,12 @@ static MetaLayoutManager *default_manager;
 /* --- model helpers ----------------------------------------------------- */
 
 static LWorkspace *
-lworkspace_new (void)
+lworkspace_new (MetaLayoutMode mode)
 {
-  return g_new0 (LWorkspace, 1);
+  LWorkspace *ws = g_new0 (LWorkspace, 1);
+
+  ws->mode = mode;
+  return ws;
 }
 
 static void
@@ -88,14 +100,15 @@ lworkspace_free (LWorkspace *ws)
 }
 
 static LMonitor *
-lmonitor_new (int n_workspaces)
+lmonitor_new (int n_workspaces,
+              MetaLayoutMode mode)
 {
   LMonitor *m = g_new0 (LMonitor, 1);
   int i;
 
   m->workspaces = g_ptr_array_new_with_free_func ((GDestroyNotify) lworkspace_free);
   for (i = 0; i < n_workspaces; i++)
-    g_ptr_array_add (m->workspaces, lworkspace_new ());
+    g_ptr_array_add (m->workspaces, lworkspace_new (mode));
   return m;
 }
 
@@ -327,6 +340,26 @@ on_minimized_changed (MetaWindow *window,
 }
 
 static void
+record_float_rect (MetaWindow *window,
+                   LWin       *lw)
+{
+  if (meta_window_is_fullscreen (window) ||
+      meta_window_is_maximized (window) ||
+      lw->hidden_by_layout || window_is_minimized (window))
+    return;
+
+  meta_window_get_frame_rect (window, &lw->float_rect);
+  lw->has_float_rect = TRUE;
+}
+
+static void
+on_window_geometry_changed (MetaWindow *window,
+                            LWin       *lw)
+{
+  record_float_rect (window, lw);
+}
+
+static void
 on_window_unmanaged (MetaWindow *window,
                      LWin       *lw)
 {
@@ -343,6 +376,10 @@ lwin_free (LWin *lw)
     g_signal_handler_disconnect (lw->window, lw->minimized_id);
   if (lw->unmanaged_id)
     g_signal_handler_disconnect (lw->window, lw->unmanaged_id);
+  if (lw->position_id)
+    g_signal_handler_disconnect (lw->window, lw->position_id);
+  if (lw->size_id)
+    g_signal_handler_disconnect (lw->window, lw->size_id);
   g_free (lw);
 }
 
@@ -373,6 +410,12 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
                                        G_CALLBACK (on_minimized_changed), lw);
   lw->unmanaged_id = g_signal_connect (window, "unmanaged",
                                        G_CALLBACK (on_window_unmanaged), lw);
+
+  lw->position_id = g_signal_connect (window, "position-changed",
+                                      G_CALLBACK (on_window_geometry_changed), lw);
+  lw->size_id = g_signal_connect (window, "size-changed",
+                                  G_CALLBACK (on_window_geometry_changed), lw);
+  record_float_rect (window, lw);
 
   lwin_assign (self, lw, monitor, -1);
 }
@@ -422,7 +465,7 @@ rebuild_monitors (MetaLayoutManager *self)
   gpointer value;
 
   while ((int) self->monitors->len < n)
-    g_ptr_array_add (self->monitors, lmonitor_new (self->n_workspaces));
+    g_ptr_array_add (self->monitors, lmonitor_new (self->n_workspaces, self->default_mode));
 
   if ((int) self->monitors->len == n)
     return;
@@ -547,6 +590,48 @@ meta_layout_manager_set_wrap (MetaLayoutManager *self,
   return TRUE;
 }
 
+gboolean
+meta_layout_manager_get_work_area (MetaLayoutManager *self,
+                                   int                monitor,
+                                   MtkRectangle      *area)
+{
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (self->display);
+  MetaWorkspace *ws = meta_workspace_manager_get_active_workspace (wm);
+
+  if (!get_monitor (self, monitor) || !ws)
+    return FALSE;
+
+  meta_workspace_get_work_area_for_monitor (ws, monitor, area);
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_get_float_rect (MetaLayoutManager *self,
+                                    MetaWindow        *window,
+                                    MtkRectangle      *rect)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+
+  if (!lw || !lw->has_float_rect)
+    return FALSE;
+
+  *rect = lw->float_rect;
+  return TRUE;
+}
+
+MetaLayoutMode
+meta_layout_manager_get_mode (MetaLayoutManager *self,
+                              int                monitor,
+                              int                workspace)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+
+  if (!mon || workspace < 0 || workspace >= (int) mon->workspaces->len)
+    return META_LAYOUT_MODE_FLOATING;
+
+  return ((LWorkspace *) g_ptr_array_index (mon->workspaces, workspace))->mode;
+}
+
 int
 meta_layout_manager_get_n_workspaces (MetaLayoutManager *self)
 {
@@ -581,8 +666,10 @@ meta_layout_manager_dump (MetaLayoutManager *self)
                                       lw->hidden_by_layout ? "(hidden)" : "");
             }
 
-          g_message ("LAYOUT mon%u ws%d%s:%s", m, w + 1,
-                     (int) mon->active == w ? "*" : "", s->str);
+          g_message ("LAYOUT mon%u ws%d%s [%s]:%s", m, w + 1,
+                     (int) mon->active == w ? "*" : "",
+                     ws->mode == META_LAYOUT_MODE_TILING ? "tiling" : "floating",
+                     s->str);
           g_string_free (s, TRUE);
         }
     }
@@ -679,6 +766,9 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->n_workspaces = CLAMP ((int) json_object_get_int_member_with_default (cfg, "workspaces", 4),
                               1, 32);
   self->wrap = json_object_get_boolean_member_with_default (cfg, "wrap_workspaces", FALSE);
+  self->default_mode =
+    g_str_equal (json_object_get_string_member_with_default (cfg, "default", "floating"),
+                 "tiling") ? META_LAYOUT_MODE_TILING : META_LAYOUT_MODE_FLOATING;
 
   self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
