@@ -38,6 +38,7 @@
 #include "meta/util.h"
 #include "meta/window.h"
 
+#include "compositor/plugins/keybindings.h"
 #include "compositor/plugins/layer-shell.h"
 #include "compositor/plugins/wallpaper.h"
 #include "compositor/plugins/window-behavior.h"
@@ -137,6 +138,7 @@ struct _MetaDefaultPluginPrivate
 
   MetaLayerShell *layer_shell;
   MetaWallpaper *wallpaper;
+  MetaKeybindings *keybindings;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -181,6 +183,7 @@ meta_default_plugin_finalize (GObject *object)
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
+  g_clear_pointer (&priv->keybindings, meta_keybindings_free);
   g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
@@ -466,6 +469,7 @@ start (MetaPlugin *plugin)
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
   meta_border_style_load (&self->priv->border_style);
   meta_window_behavior_load ();
+  self->priv->keybindings = meta_keybindings_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }

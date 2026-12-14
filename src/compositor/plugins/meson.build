@@ -6,9 +6,15 @@ default_plugin_c_args = [
 
 default_plugin = shared_module('default',
   sources: [
+    'commands.c',
+    'commands.h',
     'default.c',
+    'keybindings.c',
+    'keybindings.h',
     'layer-shell.c',
     'layer-shell.h',
+    'plugin-config.c',
+    'plugin-config.h',
     'wallpaper.c',
     'wallpaper.h',
     'window-behavior.c',

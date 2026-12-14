@@ -1,0 +1,309 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+#include "config.h"
+
+#include "compositor/plugins/commands.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+#include "meta/compositor.h"
+#include "meta/display.h"
+#include "meta/meta-workspace-manager.h"
+#include "meta/window.h"
+#include "meta/workspace.h"
+
+typedef gboolean (* CommandFunc) (MetaPlugin  *plugin,
+                                  char       **argv);
+
+typedef struct
+{
+  const char *name;
+  CommandFunc func;
+} Command;
+
+static gboolean
+cmd_exec (MetaPlugin  *plugin,
+          char       **argv)
+{
+  g_autoptr (GError) error = NULL;
+
+  if (!argv[1])
+    {
+      g_warning ("exec: missing command");
+      return FALSE;
+    }
+
+  if (!g_spawn_async (NULL, &argv[1], NULL,
+                      G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                      G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_CLOEXEC_PIPES,
+                      NULL, NULL, NULL, &error))
+    {
+      g_warning ("exec: failed to run '%s': %s", argv[1], error->message);
+      return FALSE;
+    }
+
+  return TRUE;
+}
+
+static gboolean
+cmd_focus_direction (MetaPlugin  *plugin,
+                     char       **argv,
+                     int          dx,
+                     int          dy)
+{
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaCompositor *compositor = meta_display_get_compositor (display);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  MetaWorkspace *workspace = meta_workspace_manager_get_active_workspace (wm);
+  MetaWindow *focus = meta_display_get_focus_window (display);
+  MetaWindow *target = NULL;
+  MtkRectangle f;
+  float best = 0;
+  GList *l;
+
+  if (!focus)
+    return FALSE;
+
+  meta_window_get_frame_rect (focus, &f);
+
+  for (l = meta_compositor_get_window_actors (compositor); l; l = l->next)
+    {
+      MetaWindow *w = meta_window_actor_get_meta_window (l->data);
+      MtkRectangle r;
+      float ahead, perp, score;
+
+      if (w == focus ||
+          meta_window_get_window_type (w) != META_WINDOW_NORMAL ||
+          meta_window_is_skip_taskbar (w) ||
+          meta_window_is_hidden (w) ||
+          !meta_window_located_on_workspace (w, workspace))
+        continue;
+
+      meta_window_get_frame_rect (w, &r);
+
+      if (dx != 0)
+        {
+          ahead = dx * ((r.x + r.width / 2.0f) - (f.x + f.width / 2.0f));
+          perp = fabsf ((r.y + r.height / 2.0f) - (f.y + f.height / 2.0f));
+        }
+      else
+        {
+          ahead = dy * ((r.y + r.height / 2.0f) - (f.y + f.height / 2.0f));
+          perp = fabsf ((r.x + r.width / 2.0f) - (f.x + f.width / 2.0f));
+        }
+
+      if (ahead <= 0)
+        continue;
+
+      /* Prefer windows that are close along the axis and well aligned. */
+      score = ahead + 2 * perp;
+      if (!target || score < best)
+        {
+          target = w;
+          best = score;
+        }
+    }
+
+  if (!target)
+    return FALSE;
+
+  meta_window_activate (target, meta_display_get_current_time_roundtrip (display));
+  return TRUE;
+}
+
+static gboolean
+cmd_focus_left (MetaPlugin *p, char **a)  { return cmd_focus_direction (p, a, -1, 0); }
+static gboolean
+cmd_focus_right (MetaPlugin *p, char **a) { return cmd_focus_direction (p, a, 1, 0); }
+static gboolean
+cmd_focus_top (MetaPlugin *p, char **a)   { return cmd_focus_direction (p, a, 0, -1); }
+static gboolean
+cmd_focus_bottom (MetaPlugin *p, char **a){ return cmd_focus_direction (p, a, 0, 1); }
+
+static MetaWindow *
+get_focus (MetaPlugin *plugin)
+{
+  return meta_display_get_focus_window (meta_plugin_get_display (plugin));
+}
+
+static gboolean
+cmd_close_window (MetaPlugin *plugin, char **argv)
+{
+  MetaWindow *w = get_focus (plugin);
+
+  if (!w)
+    return FALSE;
+  meta_window_delete (w, meta_display_get_current_time_roundtrip (
+                           meta_plugin_get_display (plugin)));
+  return TRUE;
+}
+
+static gboolean
+cmd_toggle_maximize (MetaPlugin *plugin, char **argv)
+{
+  MetaWindow *w = get_focus (plugin);
+
+  if (!w)
+    return FALSE;
+  if (meta_window_is_maximized (w))
+    meta_window_unmaximize (w);
+  else if (meta_window_can_maximize (w))
+    meta_window_maximize (w);
+  return TRUE;
+}
+
+static gboolean
+cmd_toggle_fullscreen (MetaPlugin *plugin, char **argv)
+{
+  MetaWindow *w = get_focus (plugin);
+
+  if (!w)
+    return FALSE;
+  if (meta_window_is_fullscreen (w))
+    meta_window_unmake_fullscreen (w);
+  else
+    meta_window_make_fullscreen (w);
+  return TRUE;
+}
+
+static gboolean
+cmd_minimize_window (MetaPlugin *plugin, char **argv)
+{
+  MetaWindow *w = get_focus (plugin);
+
+  if (!w)
+    return FALSE;
+  meta_window_minimize (w);
+  return TRUE;
+}
+
+static gboolean
+activate_workspace_index (MetaPlugin *plugin,
+                          int         index)
+{
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+  MetaWorkspace *ws = meta_workspace_manager_get_workspace_by_index (wm, index);
+
+  if (!ws)
+    return FALSE;
+
+  meta_workspace_activate (ws, meta_display_get_current_time_roundtrip (display));
+  return TRUE;
+}
+
+static gboolean
+activate_workspace_relative (MetaPlugin *plugin,
+                             int         delta)
+{
+  MetaDisplay *display = meta_plugin_get_display (plugin);
+  MetaWorkspaceManager *wm = meta_display_get_workspace_manager (display);
+
+  return activate_workspace_index (
+    plugin, meta_workspace_manager_get_active_workspace_index (wm) + delta);
+}
+
+static gboolean
+cmd_workspace_next (MetaPlugin *plugin, char **argv)
+{
+  return activate_workspace_relative (plugin, 1);
+}
+
+static gboolean
+cmd_workspace_previous (MetaPlugin *plugin, char **argv)
+{
+  return activate_workspace_relative (plugin, -1);
+}
+
+/* "workspace N" — N is 1-based. */
+static gboolean
+cmd_workspace (MetaPlugin *plugin, char **argv)
+{
+  char *end = NULL;
+  long n;
+
+  if (!argv[1])
+    return FALSE;
+
+  n = strtol (argv[1], &end, 10);
+  if (*end != '\0' || n < 1)
+    {
+      g_warning ("workspace: invalid index '%s'", argv[1]);
+      return FALSE;
+    }
+
+  return activate_workspace_index (plugin, (int) n - 1);
+}
+
+static const Command commands[] = {
+  { "exec", cmd_exec },
+  { "focusWindowLeft", cmd_focus_left },
+  { "focusWindowRight", cmd_focus_right },
+  { "focusWindowTop", cmd_focus_top },
+  { "focusWindowBottom", cmd_focus_bottom },
+  { "closeWindow", cmd_close_window },
+  { "toggleMaximize", cmd_toggle_maximize },
+  { "toggleFullscreen", cmd_toggle_fullscreen },
+  { "minimizeWindow", cmd_minimize_window },
+  { "workspaceNext", cmd_workspace_next },
+  { "workspacePrevious", cmd_workspace_previous },
+  { "workspace", cmd_workspace },
+};
+
+static const Command *
+find_command (const char *name)
+{
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (commands); i++)
+    {
+      if (g_str_equal (commands[i].name, name))
+        return &commands[i];
+    }
+
+  return NULL;
+}
+
+gboolean
+meta_commands_is_known (const char *command)
+{
+  g_auto (GStrv) argv = NULL;
+
+  if (!g_shell_parse_argv (command, NULL, &argv, NULL) || !argv || !argv[0])
+    return FALSE;
+
+  return find_command (argv[0]) != NULL;
+}
+
+gboolean
+meta_commands_dispatch (MetaPlugin *plugin,
+                        const char *command)
+{
+  g_autoptr (GError) error = NULL;
+  g_auto (GStrv) argv = NULL;
+  const Command *cmd;
+
+  if (!g_shell_parse_argv (command, NULL, &argv, &error) || !argv || !argv[0])
+    {
+      g_warning ("Invalid command '%s': %s", command,
+                 error ? error->message : "empty");
+      return FALSE;
+    }
+
+  cmd = find_command (argv[0]);
+  if (!cmd)
+    {
+      g_warning ("Unknown command '%s'", argv[0]);
+      return FALSE;
+    }
+
+  return cmd->func (plugin, argv);
+}
