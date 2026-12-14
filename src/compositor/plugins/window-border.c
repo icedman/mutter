@@ -559,6 +559,13 @@ on_window_state_changed (GObject         *object,
   sync_effect (window_actor);
 }
 
+static void
+on_window_size_changed (MetaWindow      *window,
+                        MetaWindowActor *window_actor)
+{
+  sync_effect (window_actor);
+}
+
 void
 meta_window_border_attach (MetaWindowActor       *window_actor,
                            const MetaBorderStyle *style)
@@ -578,7 +585,7 @@ meta_window_border_attach (MetaWindowActor       *window_actor,
                                G_CALLBACK (on_window_state_changed),
                                window_actor, 0);
       g_signal_connect_object (window, "size-changed",
-                               G_CALLBACK (on_window_state_changed),
+                               G_CALLBACK (on_window_size_changed),
                                window_actor, 0);
     }
 

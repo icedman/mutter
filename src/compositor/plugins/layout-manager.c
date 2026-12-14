@@ -18,6 +18,7 @@
 
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/plugin-config.h"
+#include "compositor/plugins/layout-tree.h"
 #include "clutter/clutter.h"
 #include "meta/compositor.h"
 #include "meta/display.h"
@@ -36,6 +37,8 @@ typedef struct
 {
   MetaLayoutMode mode;
   GList *windows; /* LWin*, most recently focused first */
+  LayoutTree *tree; /* LWin* leaves; kept current in every mode, only
+                     * applied to windows while mode is TILING */
 } LWorkspace;
 
 typedef struct
@@ -58,6 +61,9 @@ struct _LWin
 
   MtkRectangle float_rect;
   gboolean has_float_rect;
+
+  gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
+  gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
 
   gulong minimized_id;
   gulong unmanaged_id;
@@ -92,6 +98,11 @@ struct _MetaLayoutManager
   int n_workspaces;
   gboolean wrap;
   MetaLayoutMode default_mode;
+  int gap;
+  int outer_gap;
+  int min_size;
+  double min_ratio;
+  int new_split;             /* -1 auto, else LayoutOrientation */
 
   GPtrArray *monitors;       /* LMonitor* */
   GHashTable *windows;       /* MetaWindow* -> LWin* */
@@ -101,6 +112,7 @@ struct _MetaLayoutManager
   gulong focus_id;
   gulong entered_monitor_id;
   gulong monitors_changed_id;
+  gulong workareas_id;
 };
 
 static MetaLayoutManager *default_manager;
@@ -113,6 +125,7 @@ lworkspace_new (MetaLayoutMode mode)
   LWorkspace *ws = g_new0 (LWorkspace, 1);
 
   ws->mode = mode;
+  ws->tree = layout_tree_new ();
   return ws;
 }
 
@@ -120,6 +133,7 @@ static void
 lworkspace_free (LWorkspace *ws)
 {
   g_list_free (ws->windows);
+  layout_tree_free (ws->tree);
   g_free (ws);
 }
 
@@ -178,6 +192,145 @@ window_is_minimized (MetaWindow *window)
 
   g_object_get (window, "minimized", &minimized, NULL);
   return minimized;
+}
+
+/* --- tiling ------------------------------------------------------------ */
+
+static void
+restore_float_rect (LWin *lw)
+{
+  lw->was_tiled = FALSE;
+
+  if (lw->has_float_rect && !meta_window_is_fullscreen (lw->window))
+    meta_window_move_resize_frame (lw->window, FALSE,
+                                   lw->float_rect.x, lw->float_rect.y,
+                                   lw->float_rect.width, lw->float_rect.height);
+}
+
+static gboolean
+lwin_tiled (MetaLayoutManager *self,
+            LWin              *lw)
+{
+  LMonitor *mon = get_monitor (self, lw->monitor);
+  LWorkspace *ws;
+
+  if (!mon)
+    return FALSE;
+
+  ws = g_ptr_array_index (mon->workspaces, lw->workspace);
+  return ws->mode == META_LAYOUT_MODE_TILING &&
+         layout_tree_contains (ws->tree, lw);
+}
+
+static gboolean get_work_area_for (MetaLayoutManager *self,
+                                   int                monitor,
+                                   MtkRectangle      *area);
+
+static void
+ws_prepare_tree (MetaLayoutManager *self,
+                 int                monitor,
+                 LWorkspace        *ws)
+{
+  MtkRectangle area;
+  LayoutRect r;
+
+  layout_tree_set_min_ratio (ws->tree, self->min_ratio);
+  layout_tree_set_min_size (ws->tree, self->min_size);
+
+  if (!get_work_area_for (self, monitor, &area))
+    return;
+
+  r = (LayoutRect) { area.x, area.y, area.width, area.height };
+  layout_tree_set_geometry (ws->tree, &r, self->gap, self->outer_gap);
+}
+
+/* Puts @lw into its workspace's tree next to the most recently focused
+ * window. If there is no room it becomes floating instead. */
+static void
+lwin_tree_add (MetaLayoutManager *self,
+               LWin              *lw)
+{
+  LWorkspace *ws = lwin_workspace (self, lw);
+  LayoutOrientation orientation;
+  LWin *near = NULL;
+  GList *l;
+
+  if (lw->floating || lw->user_minimized || layout_tree_contains (ws->tree, lw))
+    return;
+
+  for (l = ws->windows; l; l = l->next)
+    {
+      if (l->data != lw && layout_tree_contains (ws->tree, l->data))
+        {
+          near = l->data;
+          break;
+        }
+    }
+
+  ws_prepare_tree (self, lw->monitor, ws);
+  orientation = self->new_split >= 0 ? (LayoutOrientation) self->new_split
+                                     : layout_tree_auto_orientation (ws->tree, near);
+
+  if (!layout_tree_insert (ws->tree, lw, near, orientation))
+    lw->floating = TRUE;
+}
+
+static void
+arrange_workspace (MetaLayoutManager *self,
+                   int                monitor,
+                   int                index)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  g_autoptr (GArray) leaves = NULL;
+  LWorkspace *ws;
+  guint i;
+
+  if (!mon || index != mon->active)
+    return;
+
+  ws = g_ptr_array_index (mon->workspaces, index);
+  if (ws->mode != META_LAYOUT_MODE_TILING)
+    return;
+
+  ws_prepare_tree (self, monitor, ws);
+  leaves = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+  layout_tree_arrange (ws->tree, leaves);
+
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
+      LWin *lw = leaf->window;
+      MtkRectangle cur;
+
+      if (meta_window_is_fullscreen (lw->window))
+        continue;
+
+      if (meta_window_is_maximized (lw->window))
+        meta_window_unmaximize (lw->window);
+
+      lw->was_tiled = TRUE;
+      meta_window_get_frame_rect (lw->window, &cur);
+      if (cur.x == leaf->rect.x && cur.y == leaf->rect.y &&
+          cur.width == leaf->rect.width && cur.height == leaf->rect.height)
+        continue;
+
+      meta_window_move_resize_frame (lw->window, FALSE,
+                                     leaf->rect.x, leaf->rect.y,
+                                     leaf->rect.width, leaf->rect.height);
+    }
+}
+
+static void
+arrange_all (MetaLayoutManager *self)
+{
+  guint m;
+
+  for (m = 0; m < self->monitors->len; m++)
+    {
+      LMonitor *mon = g_ptr_array_index (self->monitors, m);
+
+      arrange_workspace (self, m, mon->active);
+    }
 }
 
 /* --- showing / hiding -------------------------------------------------- */
@@ -271,6 +424,7 @@ switch_workspace (MetaLayoutManager *self,
   for (l = new_ws->windows; l; l = l->next)
     lwin_show (l->data);
 
+  arrange_workspace (self, monitor, index);
   focus_workspace_window (self, mon);
   return TRUE;
 }
@@ -303,8 +457,11 @@ lwin_detach (MetaLayoutManager *self,
              LWin              *lw)
 {
   LWorkspace *ws = lwin_workspace (self, lw);
+  int monitor = lw->monitor, workspace = lw->workspace;
 
   ws->windows = g_list_remove (ws->windows, lw);
+  if (layout_tree_remove (ws->tree, lw))
+    arrange_workspace (self, monitor, workspace);
 }
 
 /* Puts @lw on @workspace of @monitor (its current monitor's active one if
@@ -333,6 +490,13 @@ lwin_assign (MetaLayoutManager *self,
     lwin_show (lw);
   else
     lwin_hide (lw);
+
+  lwin_tree_add (self, lw);
+
+  if (ws->mode == META_LAYOUT_MODE_TILING)
+    arrange_workspace (self, monitor, workspace);
+  else if (lw->was_tiled)
+    restore_float_rect (lw);
 }
 
 static void
@@ -351,11 +515,18 @@ on_minimized_changed (MetaWindow *window,
 
   if (minimized)
     {
+      LWorkspace *ws = lwin_workspace (self, lw);
+
       lw->user_minimized = TRUE;
+      if (layout_tree_remove (ws->tree, lw))
+        arrange_workspace (self, lw->monitor, lw->workspace);
       return;
     }
 
   lw->user_minimized = FALSE;
+  lwin_tree_add (self, lw);
+  if (!lw->hidden_by_layout)
+    arrange_workspace (self, lw->monitor, lw->workspace);
 
   /* Something (alt-tab, xdg-activation, a notification…) brought a window of
    * an inactive virtual workspace back: follow it there. */
@@ -367,9 +538,12 @@ static void
 record_float_rect (MetaWindow *window,
                    LWin       *lw)
 {
+  /* Tiled rects are not the window's own choice. The signals arrive after the
+   * client acks the configure, so this has to depend on state, not timing. */
   if (meta_window_is_fullscreen (window) ||
       meta_window_is_maximized (window) ||
-      lw->hidden_by_layout || window_is_minimized (window))
+      lw->hidden_by_layout || window_is_minimized (window) ||
+      lwin_tiled (lw->manager, lw))
     return;
 
   meta_window_get_frame_rect (window, &lw->float_rect);
@@ -440,6 +614,10 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
   lw->size_id = g_signal_connect (window, "size-changed",
                                   G_CALLBACK (on_window_geometry_changed), lw);
   record_float_rect (window, lw);
+
+  /* Can't be sized by us: keep it out of the tree. */
+  if (!meta_window_allows_resize (window))
+    lw->floating = TRUE;
 
   lwin_assign (self, lw, monitor, -1);
 }
@@ -515,6 +693,14 @@ on_monitors_changed (MetaMonitorManager *manager,
                      MetaLayoutManager  *self)
 {
   rebuild_monitors (self);
+  arrange_all (self);
+}
+
+static void
+on_workareas_changed (MetaDisplay       *display,
+                      MetaLayoutManager *self)
+{
+  arrange_all (self);
 }
 
 
@@ -843,10 +1029,10 @@ meta_layout_manager_set_wrap (MetaLayoutManager *self,
   return TRUE;
 }
 
-gboolean
-meta_layout_manager_get_work_area (MetaLayoutManager *self,
-                                   int                monitor,
-                                   MtkRectangle      *area)
+static gboolean
+get_work_area_for (MetaLayoutManager *self,
+                   int                monitor,
+                   MtkRectangle      *area)
 {
   MetaWorkspaceManager *wm = meta_display_get_workspace_manager (self->display);
   MetaWorkspace *ws = meta_workspace_manager_get_active_workspace (wm);
@@ -856,6 +1042,14 @@ meta_layout_manager_get_work_area (MetaLayoutManager *self,
 
   meta_workspace_get_work_area_for_monitor (ws, monitor, area);
   return TRUE;
+}
+
+gboolean
+meta_layout_manager_get_work_area (MetaLayoutManager *self,
+                                   int                monitor,
+                                   MtkRectangle      *area)
+{
+  return get_work_area_for (self, monitor, area);
 }
 
 gboolean
@@ -869,6 +1063,89 @@ meta_layout_manager_get_float_rect (MetaLayoutManager *self,
     return FALSE;
 
   *rect = lw->float_rect;
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_set_mode (MetaLayoutManager *self,
+                              MetaLayoutMode     mode)
+{
+  int monitor = focused_monitor (self);
+  LMonitor *mon = get_monitor (self, monitor);
+  LWorkspace *ws;
+  GList *l;
+
+  if (!mon)
+    return FALSE;
+
+  ws = g_ptr_array_index (mon->workspaces, mon->active);
+  if (ws->mode == mode)
+    return TRUE;
+
+  ws->mode = mode;
+
+  if (mode == META_LAYOUT_MODE_TILING)
+    {
+      /* Windows opened or un-floated meanwhile are already in the tree. */
+      arrange_workspace (self, monitor, mon->active);
+    }
+  else
+    {
+      for (l = ws->windows; l; l = l->next)
+        {
+          LWin *lw = l->data;
+
+          if (lw->was_tiled)
+            restore_float_rect (lw);
+        }
+    }
+
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_toggle_mode (MetaLayoutManager *self)
+{
+  LMonitor *mon = get_monitor (self, focused_monitor (self));
+  LWorkspace *ws;
+
+  if (!mon)
+    return FALSE;
+
+  ws = g_ptr_array_index (mon->workspaces, mon->active);
+  return meta_layout_manager_set_mode (self,
+                                       ws->mode == META_LAYOUT_MODE_TILING ?
+                                       META_LAYOUT_MODE_FLOATING :
+                                       META_LAYOUT_MODE_TILING);
+}
+
+gboolean
+meta_layout_manager_toggle_floating (MetaLayoutManager *self)
+{
+  LWin *lw = focused_lwin (self);
+  LWorkspace *ws;
+
+  if (!lw)
+    return FALSE;
+
+  ws = lwin_workspace (self, lw);
+
+  if (lw->floating)
+    {
+      lw->floating = FALSE;
+      lwin_tree_add (self, lw);
+      arrange_workspace (self, lw->monitor, lw->workspace);
+    }
+  else
+    {
+      lw->floating = TRUE;
+      if (layout_tree_remove (ws->tree, lw))
+        arrange_workspace (self, lw->monitor, lw->workspace);
+      if (lw->was_tiled)
+        restore_float_rect (lw);
+      meta_window_raise (lw->window);
+    }
+
   return TRUE;
 }
 
@@ -889,6 +1166,12 @@ int
 meta_layout_manager_get_n_workspaces (MetaLayoutManager *self)
 {
   return self->n_workspaces;
+}
+
+static const char *
+dump_name (gpointer window)
+{
+  return meta_window_get_title (((LWin *) window)->window);
 }
 
 void
@@ -915,14 +1198,24 @@ meta_layout_manager_dump (MetaLayoutManager *self)
             {
               LWin *lw = l->data;
 
-              g_string_append_printf (s, " %s%s", meta_window_get_title (lw->window),
-                                      lw->hidden_by_layout ? "(hidden)" : "");
+              MtkRectangle r;
+
+              meta_window_get_frame_rect (lw->window, &r);
+              g_string_append_printf (s, " %s%s%s{%d,%d %dx%d}",
+                                      meta_window_get_title (lw->window),
+                                      lw->hidden_by_layout ? "(hidden)" : "",
+                                      lw->floating ? "(float)" : "",
+                                      r.x, r.y, r.width, r.height);
             }
 
-          g_message ("LAYOUT mon%u ws%d%s [%s]:%s", m, w + 1,
-                     (int) mon->active == w ? "*" : "",
-                     ws->mode == META_LAYOUT_MODE_TILING ? "tiling" : "floating",
-                     s->str);
+          {
+            g_autofree char *tree = layout_tree_dump (ws->tree, dump_name);
+
+            g_message ("LAYOUT mon%u ws%d%s [%s] tree=%s:%s", m, w + 1,
+                       (int) mon->active == w ? "*" : "",
+                       ws->mode == META_LAYOUT_MODE_TILING ? "tiling" : "floating",
+                       tree, s->str);
+          }
           g_string_free (s, TRUE);
         }
     }
@@ -1023,6 +1316,21 @@ meta_layout_manager_new (MetaPlugin *plugin)
     g_str_equal (json_object_get_string_member_with_default (cfg, "default", "floating"),
                  "tiling") ? META_LAYOUT_MODE_TILING : META_LAYOUT_MODE_FLOATING;
 
+  self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
+  self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
+  self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
+  self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
+  {
+    const char *split = json_object_get_string_member_with_default (cfg, "new_split", "auto");
+
+    if (g_str_equal (split, "horizontal"))
+      self->new_split = LAYOUT_ORIENT_HORIZONTAL;
+    else if (g_str_equal (split, "vertical"))
+      self->new_split = LAYOUT_ORIENT_VERTICAL;
+    else
+      self->new_split = -1;
+  }
+
   self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
   rebuild_monitors (self);
@@ -1033,6 +1341,9 @@ meta_layout_manager_new (MetaPlugin *plugin)
                                                G_CALLBACK (on_window_entered_monitor), self);
   self->monitors_changed_id = g_signal_connect (self->monitor_manager, "monitors-changed",
                                                 G_CALLBACK (on_monitors_changed), self);
+
+  self->workareas_id = g_signal_connect (self->display, "workareas-changed",
+                                         G_CALLBACK (on_workareas_changed), self);
 
   default_manager = self;
 
@@ -1058,6 +1369,7 @@ meta_layout_manager_free (MetaLayoutManager *self)
   g_clear_signal_handler (&self->focus_id, self->display);
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);
+  g_clear_signal_handler (&self->workareas_id, self->display);
 
   /* Leave no window hidden behind. */
   if (self->windows)

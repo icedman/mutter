@@ -293,6 +293,37 @@ cmd_layout_dump (MetaPlugin *plugin, char **argv)
   return TRUE;
 }
 
+static gboolean
+cmd_layout_set (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  if (!layout || !argv[1])
+    return FALSE;
+
+  if (g_str_equal (argv[1], "tiling"))
+    return meta_layout_manager_set_mode (layout, META_LAYOUT_MODE_TILING);
+  if (g_str_equal (argv[1], "floating"))
+    return meta_layout_manager_set_mode (layout, META_LAYOUT_MODE_FLOATING);
+  return FALSE;
+}
+
+static gboolean
+cmd_layout_toggle (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && meta_layout_manager_toggle_mode (layout);
+}
+
+static gboolean
+cmd_toggle_floating (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && meta_layout_manager_toggle_floating (layout);
+}
+
 static const Command commands[] = {
   { "exec", cmd_exec },
   { "focusWindowLeft", cmd_focus_left },
@@ -308,6 +339,9 @@ static const Command commands[] = {
   { "workspace", cmd_workspace },
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
+  { "layoutSet", cmd_layout_set },
+  { "layoutToggle", cmd_layout_toggle },
+  { "toggleFloating", cmd_toggle_floating },
 };
 
 static const Command *

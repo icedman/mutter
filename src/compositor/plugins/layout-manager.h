@@ -83,6 +83,14 @@ gboolean meta_layout_manager_get_float_rect (MetaLayoutManager *manager,
                                              MetaWindow        *window,
                                              MtkRectangle      *rect);
 
+/* Mode of the focused monitor's active workspace. */
+gboolean meta_layout_manager_set_mode        (MetaLayoutManager *manager,
+                                              MetaLayoutMode     mode);
+gboolean meta_layout_manager_toggle_mode     (MetaLayoutManager *manager);
+
+/* Takes the focused window out of / back into the tiling tree. */
+gboolean meta_layout_manager_toggle_floating (MetaLayoutManager *manager);
+
 MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
                                              int                monitor,
                                              int                workspace);
