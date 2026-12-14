@@ -23,7 +23,9 @@
 #include "compositor/compositor-private.h"
 #include "compositor/meta-plugin-manager.h"
 #include "core/display-private.h"
+#include "meta/meta-workspace-manager.h"
 #include "meta/window.h"
+#include "meta/workspace.h"
 #include "tests/meta-wayland-test-runner.h"
 #include "tests/meta-test-utils.h"
 #include "tests/meta-wayland-test-utils.h"
@@ -269,6 +271,20 @@ layer_shell_invalid_layer_set (void)
   run_client_protocol_error ("invalid-layer-set");
 }
 
+/* Pending move/resize operations are processed before a frame; wait for two,
+ * as one might already have been in flight. The stage might be idle, so make
+ * sure there is something to paint. */
+static void
+wait_for_two_paints (MetaBackend *backend)
+{
+  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+
+  clutter_actor_queue_redraw (CLUTTER_ACTOR (stage));
+  meta_wait_for_paint (stage);
+  clutter_actor_queue_redraw (CLUTTER_ACTOR (stage));
+  meta_wait_for_paint (stage);
+}
+
 /* The windows of the layer surfaces must be exactly these rectangles. */
 static void
 assert_window_rects (const MtkRectangle *expected,
@@ -350,10 +366,7 @@ run_geometry_client (const char      *test_case,
   for (i = 0; i < n_checks; i++)
     {
       meta_wayland_test_driver_wait_for_sync_point (test_driver, i);
-      /* Pending move/resize operations are processed before a frame; wait
-       * for two, as one might already have been in flight. */
-      meta_wait_for_paint (CLUTTER_STAGE (meta_backend_get_stage (backend)));
-      meta_wait_for_paint (CLUTTER_STAGE (meta_backend_get_stage (backend)));
+      wait_for_two_paints (backend);
       assert_window_rects (checks[i]->rects, checks[i]->n_rects);
       meta_wayland_test_driver_emit_sync_event (test_driver, i);
     }
@@ -458,6 +471,64 @@ layer_shell_geometry_destroy_releases_zone (void)
 {
   run_releases_zone ("geometry-destroy-releases-zone", 1);
 }
+
+/* Runs the client, checking the work area of the first monitor at each of
+ * its sync points. */
+static void
+run_work_area_client (const char         *test_case,
+                      const MtkRectangle *work_areas,
+                      int                 n_checks)
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  MetaDisplay *display = meta_context_get_display (test_context);
+  MetaWorkspaceManager *workspace_manager =
+    meta_display_get_workspace_manager (display);
+  MetaWaylandTestClient *wayland_test_client;
+  int i;
+
+  wayland_test_client =
+    meta_wayland_test_client_new_with_args (test_context,
+                                            "layer-shell",
+                                            test_case,
+                                            NULL);
+  for (i = 0; i < n_checks; i++)
+    {
+      MetaWorkspace *workspace =
+        meta_workspace_manager_get_active_workspace (workspace_manager);
+      MtkRectangle area;
+
+      meta_wayland_test_driver_wait_for_sync_point (test_driver, i);
+      wait_for_two_paints (backend);
+
+      meta_workspace_get_work_area_for_monitor (workspace, 0, &area);
+      if (!mtk_rectangle_equal (&area, &work_areas[i]))
+        g_error ("Work area %d,%d %dx%d, expected %d,%d %dx%d",
+                 area.x, area.y, area.width, area.height,
+                 work_areas[i].x, work_areas[i].y,
+                 work_areas[i].width, work_areas[i].height);
+
+      meta_wayland_test_driver_emit_sync_event (test_driver, i);
+    }
+  meta_wayland_test_client_finish (wayland_test_client);
+}
+
+#define WORK_AREA_TEST(name, case_name, ...) \
+  static void \
+  layer_shell_work_area_##name (void) \
+  { \
+    const MtkRectangle areas[] = { __VA_ARGS__ }; \
+    run_work_area_client (case_name, areas, G_N_ELEMENTS (areas)); \
+  }
+
+WORK_AREA_TEST (top, "geometry-exclusive-top", { 0, 30, 640, 450 })
+WORK_AREA_TEST (multiple, "geometry-exclusive-multiple", { 40, 30, 600, 430 })
+WORK_AREA_TEST (right, "geometry-exclusive-right", { 0, 0, 600, 480 })
+WORK_AREA_TEST (margin, "geometry-exclusive-margin", { 0, 40, 640, 440 })
+WORK_AREA_TEST (zone_minus_one, "geometry-zone-minus-one", { 0, 30, 640, 450 })
+WORK_AREA_TEST (unmap, "geometry-unmap-releases-zone",
+                { 0, 30, 640, 450 }, { 0, 0, 640, 480 })
+WORK_AREA_TEST (destroy, "geometry-destroy-releases-zone",
+                { 0, 30, 640, 450 }, { 0, 0, 640, 480 })
 
 static void
 reload_monitors (void)
@@ -590,7 +661,8 @@ init_tests (void)
   g_test_add_func ("/wayland/layer-shell/invalid-exclusive-edge-not-anchored",
                    layer_shell_invalid_exclusive_edge_not_anchored);
   g_test_add_func ("/wayland/layer-shell/invalid-layer-set",
-                   layer_shell_invalid_layer_set);  g_test_add_func ("/wayland/layer-shell/geometry-anchors",
+                   layer_shell_invalid_layer_set);
+  g_test_add_func ("/wayland/layer-shell/geometry-anchors",
                    layer_shell_geometry_anchors);
   g_test_add_func ("/wayland/layer-shell/geometry-stretch",
                    layer_shell_geometry_stretch);
@@ -608,6 +680,20 @@ init_tests (void)
                    layer_shell_geometry_unmap_releases_zone);
   g_test_add_func ("/wayland/layer-shell/geometry-destroy-releases-zone",
                    layer_shell_geometry_destroy_releases_zone);
+  g_test_add_func ("/wayland/layer-shell/work-area-top",
+                   layer_shell_work_area_top);
+  g_test_add_func ("/wayland/layer-shell/work-area-multiple",
+                   layer_shell_work_area_multiple);
+  g_test_add_func ("/wayland/layer-shell/work-area-right",
+                   layer_shell_work_area_right);
+  g_test_add_func ("/wayland/layer-shell/work-area-margin",
+                   layer_shell_work_area_margin);
+  g_test_add_func ("/wayland/layer-shell/work-area-zone-minus-one",
+                   layer_shell_work_area_zone_minus_one);
+  g_test_add_func ("/wayland/layer-shell/work-area-unmap",
+                   layer_shell_work_area_unmap);
+  g_test_add_func ("/wayland/layer-shell/work-area-destroy",
+                   layer_shell_work_area_destroy);
   g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",

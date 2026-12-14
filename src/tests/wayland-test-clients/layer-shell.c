@@ -1033,6 +1033,17 @@ test_geometry_exclusive_top (WaylandDisplay *display)
 }
 
 static int
+test_geometry_exclusive_right (WaylandDisplay *display)
+{
+  const SurfaceSpec panel = { TOP_LAYER, T | B | R, 40, 0, 40, { 0, 0, 0, 0 } };
+
+  map_surface (display, &panel);
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+static int
 test_geometry_exclusive_multiple (WaylandDisplay *display)
 {
   const SurfaceSpec specs[] = {
@@ -1192,6 +1203,7 @@ static const struct
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },
   { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "geometry-exclusive-right", test_geometry_exclusive_right },
   { "geometry-exclusive-multiple", test_geometry_exclusive_multiple },
   { "geometry-zone-minus-one", test_geometry_zone_minus_one },
   { "geometry-exclusive-margin", test_geometry_exclusive_margin },

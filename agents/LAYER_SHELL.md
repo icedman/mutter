@@ -649,6 +649,8 @@ Exit criteria:
 
 ### Phase 5 — Exclusive zones and work areas
 
+Status: implemented, tested (`work-area-*` cases). Core gained `meta_window_set_struts()` (exported for tests/plugin), which replaces a window's struts and invalidates work areas. The plugin sets one strut per mapped exclusive surface covering the band from the monitor edge to the new usable edge (margin-inclusive, includes earlier zones), and clears it on unmap, close and destroy (unmanage). Layer windows are now typed `DOCK` (`DESKTOP` for background) so they are not constrained by their own strut; Phase 6 will refine stacking. Work-area checks cover top, right, multiple, margin, zone -1, unmap and destroy; maximize of a normal window is not tested directly (it uses the same work area).
+
 Goal: implement `exclusive_zone` correctly and make normal windows avoid reserved areas.
 
 Tasks:

@@ -5785,6 +5785,47 @@ invalidate_work_areas (MetaWindow *window)
     }
 }
 
+static gboolean
+window_struts_equal (GSList *l,
+                     GSList *m)
+{
+  for (; l && m; l = l->next, m = m->next)
+    {
+      MetaStrut *a = l->data;
+      MetaStrut *b = m->data;
+
+      if (a->side != b->side ||
+          !mtk_rectangle_equal (&a->rect, &b->rect))
+        return FALSE;
+    }
+
+  return l == NULL && m == NULL;
+}
+
+/**
+ * meta_window_set_struts:
+ * @window: a #MetaWindow
+ * @struts: (transfer full) (nullable): list of #MetaStrut
+ *
+ * Replaces the struts of @window, for windows whose struts aren't read from
+ * client properties (e.g. layer-shell surfaces with an exclusive zone), and
+ * invalidates the work areas if they changed.
+ */
+void
+meta_window_set_struts (MetaWindow *window,
+                        GSList     *struts)
+{
+  if (window_struts_equal (window->struts, struts))
+    {
+      g_slist_free_full (struts, g_free);
+      return;
+    }
+
+  g_slist_free_full (window->struts, g_free);
+  window->struts = struts;
+  invalidate_work_areas (window);
+}
+
 void
 meta_window_update_struts (MetaWindow *window)
 {

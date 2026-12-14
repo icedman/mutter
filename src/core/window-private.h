@@ -685,6 +685,10 @@ gboolean    meta_window_should_show (MetaWindow  *window);
 
 void        meta_window_update_struts      (MetaWindow  *window);
 
+META_EXPORT_TEST
+void        meta_window_set_struts         (MetaWindow  *window,
+                                            GSList      *struts);
+
 gboolean    meta_window_geometry_contains_rect (MetaWindow   *window,
                                                 MtkRectangle *rect);
 

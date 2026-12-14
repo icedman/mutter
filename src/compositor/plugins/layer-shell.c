@@ -14,6 +14,8 @@
 #include <wayland-server-core.h>
 
 #include "backends/meta-monitor-private.h"
+#include "core/window-private.h"
+#include "meta/boxes.h"
 #include "meta/compositor.h"
 #include "meta/display.h"
 #include "meta/meta-later.h"
@@ -481,8 +483,10 @@ calculate_surface_box (const LayerSurfaceState *state,
 
 /* Remove the area reserved by an exclusive surface from the usable area. */
 static void
-apply_exclusive_zone (LayerSurface *layer_surface,
-                      MtkRectangle *usable)
+apply_exclusive_zone (LayerSurface       *layer_surface,
+                      const MtkRectangle *full,
+                      MtkRectangle       *usable,
+                      MetaStrut          *strut)
 {
   const LayerSurfaceState *state = &layer_surface->current;
   int zone = state->exclusive_zone;
@@ -516,6 +520,64 @@ apply_exclusive_zone (LayerSurface *layer_surface,
 
   usable->width = MAX (usable->width, 0);
   usable->height = MAX (usable->height, 0);
+
+  /* The strut covers the band between the monitor edge and the new edge of
+   * the usable area, so it includes the margin and any earlier zones. */
+  strut->rect = *full;
+  switch (layer_surface->effective_exclusive_edge)
+    {
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP:
+      strut->side = META_SIDE_TOP;
+      strut->rect.height = usable->y - full->y;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM:
+      strut->side = META_SIDE_BOTTOM;
+      strut->rect.y = usable->y + usable->height;
+      strut->rect.height = full->y + full->height - strut->rect.y;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT:
+      strut->side = META_SIDE_LEFT;
+      strut->rect.width = usable->x - full->x;
+      break;
+    case ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT:
+      strut->side = META_SIDE_RIGHT;
+      strut->rect.x = usable->x + usable->width;
+      strut->rect.width = full->x + full->width - strut->rect.x;
+      break;
+    default:
+      break;
+    }
+}
+
+/* Shell surfaces are not normal windows: they are not constrained to the
+ * work area (which they shape themselves), nor shown as applications. */
+static void
+update_window_type (LayerSurface *layer_surface)
+{
+  if (!layer_surface->window)
+    return;
+
+  meta_window_set_type (layer_surface->window,
+                        layer_surface->current.layer ==
+                        ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND ?
+                        META_WINDOW_DESKTOP : META_WINDOW_DOCK);
+}
+
+/* Reserve (or release) the work area space for normal windows. */
+static void
+update_strut (LayerSurface *layer_surface,
+              MetaStrut    *strut)
+{
+  GSList *struts = NULL;
+
+  if (!layer_surface->window)
+    return;
+
+  if (strut && strut->side != 0 &&
+      strut->rect.width > 0 && strut->rect.height > 0)
+    struts = g_slist_prepend (NULL, g_memdup2 (strut, sizeof (MetaStrut)));
+
+  meta_window_set_struts (layer_surface->window, struts);
 }
 
 static void
@@ -526,6 +588,7 @@ arrange_surface (LayerSurface       *layer_surface,
 {
   const MtkRectangle *bounds;
   MtkRectangle box;
+  MetaStrut strut = { 0 };
 
   /* A zone of -1 means "extend to the edges, ignoring other exclusive zones" */
   bounds = layer_surface->current.exclusive_zone == -1 ? full : usable;
@@ -533,7 +596,9 @@ arrange_surface (LayerSurface       *layer_surface,
   layer_surface->arranged = box;
 
   if (exclusive && layer_surface->mapped)
-    apply_exclusive_zone (layer_surface, usable);
+    apply_exclusive_zone (layer_surface, full, usable, &strut);
+  update_window_type (layer_surface);
+  update_strut (layer_surface, &strut);
 
   /* Initial configure, or the arranged size changed. Sizes the client asked
    * for explicitly are echoed back, so reacting to our own configure can't
@@ -831,6 +896,7 @@ role_unmap (MetaWaylandExternalShellRole *role)
 
   layer_surface->mapped = FALSE;
   reset_configure_state (layer_surface);
+  update_strut (layer_surface, NULL);
 
   /* Whatever this surface reserved is available to the others again. */
   arrange_all (layer_surface->shell);
