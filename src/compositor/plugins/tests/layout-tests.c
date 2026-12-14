@@ -1,0 +1,551 @@
+/*
+ * Unit tests for the pure layout logic (layout-tree.c, layout-focus.c).
+ */
+
+#include "config.h"
+
+#include <glib.h>
+
+#include "compositor/plugins/layout-focus.h"
+#include "compositor/plugins/layout-tree.h"
+
+#define W(n) GINT_TO_POINTER (n)
+
+static const char *
+name_of (gpointer w)
+{
+  static char bufs[8][16];
+  static int i;
+  char *b = bufs[i++ % 8];
+
+  g_snprintf (b, 16, "%d", GPOINTER_TO_INT (w));
+  return b;
+}
+
+static LayoutTree *
+new_tree (int width, int height, int gap, int outer)
+{
+  LayoutTree *t = layout_tree_new ();
+  LayoutRect area = { 0, 0, width, height };
+
+  layout_tree_set_geometry (t, &area, gap, outer);
+  return t;
+}
+
+static void
+assert_dump (LayoutTree *t, const char *expected)
+{
+  g_autofree char *d = layout_tree_dump (t, name_of);
+
+  g_assert_cmpstr (d, ==, expected);
+}
+
+static void
+assert_rect (LayoutTree *t, int w, int x, int y, int width, int height)
+{
+  LayoutRect r;
+
+  g_assert_true (layout_tree_get_rect (t, W (w), &r));
+  g_assert_cmpint (r.x, ==, x);
+  g_assert_cmpint (r.y, ==, y);
+  g_assert_cmpint (r.width, ==, width);
+  g_assert_cmpint (r.height, ==, height);
+}
+
+static void
+test_single_and_two (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  g_assert_true (layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL));
+  g_assert_false (layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL));
+  assert_rect (t, 1, 0, 0, 1000, 600);
+
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(H 1 2)");
+  assert_rect (t, 1, 0, 0, 500, 600);
+  assert_rect (t, 2, 500, 0, 500, 600);
+  g_assert_cmpuint (layout_tree_get_n_windows (t), ==, 2);
+  layout_tree_free (t);
+}
+
+static void
+test_gaps (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 10, 10);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  assert_rect (t, 1, 10, 10, 980, 580);
+
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  assert_rect (t, 1, 10, 10, 485, 580);
+  assert_rect (t, 2, 505, 10, 485, 580);
+  layout_tree_free (t);
+}
+
+static void
+test_insert_shapes (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  /* Same orientation: appended to the same split, halving 2's share. */
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(H 1 2 3)");
+  assert_rect (t, 1, 0, 0, 500, 600);
+  assert_rect (t, 2, 500, 0, 250, 600);
+  assert_rect (t, 3, 750, 0, 250, 600);
+
+  /* Different orientation: new nested split. */
+  layout_tree_insert (t, W (4), W (2), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(H 1 (V 2 4) 3)");
+  assert_rect (t, 2, 500, 0, 250, 300);
+  assert_rect (t, 4, 500, 300, 250, 300);
+
+  /* near == NULL => after the last leaf. */
+  layout_tree_insert (t, W (5), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(H 1 (V 2 4) 3 5)");
+  layout_tree_free (t);
+}
+
+static void
+test_remove_collapse (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(H 1 (V 2 3))");
+
+  g_assert_false (layout_tree_remove (t, W (9)));
+
+  /* Removing the first promotes the nested split to root. */
+  layout_tree_remove (t, W (1));
+  assert_dump (t, "(V 2 3)");
+  assert_rect (t, 2, 0, 0, 1000, 300);
+
+  layout_tree_remove (t, W (2));
+  assert_dump (t, "3");
+  assert_rect (t, 3, 0, 0, 1000, 600);
+
+  layout_tree_remove (t, W (3));
+  assert_dump (t, "");
+  g_assert_cmpuint (layout_tree_get_n_windows (t), ==, 0);
+  layout_tree_free (t);
+}
+
+static void
+test_remove_merges_same_orientation (void)
+{
+  LayoutTree *t = new_tree (1000, 800, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (4), W (3), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(V 1 (H 2 (V 3 4)))");
+
+  layout_tree_remove (t, W (2));
+  assert_dump (t, "(V 1 3 4)");
+  assert_rect (t, 1, 0, 0, 1000, 400);
+  assert_rect (t, 3, 0, 400, 1000, 200);
+  assert_rect (t, 4, 0, 600, 1000, 200);
+  layout_tree_free (t);
+}
+
+static void
+test_auto_orientation (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  g_assert_cmpint (layout_tree_auto_orientation (t, NULL), ==, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  g_assert_cmpint (layout_tree_auto_orientation (t, W (1)), ==, LAYOUT_ORIENT_HORIZONTAL);
+
+  /* 1 is now 500x600: taller than wide. */
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  g_assert_cmpint (layout_tree_auto_orientation (t, W (1)), ==, LAYOUT_ORIENT_VERTICAL);
+  layout_tree_free (t);
+}
+
+static void
+test_swap_and_toggle (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(V 1 (H 2 3))");
+
+  g_assert_true (layout_tree_swap (t, W (1), W (3)));
+  assert_dump (t, "(V 3 (H 2 1))");
+  assert_rect (t, 3, 0, 0, 1000, 300);
+  g_assert_false (layout_tree_swap (t, W (1), W (9)));
+
+  g_assert_true (layout_tree_toggle_orientation (t, W (2)));
+  assert_dump (t, "(V 3 2 1)");
+
+  g_assert_true (layout_tree_toggle_orientation (t, W (2)));
+  assert_dump (t, "(H 3 2 1)");
+
+  g_assert_false (layout_tree_toggle_orientation (t, W (9)));
+  layout_tree_remove (t, W (1));
+  layout_tree_remove (t, W (2));
+  g_assert_false (layout_tree_toggle_orientation (t, W (3))); /* root leaf */
+  layout_tree_free (t);
+}
+
+static void
+test_resize (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+
+  g_assert_true (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, 100));
+  assert_rect (t, 1, 0, 0, 600, 600);
+  assert_rect (t, 2, 600, 0, 400, 600);
+
+  /* Shrinking 1's right edge. */
+  g_assert_true (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, -100));
+  assert_rect (t, 1, 0, 0, 500, 600);
+
+  /* 2 has no sibling to its right; 1 has none to its left. */
+  g_assert_false (layout_tree_resize (t, W (2), LAYOUT_DIR_RIGHT, 50));
+  g_assert_false (layout_tree_resize (t, W (1), LAYOUT_DIR_LEFT, 50));
+  /* No vertical split anywhere. */
+  g_assert_false (layout_tree_resize (t, W (1), LAYOUT_DIR_DOWN, 50));
+
+  /* 2 grows leftwards. */
+  g_assert_true (layout_tree_resize (t, W (2), LAYOUT_DIR_LEFT, 100));
+  assert_rect (t, 1, 0, 0, 400, 600);
+
+  /* Clamped to min_ratio (0.1). */
+  g_assert_true (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, 5000));
+  assert_rect (t, 2, 900, 0, 100, 600);
+  g_assert_false (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, 5000));
+
+  /* A nested window resizes through its ancestor. */
+  layout_tree_insert (t, W (3), W (1), LAYOUT_ORIENT_VERTICAL);
+  g_assert_true (layout_tree_resize (t, W (3), LAYOUT_DIR_RIGHT, -100));
+  assert_rect (t, 2, 800, 0, 200, 600);
+  layout_tree_free (t);
+}
+
+static void
+test_neighbors (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_VERTICAL);
+  assert_dump (t, "(H 1 (V 2 3))");
+
+  g_assert_true (layout_tree_neighbor (t, W (2), LAYOUT_DIR_LEFT) == W (1));
+  g_assert_true (layout_tree_neighbor (t, W (3), LAYOUT_DIR_LEFT) == W (1));
+  g_assert_true (layout_tree_neighbor (t, W (2), LAYOUT_DIR_DOWN) == W (3));
+  g_assert_true (layout_tree_neighbor (t, W (3), LAYOUT_DIR_UP) == W (2));
+  g_assert_null (layout_tree_neighbor (t, W (2), LAYOUT_DIR_RIGHT));
+  g_assert_null (layout_tree_neighbor (t, W (2), LAYOUT_DIR_UP));
+  g_assert_null (layout_tree_neighbor (t, W (3), LAYOUT_DIR_DOWN));
+  g_assert_null (layout_tree_neighbor (t, W (1), LAYOUT_DIR_LEFT));
+  g_assert_null (layout_tree_neighbor (t, W (9), LAYOUT_DIR_LEFT));
+  /* 1's centre (y=300) falls in 3's range [300,600). */
+  g_assert_true (layout_tree_neighbor (t, W (1), LAYOUT_DIR_RIGHT) == W (3));
+
+  /* Entering from the right lands on the leaf aligned with cross_pos. */
+  g_assert_true (layout_tree_entry_leaf (t, LAYOUT_DIR_LEFT, 100) == W (2));
+  g_assert_true (layout_tree_entry_leaf (t, LAYOUT_DIR_LEFT, 500) == W (3));
+  /* Entering from the left lands on the first column. */
+  g_assert_true (layout_tree_entry_leaf (t, LAYOUT_DIR_RIGHT, 500) == W (1));
+  layout_tree_free (t);
+
+  /* Moving vertically through a horizontal sub-split picks by column. */
+  t = new_tree (1000, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (3), W (1), LAYOUT_ORIENT_VERTICAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(V (H 1 2) 3)");
+  g_assert_true (layout_tree_neighbor (t, W (3), LAYOUT_DIR_UP) == W (1) ||
+                 layout_tree_neighbor (t, W (3), LAYOUT_DIR_UP) == W (2));
+  /* 3 spans the full width: centre x=500 belongs to 2's column [500,1000). */
+  g_assert_true (layout_tree_neighbor (t, W (3), LAYOUT_DIR_UP) == W (2));
+  g_assert_true (layout_tree_neighbor (t, W (1), LAYOUT_DIR_DOWN) == W (3));
+  layout_tree_free (t);
+}
+
+static void
+test_floating_focus (void)
+{
+  LayoutFocusRect rects[] = {
+    { W (1), {   0,   0, 300, 300 } },
+    { W (2), { 400,   0, 300, 300 } },
+    { W (3), { 800,  20, 300, 300 } },
+    { W (4), { 400, 400, 300, 300 } },
+  };
+
+  g_assert_true (layout_focus_floating_neighbor (rects, 4, W (1), LAYOUT_DIR_RIGHT) == W (2));
+  g_assert_true (layout_focus_floating_neighbor (rects, 4, W (2), LAYOUT_DIR_RIGHT) == W (3));
+  g_assert_true (layout_focus_floating_neighbor (rects, 4, W (3), LAYOUT_DIR_LEFT) == W (2));
+  g_assert_true (layout_focus_floating_neighbor (rects, 4, W (2), LAYOUT_DIR_DOWN) == W (4));
+  g_assert_true (layout_focus_floating_neighbor (rects, 4, W (4), LAYOUT_DIR_UP) == W (2));
+  g_assert_null (layout_focus_floating_neighbor (rects, 4, W (3), LAYOUT_DIR_RIGHT));
+  g_assert_null (layout_focus_floating_neighbor (rects, 4, W (1), LAYOUT_DIR_LEFT));
+  g_assert_null (layout_focus_floating_neighbor (rects, 4, W (9), LAYOUT_DIR_LEFT));
+
+  /* Entering moving right => leftmost; moving left => rightmost. */
+  g_assert_true (layout_focus_floating_entry (rects, 4, LAYOUT_DIR_RIGHT, 150) == W (1));
+  g_assert_true (layout_focus_floating_entry (rects, 4, LAYOUT_DIR_LEFT, 150) == W (3));
+  g_assert_true (layout_focus_floating_entry (rects, 4, LAYOUT_DIR_DOWN, 550) == W (2));
+  g_assert_true (layout_focus_floating_entry (rects, 4, LAYOUT_DIR_UP, 550) == W (4));
+  g_assert_null (layout_focus_floating_entry (rects, 0, LAYOUT_DIR_UP, 0));
+}
+
+static void
+test_spill (void)
+{
+  int out = -1;
+  gboolean ne[] = { TRUE, FALSE, FALSE, TRUE };
+
+  /* Horizontal axis. */
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 3, FALSE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 1);
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_LEFT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 3, FALSE, FALSE, NULL, &out));
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_LEFT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 3, TRUE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 2);
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 2, 3, FALSE, FALSE, NULL, &out));
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 2, 3, TRUE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 0);
+  /* Vertical keys don't spill on a horizontal axis. */
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_UP, LAYOUT_WS_AXIS_HORIZONTAL, 1, 3, TRUE, FALSE, NULL, &out));
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_DOWN, LAYOUT_WS_AXIS_HORIZONTAL, 1, 3, TRUE, FALSE, NULL, &out));
+
+  /* Vertical axis. */
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_DOWN, LAYOUT_WS_AXIS_VERTICAL, 1, 3, FALSE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 2);
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_LEFT, LAYOUT_WS_AXIS_VERTICAL, 1, 3, TRUE, FALSE, NULL, &out));
+
+  /* Both. */
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_UP, LAYOUT_WS_AXIS_BOTH, 1, 3, FALSE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 0);
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_BOTH, 1, 3, FALSE, FALSE, NULL, &out));
+  g_assert_cmpint (out, ==, 2);
+
+  /* Single workspace / bad index. */
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 1, TRUE, FALSE, NULL, &out));
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 5, 3, TRUE, FALSE, NULL, &out));
+
+  /* Skip empty: 0 -> (1,2 empty) -> 3. */
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 4, FALSE, TRUE, ne, &out));
+  g_assert_cmpint (out, ==, 3);
+  g_assert_true (layout_focus_spill_target (LAYOUT_DIR_LEFT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 4, TRUE, TRUE, ne, &out));
+  g_assert_cmpint (out, ==, 3);
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 3, 4, FALSE, TRUE, ne, &out));
+  /* Everything else empty: nowhere to go even with wrap. */
+  ne[3] = FALSE;
+  g_assert_false (layout_focus_spill_target (LAYOUT_DIR_RIGHT, LAYOUT_WS_AXIS_HORIZONTAL, 0, 4, TRUE, TRUE, ne, &out));
+}
+
+/* --- randomized invariant check ---------------------------------------- */
+
+/* Validates the dump: every split has >= 2 children, no split is directly
+ * nested in a split of the same orientation. */
+static void
+check_dump_invariants (const char *d)
+{
+  char orient[64];
+  int count[64];
+  int depth = 0;
+  const char *p;
+
+  for (p = d; *p; p++)
+    {
+      if (*p == '(')
+        {
+          if (depth > 0)
+            {
+              g_assert_cmpint (orient[depth - 1], !=, p[1]);
+              count[depth - 1]++;
+            }
+          g_assert_cmpint (depth, <, 63);
+          orient[depth] = p[1];
+          count[depth] = 0;
+          depth++;
+          p++;
+        }
+      else if (*p == ')')
+        {
+          depth--;
+          g_assert_cmpint (count[depth], >=, 2);
+        }
+      else if (*p >= '0' && *p <= '9')
+        {
+          if (depth > 0)
+            count[depth - 1]++;
+          while (p[1] >= '0' && p[1] <= '9')
+            p++;
+        }
+    }
+
+  g_assert_cmpint (depth, ==, 0);
+}
+
+static void
+check_tiling (LayoutTree *t, const LayoutRect *area, guint expected_n)
+{
+  GArray *out = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+  long total = 0;
+  guint i, j;
+
+  layout_tree_arrange (t, out);
+  g_assert_cmpuint (out->len, ==, expected_n);
+
+  for (i = 0; i < out->len; i++)
+    {
+      LayoutLeafRect *a = &g_array_index (out, LayoutLeafRect, i);
+
+      g_assert_cmpint (a->rect.width, >, 0);
+      g_assert_cmpint (a->rect.height, >, 0);
+      g_assert_cmpint (a->rect.x, >=, area->x);
+      g_assert_cmpint (a->rect.y, >=, area->y);
+      g_assert_cmpint (a->rect.x + a->rect.width, <=, area->x + area->width);
+      g_assert_cmpint (a->rect.y + a->rect.height, <=, area->y + area->height);
+      total += (long) a->rect.width * a->rect.height;
+
+      for (j = i + 1; j < out->len; j++)
+        {
+          LayoutLeafRect *b = &g_array_index (out, LayoutLeafRect, j);
+          gboolean disjoint = a->rect.x + a->rect.width <= b->rect.x ||
+                              b->rect.x + b->rect.width <= a->rect.x ||
+                              a->rect.y + a->rect.height <= b->rect.y ||
+                              b->rect.y + b->rect.height <= a->rect.y;
+
+          g_assert_true (disjoint);
+        }
+    }
+
+  /* With no gaps the leaves tile the area exactly. */
+  if (expected_n > 0)
+    g_assert_cmpint (total, ==, (long) area->width * area->height);
+
+  g_array_free (out, TRUE);
+}
+
+static void
+test_min_size (void)
+{
+  LayoutTree *t = new_tree (100, 100, 0, 0);
+
+  layout_tree_set_min_size (t, 30);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  g_assert_true (layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL)); /* 50+50 */
+  g_assert_false (layout_tree_insert (t, W (3), W (1), LAYOUT_ORIENT_HORIZONTAL)); /* 50 < 60 */
+  g_assert_false (layout_tree_contains (t, W (3)));
+  assert_dump (t, "(H 1 2)");
+  g_assert_true (layout_tree_insert (t, W (3), W (1), LAYOUT_ORIENT_VERTICAL));
+  layout_tree_free (t);
+}
+
+static void
+test_random_invariants (void)
+{
+  LayoutRect area = { 0, 0, 1920, 1080 };
+  LayoutTree *t = layout_tree_new ();
+  GList *present = NULL;
+  int next = 1, step;
+
+  layout_tree_set_geometry (t, &area, 0, 0);
+  layout_tree_set_min_size (t, 40);
+
+  for (step = 0; step < 3000; step++)
+    {
+      guint n = g_list_length (present);
+      int op = g_test_rand_int_range (0, 10);
+
+      if (op < 4 || n == 0)
+        {
+          gpointer near = n ? g_list_nth_data (present, g_test_rand_int_range (0, n)) : NULL;
+          LayoutOrientation o = g_test_rand_int_range (0, 2) ?
+                                LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+
+          if (n >= 12)
+            continue;
+          /* May legitimately refuse when the target is too small. */
+          if (layout_tree_insert (t, W (next), near, o))
+            present = g_list_append (present, W (next++));
+          else
+            g_assert_false (layout_tree_contains (t, W (next)));
+        }
+      else if (op < 7)
+        {
+          gpointer w = g_list_nth_data (present, g_test_rand_int_range (0, n));
+
+          g_assert_true (layout_tree_remove (t, w));
+          present = g_list_remove (present, w);
+        }
+      else if (op == 7 && n > 1)
+        {
+          gpointer a = g_list_nth_data (present, g_test_rand_int_range (0, n));
+          gpointer b = g_list_nth_data (present, g_test_rand_int_range (0, n));
+
+          g_assert_true (layout_tree_swap (t, a, b));
+        }
+      else if (op == 8)
+        {
+          layout_tree_toggle_orientation (t, g_list_nth_data (present, g_test_rand_int_range (0, n)));
+        }
+      else
+        {
+          layout_tree_resize (t, g_list_nth_data (present, g_test_rand_int_range (0, n)),
+                              g_test_rand_int_range (0, 4),
+                              g_test_rand_int_range (-200, 200));
+        }
+
+      {
+        g_autofree char *d = layout_tree_dump (t, name_of);
+
+        check_dump_invariants (d);
+      }
+      g_assert_cmpuint (layout_tree_get_n_windows (t), ==, g_list_length (present));
+      check_tiling (t, &area, g_list_length (present));
+
+      /* Every neighbour query returns a window in the tree (or NULL). */
+      if (present)
+        {
+          gpointer w = g_list_nth_data (present, g_test_rand_int_range (0, g_list_length (present)));
+          gpointer nb = layout_tree_neighbor (t, w, g_test_rand_int_range (0, 4));
+
+          g_assert_true (nb == NULL || (nb != w && layout_tree_contains (t, nb)));
+        }
+    }
+
+  g_list_free (present);
+  layout_tree_free (t);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+
+  g_test_add_func ("/layout/tree/single-two", test_single_and_two);
+  g_test_add_func ("/layout/tree/gaps", test_gaps);
+  g_test_add_func ("/layout/tree/insert-shapes", test_insert_shapes);
+  g_test_add_func ("/layout/tree/remove-collapse", test_remove_collapse);
+  g_test_add_func ("/layout/tree/remove-merges", test_remove_merges_same_orientation);
+  g_test_add_func ("/layout/tree/auto-orientation", test_auto_orientation);
+  g_test_add_func ("/layout/tree/swap-toggle", test_swap_and_toggle);
+  g_test_add_func ("/layout/tree/resize", test_resize);
+  g_test_add_func ("/layout/tree/neighbors", test_neighbors);
+  g_test_add_func ("/layout/tree/min-size", test_min_size);
+  g_test_add_func ("/layout/tree/random-invariants", test_random_invariants);
+  g_test_add_func ("/layout/focus/floating", test_floating_focus);
+  g_test_add_func ("/layout/focus/spill", test_spill);
+
+  return g_test_run ();
+}

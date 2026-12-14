@@ -41,3 +41,21 @@ default_plugin = shared_module('default',
   install_rpath: pkglibdir,
   install: true,
 )
+
+# Pure layout logic (GLib only) and its unit tests. Not part of the plugin yet.
+if have_tests
+  layout_tests = executable('mutter-layout-tests',
+    sources: [
+      'layout-tree.c',
+      'layout-tree.h',
+      'layout-focus.c',
+      'layout-focus.h',
+      'tests/layout-tests.c',
+    ],
+    include_directories: mutter_includes,
+    c_args: ['-DG_LOG_DOMAIN="mutter-layout-tests"'],
+    dependencies: [ glib_dep ],
+    install: false,
+  )
+  test('layout-tests', layout_tests, suite: ['layout', 'unit'])
+endif

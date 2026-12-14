@@ -1,0 +1,737 @@
+/*
+ * Copyright (C) 2026
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation; either version 2 of the
+ * License, or (at your option) any later version.
+ */
+
+#include "config.h"
+
+
+#include "compositor/plugins/layout-tree.h"
+
+typedef struct _Node Node;
+
+struct _Node
+{
+  gboolean is_split;
+  Node *parent;
+  double weight;      /* share of the parent's usable space, siblings sum to 1 */
+  LayoutRect rect;    /* valid after ensure_arranged() */
+
+  /* split */
+  LayoutOrientation orient;
+  GPtrArray *children;
+
+  /* leaf */
+  gpointer window;
+};
+
+struct _LayoutTree
+{
+  Node *root;
+  GHashTable *leaves; /* window -> Node* */
+  LayoutRect area;
+  int gap;
+  int outer_gap;
+  double min_ratio;
+  int min_size;
+  gboolean dirty;
+};
+
+static Node *
+node_new_leaf (gpointer window)
+{
+  Node *n = g_new0 (Node, 1);
+
+  n->window = window;
+  n->weight = 1.0;
+  return n;
+}
+
+static Node *
+node_new_split (LayoutOrientation orient)
+{
+  Node *n = g_new0 (Node, 1);
+
+  n->is_split = TRUE;
+  n->orient = orient;
+  n->children = g_ptr_array_new ();
+  n->weight = 1.0;
+  return n;
+}
+
+static void
+node_free (Node *n)
+{
+  if (!n)
+    return;
+
+  if (n->is_split)
+    {
+      guint i;
+
+      for (i = 0; i < n->children->len; i++)
+        node_free (g_ptr_array_index (n->children, i));
+      g_ptr_array_free (n->children, TRUE);
+    }
+  g_free (n);
+}
+
+static int
+child_index (Node *parent,
+             Node *child)
+{
+  guint i;
+
+  for (i = 0; i < parent->children->len; i++)
+    {
+      if (g_ptr_array_index (parent->children, i) == child)
+        return (int) i;
+    }
+  return -1;
+}
+
+static void
+normalize_weights (Node *split)
+{
+  double sum = 0;
+  guint i;
+
+  for (i = 0; i < split->children->len; i++)
+    sum += ((Node *) g_ptr_array_index (split->children, i))->weight;
+
+  for (i = 0; i < split->children->len; i++)
+    {
+      Node *c = g_ptr_array_index (split->children, i);
+
+      c->weight = sum > 0 ? c->weight / sum : 1.0 / split->children->len;
+    }
+}
+
+/* Puts @replacement where @old was (keeping its weight). Does not free. */
+static void
+replace_node (LayoutTree *tree,
+              Node       *old,
+              Node       *replacement)
+{
+  replacement->weight = old->weight;
+  replacement->parent = old->parent;
+
+  if (old->parent)
+    {
+      int idx = child_index (old->parent, old);
+
+      g_ptr_array_index (old->parent->children, idx) = replacement;
+    }
+  else
+    {
+      tree->root = replacement;
+    }
+}
+
+/* If @node is a split with the same orientation as its parent, splice its
+ * children into the parent. */
+static void
+merge_into_parent (Node *node)
+{
+  Node *parent = node->parent;
+  int idx;
+  guint i;
+
+  if (!node->is_split || !parent || parent->orient != node->orient)
+    return;
+
+  idx = child_index (parent, node);
+  g_ptr_array_remove_index (parent->children, idx);
+
+  for (i = 0; i < node->children->len; i++)
+    {
+      Node *c = g_ptr_array_index (node->children, i);
+
+      c->weight *= node->weight;
+      c->parent = parent;
+      g_ptr_array_insert (parent->children, idx + i, c);
+    }
+
+  g_ptr_array_set_size (node->children, 0);
+  node_free (node);
+}
+
+LayoutTree *
+layout_tree_new (void)
+{
+  LayoutTree *tree = g_new0 (LayoutTree, 1);
+
+  tree->leaves = g_hash_table_new (NULL, NULL);
+  tree->min_ratio = 0.1;
+  tree->min_size = 1;
+  tree->dirty = TRUE;
+  return tree;
+}
+
+void
+layout_tree_free (LayoutTree *tree)
+{
+  if (!tree)
+    return;
+
+  node_free (tree->root);
+  g_hash_table_destroy (tree->leaves);
+  g_free (tree);
+}
+
+void
+layout_tree_set_geometry (LayoutTree       *tree,
+                          const LayoutRect *area,
+                          int               gap,
+                          int               outer_gap)
+{
+  tree->area = *area;
+  tree->gap = MAX (gap, 0);
+  tree->outer_gap = MAX (outer_gap, 0);
+  tree->dirty = TRUE;
+}
+
+void
+layout_tree_set_min_ratio (LayoutTree *tree,
+                           double      min_ratio)
+{
+  tree->min_ratio = CLAMP (min_ratio, 0.0, 0.5);
+}
+
+void
+layout_tree_set_min_size (LayoutTree *tree,
+                          int         min_size)
+{
+  tree->min_size = MAX (min_size, 1);
+}
+
+guint
+layout_tree_get_n_windows (LayoutTree *tree)
+{
+  return g_hash_table_size (tree->leaves);
+}
+
+gboolean
+layout_tree_contains (LayoutTree *tree,
+                      gpointer    window)
+{
+  return g_hash_table_contains (tree->leaves, window);
+}
+
+/* --- arrange ----------------------------------------------------------- */
+
+static void
+arrange_node (LayoutTree *tree,
+              Node       *node,
+              LayoutRect  rect,
+              GArray     *out)
+{
+  guint i, n;
+  int total, usable, gaps, pos;
+  double cum = 0;
+
+  node->rect = rect;
+
+  if (!node->is_split)
+    {
+      if (out)
+        {
+          LayoutLeafRect leaf = { node->window, rect };
+
+          g_array_append_val (out, leaf);
+        }
+      return;
+    }
+
+  n = node->children->len;
+  total = node->orient == LAYOUT_ORIENT_HORIZONTAL ? rect.width : rect.height;
+  gaps = (int) (n - 1) * tree->gap;
+  usable = MAX (total - gaps, 0);
+
+  for (i = 0; i < n; i++)
+    {
+      Node *c = g_ptr_array_index (node->children, i);
+      LayoutRect cr = rect;
+      int start, end;
+
+      start = (int) (usable * cum + 0.5);
+      cum += c->weight;
+      end = (i == n - 1) ? usable : (int) (usable * cum + 0.5);
+
+      /* Deep splits can round to nothing: keep every child at least 1px
+       * while leaving 1px for each following sibling. */
+      if (i != n - 1 && usable >= (int) n)
+        end = MIN (MAX (end, start + 1), usable - (int) (n - 1 - i));
+      cum = (double) end / MAX (usable, 1);
+      pos = start + (int) i * tree->gap;
+
+      if (node->orient == LAYOUT_ORIENT_HORIZONTAL)
+        {
+          cr.x = rect.x + pos;
+          cr.width = end - start;
+        }
+      else
+        {
+          cr.y = rect.y + pos;
+          cr.height = end - start;
+        }
+
+      arrange_node (tree, c, cr, out);
+    }
+}
+
+static void
+do_arrange (LayoutTree *tree,
+            GArray     *out)
+{
+  LayoutRect r = tree->area;
+
+  if (!tree->root)
+    {
+      tree->dirty = FALSE;
+      return;
+    }
+
+  r.x += tree->outer_gap;
+  r.y += tree->outer_gap;
+  r.width = MAX (r.width - 2 * tree->outer_gap, 0);
+  r.height = MAX (r.height - 2 * tree->outer_gap, 0);
+
+  arrange_node (tree, tree->root, r, out);
+  tree->dirty = FALSE;
+}
+
+static void
+ensure_arranged (LayoutTree *tree)
+{
+  if (tree->dirty)
+    do_arrange (tree, NULL);
+}
+
+void
+layout_tree_arrange (LayoutTree *tree,
+                     GArray     *out)
+{
+  do_arrange (tree, out);
+}
+
+gboolean
+layout_tree_get_rect (LayoutTree *tree,
+                      gpointer    window,
+                      LayoutRect *rect)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+
+  if (!leaf)
+    return FALSE;
+
+  ensure_arranged (tree);
+  *rect = leaf->rect;
+  return TRUE;
+}
+
+/* --- insert / remove --------------------------------------------------- */
+
+static Node *
+last_leaf (Node *n)
+{
+  while (n && n->is_split)
+    n = g_ptr_array_index (n->children, n->children->len - 1);
+  return n;
+}
+
+LayoutOrientation
+layout_tree_auto_orientation (LayoutTree *tree,
+                              gpointer    near)
+{
+  Node *leaf = near ? g_hash_table_lookup (tree->leaves, near) : NULL;
+
+  if (!leaf)
+    return LAYOUT_ORIENT_HORIZONTAL;
+
+  ensure_arranged (tree);
+  return leaf->rect.width >= leaf->rect.height ?
+         LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+}
+
+gboolean
+layout_tree_insert (LayoutTree        *tree,
+                    gpointer           window,
+                    gpointer           near,
+                    LayoutOrientation  orientation)
+{
+  Node *leaf, *target, *parent;
+
+  if (g_hash_table_contains (tree->leaves, window))
+    return FALSE;
+
+  if (tree->root)
+    {
+      int extent;
+
+      target = near ? g_hash_table_lookup (tree->leaves, near) : NULL;
+      if (!target)
+        target = last_leaf (tree->root);
+
+      ensure_arranged (tree);
+      extent = orientation == LAYOUT_ORIENT_HORIZONTAL ?
+               target->rect.width : target->rect.height;
+      if (extent < 2 * tree->min_size + tree->gap)
+        return FALSE;
+    }
+
+  leaf = node_new_leaf (window);
+  g_hash_table_insert (tree->leaves, window, leaf);
+  tree->dirty = TRUE;
+
+  if (!tree->root)
+    {
+      tree->root = leaf;
+      return TRUE;
+    }
+
+  parent = target->parent;
+
+  if (parent && parent->orient == orientation)
+    {
+      int idx = child_index (parent, target);
+
+      leaf->weight = target->weight / 2;
+      target->weight /= 2;
+      leaf->parent = parent;
+      g_ptr_array_insert (parent->children, idx + 1, leaf);
+    }
+  else
+    {
+      Node *split = node_new_split (orientation);
+
+      replace_node (tree, target, split);
+      target->weight = 0.5;
+      leaf->weight = 0.5;
+      target->parent = split;
+      leaf->parent = split;
+      g_ptr_array_add (split->children, target);
+      g_ptr_array_add (split->children, leaf);
+    }
+
+  return TRUE;
+}
+
+gboolean
+layout_tree_remove (LayoutTree *tree,
+                    gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *parent;
+
+  if (!leaf)
+    return FALSE;
+
+  g_hash_table_remove (tree->leaves, window);
+  tree->dirty = TRUE;
+  parent = leaf->parent;
+
+  if (!parent)
+    {
+      tree->root = NULL;
+      node_free (leaf);
+      return TRUE;
+    }
+
+  g_ptr_array_remove_index (parent->children, child_index (parent, leaf));
+  node_free (leaf);
+
+  if (parent->children->len == 1)
+    {
+      Node *only = g_ptr_array_index (parent->children, 0);
+
+      replace_node (tree, parent, only);
+      g_ptr_array_set_size (parent->children, 0);
+      node_free (parent);
+      merge_into_parent (only);
+    }
+  else
+    {
+      normalize_weights (parent);
+    }
+
+  return TRUE;
+}
+
+/* --- queries ----------------------------------------------------------- */
+
+static void
+collect_windows (Node  *n,
+                 GList **list)
+{
+  guint i;
+
+  if (!n->is_split)
+    {
+      *list = g_list_prepend (*list, n->window);
+      return;
+    }
+
+  for (i = 0; i < n->children->len; i++)
+    collect_windows (g_ptr_array_index (n->children, i), list);
+}
+
+GList *
+layout_tree_get_windows (LayoutTree *tree)
+{
+  GList *list = NULL;
+
+  if (tree->root)
+    collect_windows (tree->root, &list);
+
+  return g_list_reverse (list);
+}
+
+static void
+dump_node (Node        *n,
+           GString     *s,
+           const char *(*name) (gpointer))
+{
+  guint i;
+
+  if (!n->is_split)
+    {
+      if (name)
+        g_string_append (s, name (n->window));
+      else
+        g_string_append_printf (s, "%p", n->window);
+      return;
+    }
+
+  g_string_append (s, n->orient == LAYOUT_ORIENT_HORIZONTAL ? "(H" : "(V");
+  for (i = 0; i < n->children->len; i++)
+    {
+      g_string_append_c (s, ' ');
+      dump_node (g_ptr_array_index (n->children, i), s, name);
+    }
+  g_string_append_c (s, ')');
+}
+
+char *
+layout_tree_dump (LayoutTree *tree,
+                  const char *(*name) (gpointer))
+{
+  GString *s = g_string_new (NULL);
+
+  if (tree->root)
+    dump_node (tree->root, s, name);
+
+  return g_string_free (s, FALSE);
+}
+
+/* --- modifications ----------------------------------------------------- */
+
+gboolean
+layout_tree_swap (LayoutTree *tree,
+                  gpointer    a,
+                  gpointer    b)
+{
+  Node *na = g_hash_table_lookup (tree->leaves, a);
+  Node *nb = g_hash_table_lookup (tree->leaves, b);
+
+  if (!na || !nb)
+    return FALSE;
+
+  if (na == nb)
+    return TRUE;
+
+  na->window = b;
+  nb->window = a;
+  g_hash_table_insert (tree->leaves, a, nb);
+  g_hash_table_insert (tree->leaves, b, na);
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+gboolean
+layout_tree_toggle_orientation (LayoutTree *tree,
+                                gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *split;
+  int i;
+
+  if (!leaf || !leaf->parent)
+    return FALSE;
+
+  split = leaf->parent;
+  split->orient = split->orient == LAYOUT_ORIENT_HORIZONTAL ?
+                  LAYOUT_ORIENT_VERTICAL : LAYOUT_ORIENT_HORIZONTAL;
+  tree->dirty = TRUE;
+
+  for (i = (int) split->children->len - 1; i >= 0; i--)
+    merge_into_parent (g_ptr_array_index (split->children, i));
+
+  merge_into_parent (split);
+  return TRUE;
+}
+
+static gboolean
+dir_is_horizontal (LayoutDirection dir)
+{
+  return dir == LAYOUT_DIR_LEFT || dir == LAYOUT_DIR_RIGHT;
+}
+
+static gboolean
+dir_is_positive (LayoutDirection dir)
+{
+  return dir == LAYOUT_DIR_RIGHT || dir == LAYOUT_DIR_DOWN;
+}
+
+gboolean
+layout_tree_resize (LayoutTree      *tree,
+                    gpointer         window,
+                    LayoutDirection  dir,
+                    int              pixels)
+{
+  Node *node = g_hash_table_lookup (tree->leaves, window);
+  LayoutOrientation axis = dir_is_horizontal (dir) ?
+                           LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+
+  if (!node || pixels == 0)
+    return FALSE;
+
+  ensure_arranged (tree);
+
+  for (; node->parent; node = node->parent)
+    {
+      Node *p = node->parent;
+      int i, j, total, usable;
+      Node *sib;
+      double delta;
+
+      if (p->orient != axis)
+        continue;
+
+      i = child_index (p, node);
+      j = dir_is_positive (dir) ? i + 1 : i - 1;
+      if (j < 0 || j >= (int) p->children->len)
+        continue;
+
+      sib = g_ptr_array_index (p->children, j);
+      total = axis == LAYOUT_ORIENT_HORIZONTAL ? p->rect.width : p->rect.height;
+      usable = total - (int) (p->children->len - 1) * tree->gap;
+      if (usable <= 0)
+        return FALSE;
+
+      delta = (double) pixels / usable;
+      if (delta > 0)
+        delta = MIN (delta, sib->weight - tree->min_ratio);
+      else
+        delta = MAX (delta, tree->min_ratio - node->weight);
+
+      if ((pixels > 0 && delta <= 1e-9) || (pixels < 0 && delta >= -1e-9))
+        return FALSE;
+
+      node->weight += delta;
+      sib->weight -= delta;
+      tree->dirty = TRUE;
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
+/* --- directional queries (used by layout-focus.c) ---------------------- */
+
+static int
+cross_center (const LayoutRect *r,
+              LayoutDirection   dir)
+{
+  return dir_is_horizontal (dir) ? r->y + r->height / 2 : r->x + r->width / 2;
+}
+
+static Node *
+descend (Node           *n,
+         LayoutDirection dir,
+         int             cross)
+{
+  while (n->is_split)
+    {
+      LayoutOrientation axis = dir_is_horizontal (dir) ?
+                               LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+      guint i;
+
+      if (n->orient == axis)
+        {
+          /* Entering from the side we are coming from. */
+          n = g_ptr_array_index (n->children,
+                                 dir_is_positive (dir) ? 0 : n->children->len - 1);
+        }
+      else
+        {
+          Node *best = NULL;
+          int best_dist = G_MAXINT;
+
+          for (i = 0; i < n->children->len; i++)
+            {
+              Node *c = g_ptr_array_index (n->children, i);
+              int lo = dir_is_horizontal (dir) ? c->rect.y : c->rect.x;
+              int hi = lo + (dir_is_horizontal (dir) ? c->rect.height : c->rect.width);
+              int dist = cross < lo ? lo - cross : (cross >= hi ? cross - hi + 1 : 0);
+
+              if (dist < best_dist)
+                {
+                  best = c;
+                  best_dist = dist;
+                }
+            }
+          n = best;
+        }
+    }
+
+  return n;
+}
+
+gpointer
+layout_tree_neighbor (LayoutTree      *tree,
+                      gpointer         window,
+                      LayoutDirection  dir)
+{
+  Node *node = g_hash_table_lookup (tree->leaves, window);
+  LayoutOrientation axis = dir_is_horizontal (dir) ?
+                           LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+  int cross;
+
+  if (!node)
+    return NULL;
+
+  ensure_arranged (tree);
+  cross = cross_center (&node->rect, dir);
+
+  for (; node->parent; node = node->parent)
+    {
+      Node *p = node->parent;
+      int j;
+
+      if (p->orient != axis)
+        continue;
+
+      j = child_index (p, node) + (dir_is_positive (dir) ? 1 : -1);
+      if (j >= 0 && j < (int) p->children->len)
+        return descend (g_ptr_array_index (p->children, j), dir, cross)->window;
+    }
+
+  return NULL;
+}
+
+gpointer
+layout_tree_entry_leaf (LayoutTree      *tree,
+                        LayoutDirection  moving,
+                        int              cross_pos)
+{
+  if (!tree->root)
+    return NULL;
+
+  ensure_arranged (tree);
+  return descend (tree->root, moving, cross_pos)->window;
+}
