@@ -3,7 +3,7 @@
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
 - Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
-- Each feature reads the file independently, **once at plugin start** (no live reload yet, except where noted). Restart the compositor to apply changes.
+- Each feature reads the file independently, **once at plugin start**, so restart the compositor to apply changes. The one exception is [background](#background), which is watched and hot-reloaded (about 200 ms after the file changes).
 - Precedence where an env var exists: defaults < config file < env var.
 - Colors are `#RRGGBB` or `#RRGGBBAA`.
 
@@ -134,7 +134,7 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `shading` | string | `"solid"` | `"solid"`, `"vertical"`, `"horizontal"` |
 | `vignette` | bool | `false` | |
 
-When `background` is absent the GSettings background is used.
+When `background` is absent the GSettings background is used. This is the only section that hot-reloads; saving the file re-applies it without a restart.
 
 ## environment variables
 
