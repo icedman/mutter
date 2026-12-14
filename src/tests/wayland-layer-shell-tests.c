@@ -530,6 +530,83 @@ WORK_AREA_TEST (unmap, "geometry-unmap-releases-zone",
 WORK_AREA_TEST (destroy, "geometry-destroy-releases-zone",
                 { 0, 30, 640, 450 }, { 0, 0, 640, 480 })
 
+/* The layer of the window with the given width must be @layer. */
+static void
+assert_window_layer (int            width,
+                     MetaStackLayer layer)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  g_autoptr (GSList) windows = NULL;
+  GSList *l;
+
+  windows = meta_display_list_windows (display, META_LIST_DEFAULT);
+  for (l = windows; l; l = l->next)
+    {
+      MetaWindow *window = l->data;
+      MtkRectangle rect;
+
+      meta_window_get_frame_rect (window, &rect);
+      if (rect.width != width)
+        continue;
+
+      g_assert_cmpint (meta_window_get_layer (window), ==, layer);
+      g_assert_true (meta_window_is_on_all_workspaces (window));
+      g_assert_true (meta_window_is_skip_taskbar (window));
+      g_assert_false (meta_window_allows_move (window));
+      g_assert_false (meta_window_allows_resize (window));
+      return;
+    }
+
+  g_error ("No window of width %d", width);
+}
+
+static void
+wait_and_check_layers (MetaWaylandTestClient *client,
+                       int                    sync_point,
+                       const int             *widths,
+                       const MetaStackLayer  *layers,
+                       int                    n)
+{
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  int i;
+
+  meta_wayland_test_driver_wait_for_sync_point (test_driver, sync_point);
+  wait_for_two_paints (backend);
+  for (i = 0; i < n; i++)
+    assert_window_layer (widths[i], layers[i]);
+  meta_wayland_test_driver_emit_sync_event (test_driver, sync_point);
+}
+
+static void
+layer_shell_stacking_layers (void)
+{
+  const int widths[] = { 10, 20, 30, 40 };
+  const MetaStackLayer layers[] = {
+    META_LAYER_DESKTOP, META_LAYER_BOTTOM, META_LAYER_TOP, META_LAYER_TOP + 1
+  };
+  MetaWaylandTestClient *client;
+
+  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+                                                   "stacking-layers", NULL);
+  wait_and_check_layers (client, 0, widths, layers, 4);
+  meta_wayland_test_client_finish (client);
+}
+
+static void
+layer_shell_stacking_set_layer (void)
+{
+  const int widths[] = { 20 };
+  const MetaStackLayer before[] = { META_LAYER_BOTTOM };
+  const MetaStackLayer after[] = { META_LAYER_TOP + 1 };
+  MetaWaylandTestClient *client;
+
+  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+                                                   "stacking-set-layer", NULL);
+  wait_and_check_layers (client, 0, widths, before, 1);
+  wait_and_check_layers (client, 1, widths, after, 1);
+  meta_wayland_test_client_finish (client);
+}
+
 static void
 reload_monitors (void)
 {
@@ -694,6 +771,10 @@ init_tests (void)
                    layer_shell_work_area_unmap);
   g_test_add_func ("/wayland/layer-shell/work-area-destroy",
                    layer_shell_work_area_destroy);
+  g_test_add_func ("/wayland/layer-shell/stacking-layers",
+                   layer_shell_stacking_layers);
+  g_test_add_func ("/wayland/layer-shell/stacking-set-layer",
+                   layer_shell_stacking_set_layer);
   g_test_add_func ("/wayland/layer-shell/output-explicit",
                    layer_shell_output_explicit);
   g_test_add_func ("/wayland/layer-shell/output-default",

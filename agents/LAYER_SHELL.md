@@ -678,6 +678,8 @@ Exit criteria:
 
 ### Phase 6 — Stacking and shell-window behavior
 
+Status: implemented, tested (`stacking-layers`, `stacking-set-layer`). Core gained `meta_window_set_stack_layer_override()` (exported for tests/plugin). Mapping: background=`META_LAYER_DESKTOP`, bottom=`META_LAYER_BOTTOM`, top=`META_LAYER_TOP`, overlay=`META_LAYER_TOP + 1` (above top and above fullscreen windows). The override is static, so `top` also stays above fullscreen windows (unlike wlroots/sway, where only overlay does); revisit if that matters. Windows are typed DOCK/DESKTOP, which already makes them undecorated, sticky, skipped by taskbar/pager and neither movable nor resizable; tests assert these. `set_layer` on a mapped surface restacks on commit. Not verified: that the shell's Alt-Tab itself hides them (relies on skip_taskbar); focus policy is Phase 7.
+
 Goal: layer-shell surfaces are not normal app windows and stack correctly.
 
 Tasks:

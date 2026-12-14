@@ -1121,6 +1121,45 @@ test_geometry_exclusive_any_layer (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/* Each layer gets a surface of its own size, so the windows can be told apart. */
+static int
+test_stacking_layers (WaylandDisplay *display)
+{
+  const SurfaceSpec specs[] = {
+    { ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, 0, 10, 10, 0, { 0, 0, 0, 0 } },
+    { ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, 0, 20, 20, 0, { 0, 0, 0, 0 } },
+    { ZWLR_LAYER_SHELL_V1_LAYER_TOP, 0, 30, 30, 0, { 0, 0, 0, 0 } },
+    { ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 40, 40, 0, { 0, 0, 0, 0 } },
+  };
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (specs); i++)
+    map_surface (display, &specs[i]);
+
+  check_in_with_compositor (display, 0);
+
+  return EXIT_SUCCESS;
+}
+
+/* Changing the layer of a mapped surface restacks it on commit. */
+static int
+test_stacking_set_layer (WaylandDisplay *display)
+{
+  const SurfaceSpec spec =
+    { ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, 0, 20, 20, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+
+  check_in_with_compositor (display, 0);
+
+  zwlr_layer_surface_v1_set_layer (client->layer_surface,
+                                   ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
+  wl_surface_commit (client->surface);
+  assert_no_error (client);
+  check_in_with_compositor (display, 1);
+
+  return EXIT_SUCCESS;
+}
+
 /*
  * A surface mapped before a panel is reconfigured when the panel appears,
  * and again when the panel goes away (@destroy: by destroying it, otherwise
@@ -1203,6 +1242,8 @@ static const struct
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },
   { "geometry-exclusive-top", test_geometry_exclusive_top },
+  { "stacking-layers", test_stacking_layers },
+  { "stacking-set-layer", test_stacking_set_layer },
   { "geometry-exclusive-right", test_geometry_exclusive_right },
   { "geometry-exclusive-multiple", test_geometry_exclusive_multiple },
   { "geometry-zone-minus-one", test_geometry_zone_minus_one },

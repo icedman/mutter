@@ -304,6 +304,10 @@ struct _MetaWindow
   /* Note: can be NULL */
   GSList *struts;
 
+  /* Set by shells that place windows in a layer of their own choosing */
+  gboolean has_stack_layer_override;
+  MetaStackLayer stack_layer_override;
+
   /* Number of UnmapNotify that are caused by us, if
    * we get UnmapNotify with none pending then the client
    * is withdrawing the window.
@@ -725,6 +729,11 @@ void meta_window_get_tile_area                  (MetaWindow    *window,
 void meta_window_free_delete_dialog (MetaWindow *window);
 
 MetaStackLayer meta_window_get_default_layer (MetaWindow *window);
+
+META_EXPORT_TEST
+void meta_window_set_stack_layer_override (MetaWindow     *window,
+                                           gboolean        enabled,
+                                           MetaStackLayer  layer);
 void meta_window_update_layer (MetaWindow *window);
 
 void meta_window_recalc_features    (MetaWindow *window);

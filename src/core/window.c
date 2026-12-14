@@ -6456,7 +6456,9 @@ meta_window_begin_grab_op (MetaWindow       *window,
 MetaStackLayer
 meta_window_get_default_layer (MetaWindow *window)
 {
-  if (window->wm_state_below)
+  if (window->has_stack_layer_override)
+    return window->stack_layer_override;
+  else if (window->wm_state_below)
     return META_LAYER_BOTTOM;
   else if (window->wm_state_above && !meta_window_is_maximized (window))
     return META_LAYER_TOP;
@@ -6471,6 +6473,29 @@ meta_window_get_default_layer (MetaWindow *window)
     }
   else
     return META_LAYER_NORMAL;
+}
+
+/**
+ * meta_window_set_stack_layer_override:
+ * @window: a #MetaWindow
+ * @enabled: whether to override the stacking layer
+ * @layer: the layer to use if @enabled
+ *
+ * Lets a shell choose the stacking layer of a window, regardless of its
+ * type and state, and restacks it.
+ */
+void
+meta_window_set_stack_layer_override (MetaWindow     *window,
+                                      gboolean        enabled,
+                                      MetaStackLayer  layer)
+{
+  if (window->has_stack_layer_override == enabled &&
+      (!enabled || window->stack_layer_override == layer))
+    return;
+
+  window->has_stack_layer_override = enabled;
+  window->stack_layer_override = layer;
+  meta_window_update_layer (window);
 }
 
 void

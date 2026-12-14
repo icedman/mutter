@@ -557,10 +557,32 @@ update_window_type (LayerSurface *layer_surface)
   if (!layer_surface->window)
     return;
 
+  MetaStackLayer stack_layer;
+
+  switch (layer_surface->current.layer)
+    {
+    case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+      stack_layer = META_LAYER_DESKTOP;
+      break;
+    case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+      stack_layer = META_LAYER_BOTTOM;
+      break;
+    case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+      stack_layer = META_LAYER_TOP;
+      break;
+    case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+    default:
+      /* Above everything shell-owned, including fullscreen windows */
+      stack_layer = META_LAYER_TOP + 1;
+      break;
+    }
+
   meta_window_set_type (layer_surface->window,
                         layer_surface->current.layer ==
                         ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND ?
                         META_WINDOW_DESKTOP : META_WINDOW_DOCK);
+  meta_window_set_stack_layer_override (layer_surface->window, TRUE,
+                                        stack_layer);
 }
 
 /* Reserve (or release) the work area space for normal windows. */
