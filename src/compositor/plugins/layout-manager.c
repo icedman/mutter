@@ -105,6 +105,7 @@ struct _MetaLayoutManager
   double min_ratio;
   LayoutWorkspaceAxis ws_axis;
   gboolean spill_skip_empty;
+  int step;                  /* px for floating nudge / resize */
   int new_split;             /* -1 auto, else LayoutOrientation */
 
   GPtrArray *monitors;       /* LMonitor* */
@@ -1364,10 +1365,13 @@ meta_layout_manager_set_option (MetaLayoutManager *self,
       else
         return FALSE;
     }
-  else if ((g_str_equal (name, "gap") || g_str_equal (name, "outer_gap")) &&
+  else if ((g_str_equal (name, "gap") || g_str_equal (name, "outer_gap") ||
+            g_str_equal (name, "step")) &&
            g_ascii_string_to_signed (value, 10, 0, 200, &n, NULL))
     {
-      if (g_str_equal (name, "gap"))
+      if (g_str_equal (name, "step"))
+        self->step = MAX (n, 1);
+      else if (g_str_equal (name, "gap"))
         self->gap = n;
       else
         self->outer_gap = n;
@@ -1492,6 +1496,143 @@ meta_layout_manager_move_window_to_monitor (MetaLayoutManager *self,
   else
     focus_workspace_window (self, get_monitor (self, from));
 
+  return TRUE;
+}
+
+
+/* --- tiling operations ------------------------------------------------- */
+
+/* The focused window, if it sits in a tiling workspace's tree. */
+static LWin *
+focused_tiled (MetaLayoutManager *self,
+               LWorkspace       **ws_out)
+{
+  LWin *lw = focused_lwin (self);
+  LWorkspace *ws;
+
+  if (!lw || !lwin_tiled (self, lw))
+    return NULL;
+
+  ws = lwin_workspace (self, lw);
+  ws_prepare_tree (self, lw->monitor, ws);
+  *ws_out = ws;
+  return lw;
+}
+
+gboolean
+meta_layout_manager_swap (MetaLayoutManager *self,
+                          int                dir)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  LWin *other;
+
+  if (!lw)
+    return FALSE;
+
+  other = layout_tree_neighbor (ws->tree, lw, dir);
+  if (!other || !layout_tree_swap (ws->tree, lw, other))
+    return FALSE;
+
+  arrange_workspace (self, lw->monitor, lw->workspace);
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_move (MetaLayoutManager *self,
+                          int                dir)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (lw)
+    {
+      LMonitor *mon = get_monitor (self, lw->monitor);
+      LWin *other = layout_tree_neighbor (ws->tree, lw, dir);
+      int target;
+
+      if (other)
+        return meta_layout_manager_swap (self, dir);
+
+      /* Past the edge: onto the neighbouring workspace. */
+      return layout_focus_spill_target (dir, self->ws_axis, lw->workspace,
+                                        mon->workspaces->len, self->wrap, FALSE,
+                                        NULL, &target) &&
+             meta_layout_manager_move_window_to_workspace (self, target, TRUE);
+    }
+
+  /* Floating: nudge. */
+  lw = focused_lwin (self);
+  if (lw)
+    {
+      MtkRectangle r;
+
+      meta_window_get_frame_rect (lw->window, &r);
+      switch (dir)
+        {
+        case LAYOUT_DIR_LEFT:  r.x -= self->step; break;
+        case LAYOUT_DIR_RIGHT: r.x += self->step; break;
+        case LAYOUT_DIR_UP:    r.y -= self->step; break;
+        default:               r.y += self->step; break;
+        }
+      meta_window_move_frame (lw->window, TRUE, r.x, r.y);
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
+gboolean
+meta_layout_manager_resize (MetaLayoutManager *self,
+                            int                dir,
+                            int                pixels)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (pixels == 0)
+    pixels = self->step;
+
+  if (lw)
+    {
+      if (!layout_tree_resize (ws->tree, lw, dir, pixels))
+        return FALSE;
+      arrange_workspace (self, lw->monitor, lw->workspace);
+      return TRUE;
+    }
+
+  lw = focused_lwin (self);
+  if (lw && meta_window_allows_resize (lw->window))
+    {
+      MtkRectangle r;
+
+      meta_window_get_frame_rect (lw->window, &r);
+      switch (dir)
+        {
+        case LAYOUT_DIR_LEFT:  r.x -= pixels; r.width += pixels; break;
+        case LAYOUT_DIR_RIGHT: r.width += pixels; break;
+        case LAYOUT_DIR_UP:    r.y -= pixels; r.height += pixels; break;
+        default:               r.height += pixels; break;
+        }
+      if (r.width < 50 || r.height < 50)
+        return FALSE;
+      meta_window_move_resize_frame (lw->window, TRUE, r.x, r.y, r.width, r.height);
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
+gboolean
+meta_layout_manager_toggle_orientation (MetaLayoutManager *self)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (!lw || !layout_tree_toggle_orientation (ws->tree, lw))
+    return FALSE;
+
+  arrange_workspace (self, lw->monitor, lw->workspace);
   return TRUE;
 }
 
@@ -1667,6 +1808,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
   self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
   self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
+  self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
   {
     const char *split = json_object_get_string_member_with_default (cfg, "new_split", "auto");

@@ -110,6 +110,16 @@ gboolean meta_layout_manager_move_window_to_monitor (MetaLayoutManager *manager,
                                                      const char        *spec,
                                                      gboolean           follow);
 
+/* Tree operations on the focused window (dir is a LayoutDirection).
+ * swap: with the neighbour, stays on the workspace (tiling only).
+ * move: tiling swaps with the neighbour or, at the edge, moves to the
+ *       adjacent workspace; floating nudges by `step`.
+ * resize: moves the edge in @dir outwards by @pixels (0 = `step`). */
+gboolean meta_layout_manager_swap               (MetaLayoutManager *manager, int dir);
+gboolean meta_layout_manager_move               (MetaLayoutManager *manager, int dir);
+gboolean meta_layout_manager_resize             (MetaLayoutManager *manager, int dir, int pixels);
+gboolean meta_layout_manager_toggle_orientation (MetaLayoutManager *manager);
+
 MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
                                              int                monitor,
                                              int                workspace);

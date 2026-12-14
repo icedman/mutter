@@ -381,6 +381,30 @@ MONITOR_COMMANDS (down, "down")
 MONITOR_COMMANDS (next, "next")
 MONITOR_COMMANDS (previous, "previous")
 
+#define DIR_COMMANDS(Name, D) \
+  static gboolean cmd_swap_##Name (MetaPlugin *p, char **a) \
+  { MetaLayoutManager *l = meta_layout_manager_get (); return l && meta_layout_manager_swap (l, D); } \
+  static gboolean cmd_move_##Name (MetaPlugin *p, char **a) \
+  { MetaLayoutManager *l = meta_layout_manager_get (); return l && meta_layout_manager_move (l, D); } \
+  static gboolean cmd_resize_##Name (MetaPlugin *p, char **a) \
+  { \
+    MetaLayoutManager *l = meta_layout_manager_get (); \
+    return l && meta_layout_manager_resize (l, D, a[1] ? atoi (a[1]) : 0); \
+  }
+
+DIR_COMMANDS (left, LAYOUT_DIR_LEFT)
+DIR_COMMANDS (right, LAYOUT_DIR_RIGHT)
+DIR_COMMANDS (top, LAYOUT_DIR_UP)
+DIR_COMMANDS (bottom, LAYOUT_DIR_DOWN)
+
+static gboolean
+cmd_toggle_orientation (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  return l && meta_layout_manager_toggle_orientation (l);
+}
+
 static const Command commands[] = {
   { "exec", cmd_exec },
   { "focusWindowLeft", cmd_focus_left },
@@ -397,6 +421,19 @@ static const Command commands[] = {
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
   { "layoutSet", cmd_layout_set },
+  { "swapWindowLeft", cmd_swap_left },
+  { "moveWindowLeft", cmd_move_left },
+  { "resizeWindowLeft", cmd_resize_left },
+  { "swapWindowRight", cmd_swap_right },
+  { "moveWindowRight", cmd_move_right },
+  { "resizeWindowRight", cmd_resize_right },
+  { "swapWindowTop", cmd_swap_top },
+  { "moveWindowTop", cmd_move_top },
+  { "resizeWindowTop", cmd_resize_top },
+  { "swapWindowBottom", cmd_swap_bottom },
+  { "moveWindowBottom", cmd_move_bottom },
+  { "resizeWindowBottom", cmd_resize_bottom },
+  { "toggleOrientation", cmd_toggle_orientation },
   { "focusMonitorLeft", cmd_focus_monitor_left },
   { "moveWindowToMonitorLeft", cmd_move_to_monitor_left },
   { "focusMonitorRight", cmd_focus_monitor_right },
