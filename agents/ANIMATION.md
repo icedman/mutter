@@ -1,6 +1,6 @@
 # ANIMATION — simple animations for the layout system
 
-Status: design; phases 1 (helper + config), 2 (geometry FLIP), 3 (map/destroy), 4 (gesture polish), 5 (jump/spill slides) implemented. Builds on `agents/LAYOUT.md`.
+Status: all five phases implemented (see §7 for the order, §9–§11 for what was built). §1 is the historical Mutterland analysis; §4–§6 are the original design, with deviations noted in §9–§11. Builds on `agents/LAYOUT.md`.
 Goal: small, predictable animations for window move / split / resize /
 maximize / map / destroy, plus the gesture-driven workspace switch.
 Animations must never be required for correctness: layout state is always
@@ -76,12 +76,12 @@ updated first, animation is a cosmetic overlay and can be skipped
   origin with no workspace change. `workspace_step` uses the slide for ±1
   unless animations are disabled.
 * `gestures.c`: 4-finger horizontal swipe → `grab_*`; threshold
-  `max(100, 10% width)`, `travel = |fx| + 5*|last dx|`.
-* `default.c`: map / destroy / minimize / size_change hooks (not
-  layout-aware), 250 ms size-changed snapshot effect, tile preview.
+  `max(100, 10% width)` (commit rule since phase 4: see §9).
+* `default.c`: map / destroy / minimize / size_change hooks, 250 ms
+  size-changed snapshot effect, tile preview. Map/destroy were tidied in
+  phase 3 (§11); the snapshot effect is still there for maximize/fullscreen.
 
-So the workspace-gesture requirement is mostly designed-in; remaining gaps
-are listed in §5.
+(State before phases 1–5; the gaps found here are what §9–§10 closed.)
 
 ## 3. Principles
 
@@ -193,16 +193,19 @@ Details / rules:
 * Thresholds from config: `gestures.threshold` (px, default 100),
   `gestures.threshold_percent` (default 10).
 
-## 6. Config (proposed)
+## 6. Config
 
 ```json
 "animations": {
   "enabled": true,
   "duration": 200,
-  "map": true, "destroy": true, "geometry": true,
   "workspace_min": 100, "workspace_max": 350
 }
 ```
+`duration` is the geometry (FLIP) time; map/destroy are fixed at 150 ms and
+there are no per-effect switches (the originally proposed `map`, `destroy`,
+`geometry` booleans were not implemented). Gesture options live under
+`gestures` (`fingers`, `threshold`, `threshold_percent`, `flick_velocity`).
 Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.
 
 ## 7. Implementation order
@@ -263,3 +266,23 @@ Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.
 * Falls back to the instant switch when animations are off, with commands
   arriving mid-slide (the running one is finished first), or when the target
   is the active workspace.
+
+## 11. Phases 1–3 as implemented, and status
+
+* **Phase 1** `layout-anim.{c,h}`: `layout_anim_actor_to()` (implicit
+  animation from the current value, GWeakRef-safe done callback, synchronous
+  completion when disabled), `layout_anim_configure()`, enabled/duration/slide
+  clamp getters. The slide uses it.
+* **Phase 2** `lwin_apply_rect()` (FLIP): the real frame jumps, the actor is
+  offset/scaled to its previous visual rect and eased to identity (pivot
+  0,0, OUT_QUAD, `animations.duration`). Starts from the live transform when
+  interrupted. Skipped for: a window's first placement (`LWin.placed`),
+  hidden workspaces, workspace switches, held-key `resizeWindow*`, an active
+  Mutter grab op, a running slide, and while a map/destroy effect runs.
+* **Phase 3** map/destroy in `default.c`: 150 ms, 0.9 scale about the centre
+  (destroy re-sets the pivot because FLIP leaves it at 0,0), leak of the
+  destroy callback data fixed, switch via `layout_anim_enabled()`.
+* **Status / known gaps**: nothing was verified on screen or with a real
+  touchpad (headless scripts check end states only); Xwayland untested; the
+  `size_change` snapshot effect can overlap FLIP when the arrange step
+  unmaximizes a window; no animation for minimize changes by design.
