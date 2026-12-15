@@ -1119,6 +1119,7 @@ slide_run (MetaLayoutManager *self,
 
 static gboolean
 grab_begin_internal (MetaLayoutManager *self,
+                     int                want_monitor,
                      int                jump_target,
                      int                jump_dir)
 {
@@ -1151,7 +1152,7 @@ grab_begin_internal (MetaLayoutManager *self,
       carry = live;
     }
 
-  monitor = focused_monitor (self);
+  monitor = want_monitor >= 0 ? want_monitor : focused_monitor (self);
   mon = get_monitor (self, monitor);
   if (!mon)
     return FALSE;
@@ -1228,7 +1229,13 @@ grab_begin_internal (MetaLayoutManager *self,
 gboolean
 meta_layout_manager_grab_begin (MetaLayoutManager *self)
 {
-  return grab_begin_internal (self, -1, 0);
+  /* A swipe acts on the monitor the pointer is on, not on where keyboard
+   * focus happens to be: with an empty workspace there, Mutter focuses a
+   * window of another monitor, which must not be the one that slides. */
+  int monitor = CLAMP (meta_display_get_current_monitor (self->display),
+                       0, (int) self->monitors->len - 1);
+
+  return grab_begin_internal (self, monitor, -1, 0);
 }
 
 /* Animated slide to @target (any workspace of the focused monitor) on the
@@ -1239,7 +1246,7 @@ slide_to (MetaLayoutManager *self,
           int                direction)
 {
   if (!layout_anim_enabled () || direction == 0 ||
-      !grab_begin_internal (self, target, direction))
+      !grab_begin_internal (self, focused_monitor (self), target, direction))
     return FALSE;
 
   self->grab.force_dir = direction;
@@ -1325,7 +1332,7 @@ meta_layout_manager_workspace_step (MetaLayoutManager *self,
     }
 
   if ((step == 1 || step == -1) && layout_anim_enabled () &&
-      meta_layout_manager_grab_begin (self))
+      grab_begin_internal (self, monitor, -1, 0))
     {
       meta_layout_manager_grab_end (self, step, 0);
       return TRUE;
