@@ -1061,6 +1061,8 @@ wayland_protocols = [
   ['commit-timing', 'staging', 1, ],
   ['cursor-shape', 'staging', 1, ],
   ['drm-lease', 'staging', 1, ],
+  ['ext-foreign-toplevel-list', 'staging', 1, ],
+  ['ext-workspace', 'staging', 1, ],
   ['fractional-scale', 'staging', 1, ],
   ['fifo', 'staging', 1, ],
   ['gtk-shell', 'private', ],

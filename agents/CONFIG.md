@@ -133,13 +133,14 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
 
 ## ipc
-Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus` and `socket` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
+Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
 
 | key | type | default | notes |
 |---|---|---|---|
 | `dbus` | bool | `true` | own `org.mutterland.Compositor` on the session bus |
 | `socket` | bool | `false` | newline-delimited JSON on `$XDG_RUNTIME_DIR/mutterland-$WAYLAND_DISPLAY.sock` (mode 0600, same uid only); exported to launched clients as `MUTTERLAND_SOCKET` |
 | `allow_exec` | bool | `false` | permit the `exec` command via `Dispatch`; other commands are always allowed |
+| `wayland` | bool | `false` | publish `ext-foreign-toplevel-list-v1` and `ext-workspace-v1` to **all** Wayland clients (stock bars/pagers). Exposes window titles and app ids to every client, hence off by default; works with `dbus` and `socket` both off. Read at startup only |
 
 Any process on the session bus (or, with `socket`, any process of the same user) can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.
 

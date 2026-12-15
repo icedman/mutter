@@ -17,6 +17,7 @@
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/ipc-dbus.h"
 #include "compositor/plugins/ipc-socket.h"
+#include "compositor/plugins/ipc-wayland.h"
 #include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/plugin-config.h"
 #include "compositor/plugins/plugin-events.h"
@@ -75,6 +76,9 @@ struct _MetaIpc
 
   MetaIpcDbus *dbus;
   MetaIpcSocket *socket;
+  MetaIpcToplevelList *toplevels;
+  MetaIpcWorkspaces *workspaces;
+  gboolean want_wayland;
 };
 
 /* --- window predicates and lookup -------------------------------------- */
@@ -1183,6 +1187,7 @@ read_config (MetaIpc  *self,
   *want_dbus = TRUE;
   *want_socket = FALSE;
   self->allow_exec = FALSE;
+  self->want_wayland = FALSE;
 
   if (root && JSON_NODE_HOLDS_OBJECT (root) &&
       json_object_has_member (json_node_get_object (root), "ipc"))
@@ -1201,6 +1206,7 @@ read_config (MetaIpc  *self,
   *want_dbus = json_object_get_boolean_member_with_default (cfg, "dbus", TRUE);
   *want_socket = json_object_get_boolean_member_with_default (cfg, "socket", FALSE);
   self->allow_exec = json_object_get_boolean_member_with_default (cfg, "allow_exec", FALSE);
+  self->want_wayland = json_object_get_boolean_member_with_default (cfg, "wayland", FALSE);
   return TRUE;
 }
 
@@ -1216,7 +1222,7 @@ meta_ipc_new (MetaPlugin *plugin)
   self = g_new0 (MetaIpc, 1);
   read_config (self, &want_dbus, &want_socket);
 
-  if (!want_dbus && !want_socket)
+  if (!want_dbus && !want_socket && !self->want_wayland)
     {
       g_free (self);
       return NULL;
@@ -1260,10 +1266,19 @@ meta_ipc_new (MetaPlugin *plugin)
   if (want_socket)
     self->socket = meta_ipc_socket_new (self);
 
+  if (self->want_wayland)
+    {
+      self->toplevels = meta_ipc_toplevel_list_new (self);
+      self->workspaces = meta_ipc_workspaces_new (self);
+    }
+
   want_socket = self->socket != NULL;
-  g_message ("IPC: enabled (%s%s%s%s)", want_dbus ? "D-Bus" : "",
+  g_message ("IPC: enabled (%s%s%s%s%s)", want_dbus ? "D-Bus" : "",
              want_dbus && want_socket ? ", " : "", want_socket ? "socket" : "",
-             self->allow_exec ? ", exec allowed" : "");
+             (want_dbus || want_socket) && self->toplevels ? ", " : "",
+             self->toplevels ? "Wayland" : "");
+  if (self->allow_exec)
+    g_message ("IPC: exec allowed");
   return self;
 }
 
@@ -1275,6 +1290,8 @@ meta_ipc_free (MetaIpc *self)
   if (!self)
     return;
 
+  g_clear_pointer (&self->workspaces, meta_ipc_workspaces_free);
+  g_clear_pointer (&self->toplevels, meta_ipc_toplevel_list_free);
   g_clear_pointer (&self->socket, meta_ipc_socket_free);
   g_clear_pointer (&self->dbus, meta_ipc_dbus_free);
 

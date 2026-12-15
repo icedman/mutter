@@ -337,3 +337,41 @@ Checked by hand (not part of `test-ipc.sh`): default path naming, `{"dbus":false
 ---
 
 Sources consulted: niri IPC docs and `niri-ipc` crate (`Event` enum) — <https://niri-wm.github.io/niri/IPC.html>, <https://docs.rs/niri-ipc/latest/niri_ipc/enum.Event.html>; COSMIC protocols (`cosmic-toplevel-info/management`) — <https://wayland.app/protocols/cosmic-toplevel-info-unstable-v1>, <https://wayland.app/protocols/cosmic-toplevel-management-unstable-v1>, <https://deepwiki.com/pop-os/cosmic-comp/7-wayland-integration>; <https://wayland.app/protocols/ext-workspace-v1>, <https://wayland.app/protocols/ext-foreign-toplevel-list-v1>, <https://wayland.app/protocols/wlr-foreign-toplevel-management-unstable-v1>, <https://gitlab.freedesktop.org/wayland/wayland-protocols/-/issues/193>; GNOME `org.gnome.Shell.Introspect` / `org.gnome.Mutter.DisplayConfig` XML at sources.debian.org. Findings come from search summaries, not a full read of each spec.
+
+## 13. Phase 4 as built (Wayland protocol bridge)
+
+Config: `ipc.wayland` (default **false**; startup only). Publishing the window
+list to every Wayland client exposes titles and app ids, so it is opt-in. The
+IPC core is created when only `wayland` is on.
+
+Both adapters consume the core like any other transport: a baseline from
+`GetState`, then `meta_ipc_add_listener` events. Sources:
+`ipc-wayland-toplevel.c`, `ipc-wayland-workspace.c`, API in `ipc-wayland.h`.
+
+- **ext-foreign-toplevel-list-v1** (v1). One handle per (list, window);
+  `identifier` is `mutterland-<window id>`; `title`/`app_id` changes send both
+  plus `done`; `WindowClosed` sends `closed`; `stop` sends `finished`.
+  No control requests exist in this protocol; use D-Bus/socket for that.
+- **ext-workspace-v1** (v1). One group per output (layout off: one group for
+  everything); workspace `id` is `"<output>/<index>"`, `name` is the index,
+  `coordinates` is `[index-1]`, `state` has `active`, capability is `activate`
+  only. `activate` is queued and applied on `commit` through the core's
+  `SwitchWorkspace`; `deactivate`, `assign`, `remove`, `create_workspace` are
+  ignored. Groups get `output_enter` for the client's `wl_output`s and are
+  re-synced on `OutputsChanged`.
+- **Limitations:** a `wl_output` bound after the manager is not announced to
+  the group until the next workspace/output event; changing `ipc.wayland`
+  needs a restart.
+- **`done` is atomic.** A switch is two core events (old off, new on); the
+  adapter applies them to its model and sends one update per idle, so a
+  client never renders zero or two active workspaces on an output.
+- **Layout off:** `activate` works (Mutter workspaces, one group). With
+  animations disabled it hits the stock `default.c` `actor_animate` CRITICAL,
+  so the nolayout test keeps animations on.
+- **Untested:** the bridges' `_free()` paths. Mutter does not dispose the
+  plugin on SIGTERM, so the shutdown check only proves a clean exit.
+- **Tests:** `agents/test-ipc-wayland.sh [layout|nolayout]` builds
+  `agents/tools/ipc-wayland-client.c` and checks initial state, live
+  open/rename/close, activate, `done` atomicity, a killed client and shutdown
+  with a connected client. It re-execs itself under a private
+  `dbus-run-session`, never the caller's bus.
