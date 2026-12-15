@@ -16,10 +16,16 @@
 
 typedef struct _MetaIpcToplevelList MetaIpcToplevelList;
 typedef struct _MetaIpcWorkspaces MetaIpcWorkspaces;
+typedef struct _MetaIpcWlrToplevels MetaIpcWlrToplevels;
 
 /* ext-foreign-toplevel-list-v1: window list (title, app_id), no control. */
 MetaIpcToplevelList * meta_ipc_toplevel_list_new  (MetaIpc *ipc);
 void                  meta_ipc_toplevel_list_free (MetaIpcToplevelList *list);
+
+/* wlr-foreign-toplevel-management-v1: taskbars; activate, close, minimize,
+ * maximize, fullscreen. */
+MetaIpcWlrToplevels * meta_ipc_wlr_toplevels_new  (MetaIpc *ipc);
+void                  meta_ipc_wlr_toplevels_free (MetaIpcWlrToplevels *toplevels);
 
 /* ext-workspace-v1: one group per output, workspaces with activate. */
 MetaIpcWorkspaces * meta_ipc_workspaces_new  (MetaIpc *ipc);

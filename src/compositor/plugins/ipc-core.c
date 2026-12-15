@@ -78,6 +78,7 @@ struct _MetaIpc
   MetaIpcSocket *socket;
   MetaIpcToplevelList *toplevels;
   MetaIpcWorkspaces *workspaces;
+  MetaIpcWlrToplevels *wlr_toplevels;
   gboolean want_wayland;
   gboolean import_env;
 };
@@ -1273,6 +1274,7 @@ meta_ipc_new (MetaPlugin *plugin)
     {
       self->toplevels = meta_ipc_toplevel_list_new (self);
       self->workspaces = meta_ipc_workspaces_new (self);
+      self->wlr_toplevels = meta_ipc_wlr_toplevels_new (self);
     }
 
   want_socket = self->socket != NULL;
@@ -1293,6 +1295,7 @@ meta_ipc_free (MetaIpc *self)
   if (!self)
     return;
 
+  g_clear_pointer (&self->wlr_toplevels, meta_ipc_wlr_toplevels_free);
   g_clear_pointer (&self->workspaces, meta_ipc_workspaces_free);
   g_clear_pointer (&self->toplevels, meta_ipc_toplevel_list_free);
   g_clear_pointer (&self->socket, meta_ipc_socket_free);

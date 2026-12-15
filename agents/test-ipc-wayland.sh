@@ -21,6 +21,7 @@ CLIENT="$T/client"
 
 cc -Wall -I"$S" -o "$CLIENT" agents/tools/ipc-wayland-client.c \
   "$S/ext-foreign-toplevel-list-v1-protocol.c" "$S/ext-workspace-v1-protocol.c" \
+  "$S/wlr-foreign-toplevel-management-unstable-v1-protocol.c" \
   $(pkg-config --cflags --libs wayland-client) || { echo "client build failed"; exit 1; }
 
 mkdir -p "$T/cfg/mutterland"
@@ -86,6 +87,38 @@ has "$T/live" 'title="C3"' "new window announced"
 has "$T/live" 'title="RENAMED"' "title change announced"
 has "$T/live" '^toplevel-closed ' "closed window announced"
 
+# wlr-foreign-toplevel-management: state and requests (taskbars)
+"$CLIENT" -t 1 > "$T/wlr0" 2>&1
+has "$T/wlr0" '^wlr title="C2" app_id="foot" outputs=1' "wlr: window listed with its output"
+has "$T/wlr0" '^wlr title="RENAMED".*' "wlr: C3 listed"
+hasnt "$T/wlr0" 'state: .*minimized' "wlr: nothing minimized initially"
+# exactly one activated
+[ "$(grep '^wlr title' "$T/wlr0" | tail -n 2 | grep -c activated)" -le 1 ] && ok "wlr: at most one activated" || bad "wlr: several activated"
+"$CLIENT" -t 3 -w minimize:C2 > "$T/wlr1" 2>&1
+echo "-- wlr minimize"; cat "$T/wlr1"
+has "$T/wlr1" '^wlr title="C2".*minimized' "wlr: minimize request reflected in state"
+"$CLIENT" -t 3 -w unminimize:C2 > "$T/wlr2" 2>&1
+has "$T/wlr2" '^wlr title="C2".*minimized' "wlr: (state before unminimize)"
+"$CLIENT" -t 2 > "$T/wlr3" 2>&1
+hasnt "$T/wlr3" '^wlr title="C2".*minimized' "wlr: unminimize request reflected"
+"$CLIENT" -t 3 -w maximize:C2 > "$T/wlr4" 2>&1
+has "$T/wlr4" '^wlr title="C2".*maximized' "wlr: maximize request reflected"
+"$CLIENT" -t 3 -w unmaximize:C2 > "$T/wlr4b" 2>&1
+"$CLIENT" -t 2 > "$T/wlr4c" 2>&1
+hasnt "$T/wlr4c" '^wlr title="C2".*maximized' "wlr: unmaximize request reflected"
+"$CLIENT" -t 3 -w fullscreen:C2 > "$T/wlr4d" 2>&1
+"$CLIENT" -t 2 > "$T/wlr4e" 2>&1
+has "$T/wlr4e" '^wlr title="C2".*fullscreen' "wlr: fullscreen request reflected"
+"$CLIENT" -t 3 -w unfullscreen:C2 > "$T/wlr4f" 2>&1
+"$CLIENT" -t 2 > "$T/wlr4g" 2>&1
+hasnt "$T/wlr4g" '^wlr title="C2".*fullscreen' "wlr: unfullscreen request reflected"
+"$CLIENT" -t 3 -w activate:RENAMED > "$T/wlr5" 2>&1
+echo "-- wlr activate"; cat "$T/wlr5"
+has "$T/wlr5" '^wlr title="RENAMED".*activated' "wlr: activate focuses the window"
+"$CLIENT" -t 3 -w close:RENAMED > "$T/wlr6" 2>&1
+has "$T/wlr6" '^wlr-closed title="RENAMED"' "wlr: close request closes the window"
+
+# (after the wlr checks: switching workspaces hides this workspace's windows)
 if [ "$MODE" = layout ]; then
   "$CLIENT" -t 2 -a 1/2 > "$T/act" 2>&1
   echo "-- activate"; cat "$T/act"
@@ -103,6 +136,15 @@ else
   has "$T/act" '^workspace /2 active=1' "activate works with layout off"
 fi
 
+if [ "$MODE" = layout ]; then
+  # taskbar click on a window living on an inactive virtual workspace
+  "$CLIENT" -t 3 -w activate:C2 > "$T/hidden" 2>&1
+  echo "-- activate a window on a hidden workspace"; cat "$T/hidden"
+  has "$T/hidden" '^workspace-done active: .*1/1' "activating a hidden window switches to its workspace"
+  has "$T/hidden" '^wlr title="C2".*activated' "hidden window is activated"
+  "$CLIENT" -t 2 > "$T/hidden2" 2>&1
+  hasnt "$T/hidden2" '^wlr title="C2".*minimized' "hidden window not left minimized"
+fi
 # a client that vanishes must not hurt the compositor
 "$CLIENT" -t 30 >/dev/null 2>&1 & K=$!
 sleep 1; kill -9 $K 2>/dev/null; wait $K 2>/dev/null

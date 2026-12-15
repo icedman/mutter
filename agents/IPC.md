@@ -352,6 +352,17 @@ Both adapters consume the core like any other transport: a baseline from
   `identifier` is `mutterland-<window id>`; `title`/`app_id` changes send both
   plus `done`; `WindowClosed` sends `closed`; `stop` sends `finished`.
   No control requests exist in this protocol; use D-Bus/socket for that.
+- **wlr-foreign-toplevel-management-unstable-v1** (v3, XML copied from
+  wlroots into `src/wayland/protocol/`, private like layer-shell). What
+  `wlr/taskbar` in waybar and most docks use. `title`, `app_id`, `output_enter`
+  (the client's `wl_output` of the window's monitor, re-synced on
+  `OutputsChanged`), `state` (maximized, minimized, activated, fullscreen),
+  `done`, `closed`. Requests: `activate` and `close` go through the core's
+  `FocusWindow`/`CloseWindow`; `set/unset_minimized|maximized|fullscreen` call
+  Mutter directly, like the keybinding commands. `set_rectangle` is accepted
+  and ignored. Exactly one window is activated at a time. In layout mode,
+  minimizing a window on an *inactive* virtual workspace is not seen as a user
+  minimize (the layout already hides it by minimizing).
 - **ext-workspace-v1** (v1). One group per output (layout off: one group for
   everything); workspace `id` is `"<output>/<index>"`, `name` is the index,
   `coordinates` is `[index-1]`, `state` has `active`, capability is `activate`

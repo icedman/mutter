@@ -4,9 +4,12 @@
  * Binds ext-foreign-toplevel-list-v1 and ext-workspace-v1, prints every
  * event as one line, and exits after SECONDS (default 5).
  *
- *   ipc-wayland-client [-t SECONDS] [-a OUTPUT/INDEX]
+ *   ipc-wayland-client [-t SECONDS] [-a OUTPUT/INDEX] [-w ACTION:TITLE]
  *
  * -a activates that workspace once, right after the initial state.
+ * -w runs a wlr-foreign-toplevel-management request on the window with that
+ *    title: minimize, unminimize, maximize, unmaximize, fullscreen,
+ *    unfullscreen, activate or close.
  * Built by agents/test-ipc.sh against the generated protocol sources.
  */
 #include <poll.h>
@@ -18,10 +21,18 @@
 
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-workspace-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 static struct ext_foreign_toplevel_list_v1 *list;
 static struct ext_workspace_manager_v1 *manager;
 static const char *activate_key;
+static const char *wlr_action;
+static struct zwlr_foreign_toplevel_manager_v1 *wlr;
+static struct wl_seat *seat;
+static struct wl_seat *seat;
+typedef struct { struct zwlr_foreign_toplevel_handle_v1 *h; char *title, *app_id; unsigned n_state; uint32_t state[4]; int outputs; } WT;
+static WT *wlr_all[64];
+static int n_wlr;
 static struct { char *key; struct ext_workspace_handle_v1 *ws; } ws_by_key[64];
 static int n_ws;
 
@@ -110,6 +121,8 @@ static const struct ext_workspace_manager_v1_listener m_listener = {
   m_group, m_workspace, m_done, m_finished,
 };
 
+static const struct zwlr_foreign_toplevel_manager_v1_listener wm_listener;
+
 static void registry_global (void *d, struct wl_registry *r, uint32_t name,
                              const char *iface, uint32_t version)
 {
@@ -123,10 +136,74 @@ static void registry_global (void *d, struct wl_registry *r, uint32_t name,
       manager = wl_registry_bind (r, name, &ext_workspace_manager_v1_interface, 1);
       ext_workspace_manager_v1_add_listener (manager, &m_listener, NULL);
     }
+  else if (!strcmp (iface, zwlr_foreign_toplevel_manager_v1_interface.name))
+    {
+      wlr = wl_registry_bind (r, name, &zwlr_foreign_toplevel_manager_v1_interface, 3);
+      zwlr_foreign_toplevel_manager_v1_add_listener (wlr, &wm_listener, NULL);
+    }
+  else if (!strcmp (iface, wl_seat_interface.name))
+    seat = wl_registry_bind (r, name, &wl_seat_interface, 1);
+  else if (!strcmp (iface, wl_seat_interface.name))
+    seat = wl_registry_bind (r, name, &wl_seat_interface, 1);
   else if (!strcmp (iface, wl_output_interface.name))
     wl_registry_bind (r, name, &wl_output_interface, 1);
 }
 static void registry_remove (void *d, struct wl_registry *r, uint32_t n) {}
+static void wt_title (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *s)
+{ WT *t = d; free (t->title); t->title = strdup (s); }
+static void wt_app_id (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *s)
+{ WT *t = d; free (t->app_id); t->app_id = strdup (s); }
+static void wt_out_enter (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o)
+{ WT *t = d; t->outputs++; }
+static void wt_out_leave (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o)
+{ WT *t = d; t->outputs--; }
+static void wt_state (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_array *a)
+{ WT *t = d; t->n_state = 0; uint32_t *p;
+  wl_array_for_each (p, a) if (t->n_state < 4) t->state[t->n_state++] = *p; }
+static void wt_done (void *d, struct zwlr_foreign_toplevel_handle_v1 *h)
+{ WT *t = d; unsigned i;
+  printf ("wlr title=\"%s\" app_id=\"%s\" outputs=%d state:", t->title ? t->title : "",
+          t->app_id ? t->app_id : "", t->outputs);
+  for (i = 0; i < t->n_state; i++)
+    printf (" %s", t->state[i] == 0 ? "maximized" : t->state[i] == 1 ? "minimized" :
+                   t->state[i] == 2 ? "activated" : "fullscreen");
+  printf ("\n"); fflush (stdout); }
+static void wt_closed (void *d, struct zwlr_foreign_toplevel_handle_v1 *h)
+{ WT *t = d; int i; printf ("wlr-closed title=\"%s\"\n", t->title ? t->title : ""); fflush (stdout);
+  for (i = 0; i < n_wlr; i++) if (wlr_all[i] == t) wlr_all[i] = NULL; }
+static void wt_parent (void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct zwlr_foreign_toplevel_handle_v1 *p) {}
+static const struct zwlr_foreign_toplevel_handle_v1_listener wt_listener = {
+  wt_title, wt_app_id, wt_out_enter, wt_out_leave, wt_state, wt_done, wt_closed, wt_parent,
+};
+static void wm_toplevel (void *d, struct zwlr_foreign_toplevel_manager_v1 *m, struct zwlr_foreign_toplevel_handle_v1 *h)
+{ WT *t = calloc (1, sizeof (WT)); t->h = h; if (n_wlr < 64) wlr_all[n_wlr++] = t;
+  zwlr_foreign_toplevel_handle_v1_add_listener (h, &wt_listener, t); }
+static void wm_finished (void *d, struct zwlr_foreign_toplevel_manager_v1 *m)
+{ printf ("wlr-finished\n"); fflush (stdout); }
+static const struct zwlr_foreign_toplevel_manager_v1_listener wm_listener = { wm_toplevel, wm_finished };
+
+static void run_wlr_action (void)
+{
+  char *act = strdup (wlr_action), *title = strchr (act, ':');
+  int i;
+  if (!title) return;
+  *title++ = 0;
+  for (i = 0; i < n_wlr; i++)
+    {
+      WT *t = wlr_all[i];
+      if (!t || !t->title || strcmp (t->title, title)) continue;
+      if (!strcmp (act, "minimize")) zwlr_foreign_toplevel_handle_v1_set_minimized (t->h);
+      else if (!strcmp (act, "unminimize")) zwlr_foreign_toplevel_handle_v1_unset_minimized (t->h);
+      else if (!strcmp (act, "maximize")) zwlr_foreign_toplevel_handle_v1_set_maximized (t->h);
+      else if (!strcmp (act, "unmaximize")) zwlr_foreign_toplevel_handle_v1_unset_maximized (t->h);
+      else if (!strcmp (act, "fullscreen")) zwlr_foreign_toplevel_handle_v1_set_fullscreen (t->h, NULL);
+      else if (!strcmp (act, "unfullscreen")) zwlr_foreign_toplevel_handle_v1_unset_fullscreen (t->h);
+      else if (!strcmp (act, "close")) zwlr_foreign_toplevel_handle_v1_close (t->h);
+      else if (!strcmp (act, "activate")) zwlr_foreign_toplevel_handle_v1_activate (t->h, seat);
+      printf ("wlr-request %s\n", wlr_action); fflush (stdout);
+    }
+}
+
 static const struct wl_registry_listener registry_listener = { registry_global, registry_remove };
 
 int
@@ -140,6 +217,8 @@ main (int argc, char **argv)
   for (i = 1; i < argc; i++)
     if (!strcmp (argv[i], "-t") && i + 1 < argc)
       seconds = atoi (argv[++i]);
+    else if (!strcmp (argv[i], "-w") && i + 1 < argc)
+      wlr_action = argv[++i];
     else if (!strcmp (argv[i], "-a") && i + 1 < argc)
       activate_key = argv[++i];
 
@@ -150,14 +229,17 @@ main (int argc, char **argv)
   wl_registry_add_listener (registry, &registry_listener, NULL);
   wl_display_roundtrip (display);
   wl_display_roundtrip (display);
-  if (!list || !manager)
+  if (!list || !manager || !wlr)
     {
-      printf ("MISSING GLOBALS list=%d manager=%d\n", !!list, !!manager);
+      printf ("MISSING GLOBALS list=%d manager=%d wlr=%d\n", !!list, !!manager, !!wlr);
       return 3;
     }
   wl_display_roundtrip (display);
   printf ("initial-done\n");
   fflush (stdout);
+
+  if (wlr_action)
+    run_wlr_action ();
 
   if (activate_key)
     {

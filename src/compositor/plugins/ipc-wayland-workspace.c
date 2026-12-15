@@ -468,6 +468,8 @@ manager_stop (struct wl_client   *client,
       manager_free (m);
     }
   ext_workspace_manager_v1_send_finished (resource);
+  /* `finished` is a destructor event: the server destroys the object. */
+  wl_resource_destroy (resource);
 }
 
 static const struct ext_workspace_manager_v1_interface manager_interface = {
@@ -667,9 +669,12 @@ meta_ipc_workspaces_free (MetaIpcWorkspaces *self)
     {
       Manager *m = g_ptr_array_index (self->managers, i);
 
-      ext_workspace_manager_v1_send_finished (m->resource);
-      wl_resource_set_user_data (m->resource, NULL);
+      struct wl_resource *resource = m->resource;
+
+      ext_workspace_manager_v1_send_finished (resource);
+      wl_resource_set_user_data (resource, NULL);
       manager_free (m);
+      wl_resource_destroy (resource);
     }
 
   g_hash_table_unref (self->model);

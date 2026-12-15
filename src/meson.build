@@ -1081,6 +1081,7 @@ wayland_protocols = [
   ['tablet', 'stable', 2, ],
   ['text-input-unstable-v3', 'private', ],
   ['viewporter', 'stable', ],
+  ['wlr-foreign-toplevel-management-unstable-v1', 'private', ],
   ['wlr-layer-shell-unstable-v1', 'private', ],
   ['xdg-activation', 'staging', 1, ],
   ['xdg-decoration', 'unstable', 1, ],
