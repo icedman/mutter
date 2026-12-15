@@ -1476,19 +1476,19 @@ meta_layout_manager_toggle_mode (MetaLayoutManager *self)
                                        META_LAYOUT_MODE_TILING);
 }
 
-gboolean
-meta_layout_manager_toggle_floating (MetaLayoutManager *self)
+static gboolean
+lwin_set_floating (MetaLayoutManager *self,
+                   LWin              *lw,
+                   gboolean           floating)
 {
-  LWin *lw = focused_lwin (self);
-  LWorkspace *ws;
-
-  if (!lw)
-    return FALSE;
+  LWorkspace *ws = lwin_workspace (self, lw);
 
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
-  ws = lwin_workspace (self, lw);
 
-  if (lw->floating)
+  if (lw->floating == floating)
+    return TRUE;
+
+  if (!floating)
     {
       lw->floating = FALSE;
       lwin_tree_add (self, lw);
@@ -1503,6 +1503,78 @@ meta_layout_manager_toggle_floating (MetaLayoutManager *self)
         restore_float_rect (lw);
       meta_window_raise (lw->window);
     }
+
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_toggle_floating (MetaLayoutManager *self)
+{
+  LWin *lw = focused_lwin (self);
+
+  return lw && lwin_set_floating (self, lw, !lw->floating);
+}
+
+gboolean
+meta_layout_manager_set_window_floating (MetaLayoutManager *self,
+                                         MetaWindow        *window,
+                                         gboolean           floating)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+
+  return lw && lwin_set_floating (self, lw, floating);
+}
+
+gboolean
+meta_layout_manager_workspace_on (MetaLayoutManager *self,
+                                  int                monitor,
+                                  int                index)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+
+  if (!mon || index < 0 || index >= (int) mon->workspaces->len)
+    return FALSE;
+
+  if (monitor == focused_monitor (self))
+    return meta_layout_manager_workspace (self, index);
+
+  return switch_workspace (self, monitor, index);
+}
+
+/* @monitor < 0 keeps the window's monitor. */
+gboolean
+meta_layout_manager_move_window_to (MetaLayoutManager *self,
+                                    MetaWindow        *window,
+                                    int                monitor,
+                                    int                index,
+                                    gboolean           follow)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+  LMonitor *mon;
+
+  if (!lw)
+    return FALSE;
+
+  if (monitor < 0)
+    monitor = lw->monitor;
+  mon = get_monitor (self, monitor);
+  if (!mon || index < 0 || index >= (int) mon->workspaces->len)
+    return FALSE;
+
+  if (monitor != lw->monitor || index != lw->workspace)
+    {
+      lwin_detach (self, lw);
+      lwin_assign (self, lw, monitor, index);
+    }
+
+  if (follow)
+    {
+      switch_workspace (self, monitor, index);
+      meta_window_activate (window,
+                            meta_display_get_current_time_roundtrip (self->display));
+    }
+  else
+    focus_workspace_window (self, mon);
 
   return TRUE;
 }

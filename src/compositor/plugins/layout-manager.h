@@ -135,6 +135,21 @@ MetaLayoutMode meta_layout_manager_get_mode (MetaLayoutManager *manager,
 
 int      meta_layout_manager_get_n_workspaces (MetaLayoutManager *manager);
 
+/* Addressed by window / monitor instead of "the focused one" (IPC). Indices
+ * are 0-based; @monitor < 0 in move_window_to keeps the window's monitor.
+ * They return FALSE for unknown windows, monitors or workspaces. */
+gboolean meta_layout_manager_set_window_floating (MetaLayoutManager *manager,
+                                                  MetaWindow        *window,
+                                                  gboolean           floating);
+gboolean meta_layout_manager_workspace_on        (MetaLayoutManager *manager,
+                                                  int                monitor,
+                                                  int                index);
+gboolean meta_layout_manager_move_window_to      (MetaLayoutManager *manager,
+                                                  MetaWindow        *window,
+                                                  int                monitor,
+                                                  int                index,
+                                                  gboolean           follow);
+
 /* Read-only model access (used by the IPC core, agents/IPC.md). Indices are
  * 0-based. Returns FALSE if @window is not managed by the layout system.
  * Any out parameter may be NULL. @floating = kept out of the tiling tree by

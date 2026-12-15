@@ -786,6 +786,226 @@ method_quit_app (MetaIpc  *self,
   return g_variant_new ("()");
 }
 
+static gboolean read_config (MetaIpc *self, gboolean *want_dbus, gboolean *want_socket);
+
+/* "" -> -1 (unspecified), "N" -> N-1. Returns FALSE if malformed or beyond
+ * the monitor count. */
+static gboolean
+parse_output (MetaIpc     *self,
+              const char  *output,
+              int         *monitor,
+              GError     **error)
+{
+  char *end = NULL;
+  long n;
+
+  *monitor = -1;
+  if (*output == '\0')
+    return TRUE;
+
+  n = strtol (output, &end, 10);
+  if (*end != '\0' || n < 1 ||
+      n > meta_display_get_n_monitors (self->display))
+    {
+      g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FOUND,
+                   "No output '%s'", output);
+      return FALSE;
+    }
+
+  *monitor = (int) n - 1;
+  return TRUE;
+}
+
+static GVariant *
+method_switch_workspace (MetaIpc  *self,
+                         GVariant *params,
+                         GError  **error)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+  const char *output;
+  guint index;
+  int monitor;
+
+  g_variant_get (params, "(&su)", &output, &index);
+  if (!parse_output (self, output, &monitor, error))
+    return NULL;
+
+  if (index < 1)
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_INVALID_ARGS,
+                           "Workspace index is 1-based");
+      return NULL;
+    }
+
+  if (layout)
+    {
+      if (monitor < 0)
+        monitor = meta_layout_manager_focused_monitor (layout);
+      if (!meta_layout_manager_workspace_on (layout, monitor, index - 1))
+        {
+          g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FOUND,
+                       "No workspace %u on output %d", index, monitor + 1);
+          return NULL;
+        }
+    }
+  else
+    {
+      MetaWorkspaceManager *wm = meta_display_get_workspace_manager (self->display);
+      MetaWorkspace *ws = meta_workspace_manager_get_workspace_by_index (wm, index - 1);
+
+      if (!ws)
+        {
+          g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FOUND,
+                       "No workspace %u", index);
+          return NULL;
+        }
+      meta_workspace_activate (ws, meta_display_get_current_time_roundtrip (self->display));
+    }
+
+  return g_variant_new ("()");
+}
+
+static GVariant *
+method_move_window_to_workspace (MetaIpc  *self,
+                                 GVariant *params,
+                                 GError  **error)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+  MetaWindow *window;
+  const char *output;
+  guint64 id;
+  guint index;
+  gboolean follow;
+  int monitor;
+
+  g_variant_get (params, "(t&sub)", &id, &output, &index, &follow);
+  window = lookup_window (self, id, error);
+  if (!window || !parse_output (self, output, &monitor, error))
+    return NULL;
+
+  if (index < 1)
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_INVALID_ARGS,
+                           "Workspace index is 1-based");
+      return NULL;
+    }
+
+  if (layout)
+    {
+      if (!meta_layout_manager_move_window_to (layout, window, monitor,
+                                               index - 1, follow))
+        {
+          g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FOUND,
+                       "Window %" G_GUINT64_FORMAT " cannot go to workspace %u of output '%s'",
+                       id, index, output);
+          return NULL;
+        }
+    }
+  else
+    {
+      MetaWorkspaceManager *wm = meta_display_get_workspace_manager (self->display);
+      MetaWorkspace *ws = meta_workspace_manager_get_workspace_by_index (wm, index - 1);
+
+      if (!ws)
+        {
+          g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FOUND,
+                       "No workspace %u", index);
+          return NULL;
+        }
+      meta_window_change_workspace (window, ws);
+      if (follow)
+        meta_workspace_activate (ws, meta_display_get_current_time_roundtrip (self->display));
+    }
+
+  return g_variant_new ("()");
+}
+
+static GVariant *
+method_set_window_geometry (MetaIpc  *self,
+                            GVariant *params,
+                            GError  **error)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+  MetaWindow *window;
+  guint64 id;
+  int x, y, w, h;
+  gboolean floating;
+
+  g_variant_get (params, "(t(iiii))", &id, &x, &y, &w, &h);
+  window = lookup_window (self, id, error);
+  if (!window)
+    return NULL;
+
+  if (w < 1 || h < 1)
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_INVALID_ARGS,
+                           "Width and height must be positive");
+      return NULL;
+    }
+
+  /* The tiler would undo the change on its next pass. */
+  if (layout &&
+      meta_layout_manager_get_window_info (layout, window, NULL, NULL, &floating, NULL) &&
+      !floating)
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_NOT_FLOATING,
+                           "Window is tiled; make it floating first");
+      return NULL;
+    }
+
+  if (meta_window_is_fullscreen (window))
+    meta_window_unmake_fullscreen (window);
+  meta_window_unmaximize (window);
+  meta_window_move_resize_frame (window, TRUE, x, y, w, h);
+  return g_variant_new ("()");
+}
+
+static GVariant *
+method_set_window_floating (MetaIpc  *self,
+                            GVariant *params,
+                            GError  **error)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+  MetaWindow *window;
+  guint64 id;
+  gboolean floating;
+
+  g_variant_get (params, "(tb)", &id, &floating);
+  window = lookup_window (self, id, error);
+  if (!window)
+    return NULL;
+
+  if (!layout)
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_DISABLED,
+                           "The layout system is not enabled");
+      return NULL;
+    }
+
+  if (!meta_layout_manager_set_window_floating (layout, window, floating))
+    {
+      g_set_error (error, META_IPC_ERROR, META_IPC_ERROR_FAILED,
+                   "Window %" G_GUINT64_FORMAT " is not managed by the layout", id);
+      return NULL;
+    }
+  return g_variant_new ("()");
+}
+
+static GVariant *
+method_reload_config (MetaIpc  *self,
+                      GVariant *params,
+                      GError  **error)
+{
+  gboolean ok = read_config (self, NULL, NULL);
+
+  /* Everything that can re-read its configuration listens for this. */
+  meta_plugin_events_emit (META_PLUGIN_EVENT_CONFIG_RELOADED);
+  flush (self);
+  notify_sinks (self, "ConfigReloaded",
+                g_variant_new ("(tb)", ++self->serial, ok));
+  return g_variant_new ("()");
+}
+
 typedef GVariant * (* MethodFunc) (MetaIpc *, GVariant *, GError **);
 
 static const struct
@@ -799,6 +1019,11 @@ static const struct
   { "FocusWindow", "(t)", method_focus_window },
   { "CloseWindow", "(t)", method_close_window },
   { "QuitApp",     "(s)", method_quit_app },
+  { "SwitchWorkspace",      "(su)",     method_switch_workspace },
+  { "MoveWindowToWorkspace", "(tsub)",  method_move_window_to_workspace },
+  { "SetWindowGeometry",    "(t(iiii))", method_set_window_geometry },
+  { "SetWindowFloating",    "(tb)",     method_set_window_floating },
+  { "ReloadConfig",         "()",       method_reload_config },
 };
 
 GVariant *
@@ -900,7 +1125,9 @@ meta_ipc_remove_listener (MetaIpc *self,
     }
 }
 
-static void
+/* NULL out parameters are fine (reload). Returns FALSE if there is no usable
+ * config file; on reload the previous settings are then kept. */
+static gboolean
 read_config (MetaIpc  *self,
              gboolean *want_dbus,
              gboolean *want_socket)
@@ -908,6 +1135,16 @@ read_config (MetaIpc  *self,
   g_autoptr (JsonParser) parser = meta_plugin_config_load ();
   JsonNode *root = parser ? json_parser_get_root (parser) : NULL;
   JsonObject *cfg = NULL;
+  gboolean dbus_dummy, socket_dummy;
+
+  if (!want_dbus)
+    {
+      /* Reload: keep what we have unless there is a usable file. */
+      if (!root)
+        return FALSE;
+      want_dbus = &dbus_dummy;
+      want_socket = &socket_dummy;
+    }
 
   *want_dbus = TRUE;
   *want_socket = FALSE;
@@ -925,11 +1162,12 @@ read_config (MetaIpc  *self,
     }
 
   if (!cfg)
-    return;
+    return root != NULL;
 
   *want_dbus = json_object_get_boolean_member_with_default (cfg, "dbus", TRUE);
   *want_socket = json_object_get_boolean_member_with_default (cfg, "socket", FALSE);
   self->allow_exec = json_object_get_boolean_member_with_default (cfg, "allow_exec", FALSE);
+  return TRUE;
 }
 
 MetaIpc *

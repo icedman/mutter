@@ -16,6 +16,7 @@
 #include <json-glib/json-glib.h>
 #include <string.h>
 
+#include "compositor/plugins/plugin-events.h"
 #include "meta/display.h"
 #include "meta/meta-background-actor.h"
 #include "meta/meta-background-content.h"
@@ -48,6 +49,7 @@ struct _MetaWallpaper
   GFileMonitor *monitor;
   guint reload_id;
   gulong monitors_handler;
+  guint events_id;
   MetaMonitorManager *monitor_manager;
 };
 
@@ -331,6 +333,21 @@ on_config_changed (GFileMonitor      *monitor,
   wallpaper->reload_id = g_timeout_add (RELOAD_DELAY_MS, reload_cb, wallpaper);
 }
 
+static void
+on_plugin_event (MetaPluginEventType type,
+                 gpointer            user_data)
+{
+  MetaWallpaper *wallpaper = user_data;
+
+  /* Explicit reload (IPC ReloadConfig): don't wait for the file monitor. */
+  if (type == META_PLUGIN_EVENT_CONFIG_RELOADED)
+    {
+      g_clear_handle_id (&wallpaper->reload_id, g_source_remove);
+      config_load (wallpaper);
+      rebuild (wallpaper);
+    }
+}
+
 MetaWallpaper *
 meta_wallpaper_new (MetaPlugin   *plugin,
                     ClutterActor *group)
@@ -364,6 +381,8 @@ meta_wallpaper_new (MetaPlugin   *plugin,
   else
     g_warning ("Not watching %s: %s", wallpaper->config_path, error->message);
 
+  wallpaper->events_id = meta_plugin_events_connect (on_plugin_event, wallpaper);
+
   rebuild (wallpaper);
 
   return wallpaper;
@@ -375,6 +394,8 @@ meta_wallpaper_free (MetaWallpaper *wallpaper)
   if (!wallpaper)
     return;
 
+  if (wallpaper->events_id)
+    meta_plugin_events_disconnect (wallpaper->events_id);
   g_clear_handle_id (&wallpaper->reload_id, g_source_remove);
   g_clear_signal_handler (&wallpaper->monitors_handler,
                           wallpaper->monitor_manager);

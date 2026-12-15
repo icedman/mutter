@@ -67,6 +67,25 @@ dbus-run-session -- sh -c '
     echo "== workspace switch" >>"$OUT"; call Dispatch "workspace 2" >>"$OUT"; sleep 2
     call Dispatch "workspace 1" >>"$OUT"; sleep 2
   fi
+  ID=$(gdbus call --session -d $N -o $P -m $I.GetState | grep -o "uint64 [0-9]*" | sed -n 2p | cut -d" " -f2)
+  echo "== typed methods" >>"$OUT"
+  if [ "$4" = layout ]; then
+    echo "-- SetWindowGeometry tiled (must be NotFloating)" >>"$OUT"; call SetWindowGeometry "$ID" "(100,100,500,400)" >>"$OUT"
+    echo "-- SetWindowFloating true" >>"$OUT"; call SetWindowFloating "$ID" true >>"$OUT"; sleep 1
+    echo "-- SetWindowGeometry floating" >>"$OUT"; call SetWindowGeometry "$ID" "(100,100,500,400)" >>"$OUT"; sleep 1
+    echo "-- MoveWindowToWorkspace ws3" >>"$OUT"; call MoveWindowToWorkspace "$ID" "" 3 false >>"$OUT"; sleep 1
+    echo "-- MoveWindowToWorkspace bad output (must be NotFound)" >>"$OUT"; call MoveWindowToWorkspace "$ID" "9" 1 false >>"$OUT"
+    echo "-- SwitchWorkspace 3" >>"$OUT"; call SwitchWorkspace "" 3 >>"$OUT"; sleep 2
+    echo "-- SwitchWorkspace 99 (must be NotFound)" >>"$OUT"; call SwitchWorkspace "" 99 >>"$OUT"
+    call SwitchWorkspace "" 1 >>"$OUT"; sleep 2
+    call MoveWindowToWorkspace "$ID" "" 1 false >>"$OUT"; sleep 1
+    call SetWindowFloating "$ID" false >>"$OUT"; sleep 1
+  else
+    echo "-- SetWindowFloating (must be Disabled)" >>"$OUT"; call SetWindowFloating "$ID" true >>"$OUT"
+    echo "-- SetWindowGeometry" >>"$OUT"; call SetWindowGeometry "$ID" "(100,100,500,400)" >>"$OUT"; sleep 1
+  fi
+  echo "-- ReloadConfig" >>"$OUT"; call ReloadConfig >>"$OUT"; sleep 1
+  echo "-- SwitchWorkspace 0 (must be InvalidArgs)" >>"$OUT"; call SwitchWorkspace "" 0 >>"$OUT"
   echo "== CloseWindow via id of first window" >>"$OUT"
   ID=$(gdbus call --session -d $N -o $P -m $I.GetState | grep -o "uint64 [0-9]*" | sed -n 2p | cut -d" " -f2)
   call CloseWindow "$ID" >>"$OUT"
@@ -104,6 +123,17 @@ if [ "$MODE" = layout ]; then
 else
   chk "Features lacks layout" sh -c '! grep -q "Features = .*layout" "$1"' sh "$OUT"
   chk "no floating key" sh -c '! grep -q "'"'"'floating'"'"': <" "$1"' sh "$OUT"
+fi
+chk "ConfigReloaded signalled" has "ConfigReloaded (uint64 [0-9]*, true)" "$M"
+chk "SwitchWorkspace 0 InvalidArgs" sh -c '[ $(grep -c "Error.InvalidArgs" "$1") -ge 2 ]' sh "$OUT"
+if [ "$MODE" = layout ]; then
+  chk "NotFound for bad output/workspace" sh -c '[ $(grep -c "Error.NotFound" "$1") -ge 2 ]' sh "$OUT"
+  chk "tiled SetWindowGeometry NotFloating" has "Error.NotFloating" "$OUT"
+  chk "floating window moved to requested x,y" has "'geometry': <(100, 100, " "$M"
+  chk "window floating:true event" has "'floating': <true>" "$M"
+  chk "window moved to workspace 3" has "'workspace': <uint32 3>" "$M"
+else
+  chk "SetWindowFloating Disabled" has "Error.Disabled" "$OUT"
 fi
 chk "no CRITICAL in log" sh -c '! grep -q CRITICAL "$1"' sh "$LOG"
 # every window id named by a WindowChanged/WindowClosed/FocusChanged was
