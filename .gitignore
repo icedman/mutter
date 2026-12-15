@@ -3,6 +3,7 @@
 **/tags.*
 subprojects/gvdb/
 subprojects/sysprof/
+*.wraplock
 __pycache__/
 .buildconfig
 .vscode

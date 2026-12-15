@@ -71,6 +71,7 @@ exec dbus-run-session -- sh -c '
   plugin="$3"
   shift 3
 
+  export GSETTINGS_BACKEND=memory
   export GTK_A11Y=none
   export NO_AT_BRIDGE=1
   unset GDK_DEBUG
