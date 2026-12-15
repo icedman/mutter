@@ -160,7 +160,7 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
 
 ## ipc
-Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
+Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket`, `i3` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
 
 | key | type | default | notes |
 |---|---|---|---|
@@ -168,6 +168,7 @@ Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbu
 | `socket` | bool | `false` | newline-delimited JSON on `$XDG_RUNTIME_DIR/mutterland-$WAYLAND_DISPLAY.sock` (mode 0600, same uid only); exported to launched clients as `MUTTERLAND_SOCKET` |
 | `import_env` | bool | `true` | with `socket`: push `MUTTERLAND_SOCKET` into the systemd user and D-Bus activation environments (`dbus-update-activation-environment --systemd`) so services and activated apps find it. Skipped when `MUTTER_IPC_SOCKET` is set. Set `false` for nested/dev runs on a live session |
 | `allow_exec` | bool | `false` | permit the `exec` command via `Dispatch`; other commands are always allowed |
+| `i3` | bool | `false` | serve a subset of the i3/sway IPC protocol so workspace bars work (waybar `sway/workspaces`, `sway/window`; polybar `i3`, see IPC.md §14). Exports `SWAYSOCK` and `I3SOCK`, which makes other tools believe they are on sway/i3, hence off by default. Imported into the session under the `import_env` rule. Read at startup only |
 | `wayland` | bool | `false` | publish `ext-foreign-toplevel-list-v1`, `wlr-foreign-toplevel-management-v1` (taskbars; clients can also activate/close/minimize/maximize/fullscreen windows) and `ext-workspace-v1` to **all** Wayland clients (stock bars/pagers). Exposes window titles and app ids to every client, hence off by default; works with `dbus` and `socket` both off. Read at startup only |
 
 Any process on the session bus (or, with `socket`, any process of the same user) can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.

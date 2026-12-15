@@ -1,0 +1,4 @@
+#!/bin/sh
+# Shim for polybar, which runs `i3 --get-socketpath` to find the socket.
+[ "$1" = --get-socketpath ] && { echo "$I3SOCK"; exit 0; }
+exit 1

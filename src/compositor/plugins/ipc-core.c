@@ -16,6 +16,7 @@
 
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/ipc-dbus.h"
+#include "compositor/plugins/ipc-i3.h"
 #include "compositor/plugins/ipc-socket.h"
 #include "compositor/plugins/ipc-wayland.h"
 #include "compositor/plugins/layout-manager.h"
@@ -24,6 +25,8 @@
 #include "meta/display.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
+#include "meta/meta-logical-monitor.h"
+#include "meta/meta-monitor.h"
 #include "meta/meta-monitor-manager.h"
 #include "meta/meta-workspace-manager.h"
 #include "meta/window.h"
@@ -76,10 +79,12 @@ struct _MetaIpc
 
   MetaIpcDbus *dbus;
   MetaIpcSocket *socket;
+  MetaIpcI3 *i3;
   MetaIpcToplevelList *toplevels;
   MetaIpcWorkspaces *workspaces;
   MetaIpcWlrToplevels *wlr_toplevels;
   gboolean want_wayland;
+  gboolean want_i3;
   gboolean import_env;
 };
 
@@ -277,6 +282,25 @@ build_workspace (const char *output,
   return g_variant_builder_end (&b);
 }
 
+/* Connector name of the monitor shown as logical monitor @m (what clients see
+ * as the wl_output name), or NULL. */
+static const char *
+output_connector (MetaIpc *self,
+                  int      m)
+{
+  GList *l;
+
+  for (l = meta_monitor_manager_get_logical_monitors (self->monitor_manager); l; l = l->next)
+    {
+      GList *monitors = meta_logical_monitor_get_monitors (l->data);
+
+      if (meta_logical_monitor_get_number (l->data) == m && monitors)
+        return meta_monitor_get_connector (monitors->data);
+    }
+
+  return NULL;
+}
+
 static void
 snapshot_take (MetaIpc  *self,
                Snapshot *s)
@@ -377,6 +401,8 @@ snapshot_take (MetaIpc  *self,
       g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
       g_variant_builder_add (&b, "{sv}", "id", g_variant_new_string (output));
       g_variant_builder_add (&b, "{sv}", "index", g_variant_new_uint32 (m + 1));
+      g_variant_builder_add (&b, "{sv}", "name",
+                             g_variant_new_string (output_connector (self, m) ? output_connector (self, m) : output));
       g_variant_builder_add (&b, "{sv}", "geometry", rect_variant (&geometry));
       g_variant_builder_add (&b, "{sv}", "work_area", rect_variant (&work));
       g_variant_builder_add (&b, "{sv}", "active_workspace",
@@ -1190,6 +1216,7 @@ read_config (MetaIpc  *self,
   *want_socket = FALSE;
   self->allow_exec = FALSE;
   self->want_wayland = FALSE;
+  self->want_i3 = FALSE;
   self->import_env = TRUE;
 
   if (root && JSON_NODE_HOLDS_OBJECT (root) &&
@@ -1210,6 +1237,7 @@ read_config (MetaIpc  *self,
   *want_socket = json_object_get_boolean_member_with_default (cfg, "socket", FALSE);
   self->allow_exec = json_object_get_boolean_member_with_default (cfg, "allow_exec", FALSE);
   self->want_wayland = json_object_get_boolean_member_with_default (cfg, "wayland", FALSE);
+  self->want_i3 = json_object_get_boolean_member_with_default (cfg, "i3", FALSE);
   self->import_env = json_object_get_boolean_member_with_default (cfg, "import_env", TRUE);
   return TRUE;
 }
@@ -1226,7 +1254,7 @@ meta_ipc_new (MetaPlugin *plugin)
   self = g_new0 (MetaIpc, 1);
   read_config (self, &want_dbus, &want_socket);
 
-  if (!want_dbus && !want_socket && !self->want_wayland)
+  if (!want_dbus && !want_socket && !self->want_wayland && !self->want_i3)
     {
       g_free (self);
       return NULL;
@@ -1270,6 +1298,9 @@ meta_ipc_new (MetaPlugin *plugin)
   if (want_socket)
     self->socket = meta_ipc_socket_new (self, self->import_env);
 
+  if (self->want_i3)
+    self->i3 = meta_ipc_i3_new (self, self->import_env);
+
   if (self->want_wayland)
     {
       self->toplevels = meta_ipc_toplevel_list_new (self);
@@ -1298,6 +1329,7 @@ meta_ipc_free (MetaIpc *self)
   g_clear_pointer (&self->wlr_toplevels, meta_ipc_wlr_toplevels_free);
   g_clear_pointer (&self->workspaces, meta_ipc_workspaces_free);
   g_clear_pointer (&self->toplevels, meta_ipc_toplevel_list_free);
+  g_clear_pointer (&self->i3, meta_ipc_i3_free);
   g_clear_pointer (&self->socket, meta_ipc_socket_free);
   g_clear_pointer (&self->dbus, meta_ipc_dbus_free);
 
