@@ -703,12 +703,11 @@ meta_wayland_xdg_popup_set_parent_surface (struct wl_resource *popup_resource,
   if (!meta_wayland_surface_get_window (parent_surface))
     return FALSE;
 
-  /* The popup must have been created without a parent, and not have been
-   * committed yet. */
-  if (xdg_popup->setup.parent_surface || xdg_popup->parent_surface ||
-      meta_wayland_surface_has_ever_committed (
-        meta_wayland_surface_role_get_surface (
-          META_WAYLAND_SURFACE_ROLE (xdg_popup))))
+  /* The popup must have been created without a parent and not be set up yet
+   * (setup is consumed by the first commit of this role). Don't look at the
+   * wl_surface's commit history: toolkits like GTK keep the wl_surface and
+   * create a fresh xdg_popup on it every time a menu is shown again. */
+  if (xdg_popup->setup.parent_surface || xdg_popup->parent_surface)
     return FALSE;
 
   xdg_popup->setup.parent_surface = parent_surface;
