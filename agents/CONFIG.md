@@ -3,13 +3,40 @@
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
 - Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
-- Each feature reads the file independently, **once at plugin start**, so restart the compositor to apply changes. The one exception is [background](#background), which is watched and hot-reloaded (about 200 ms after the file changes).
+- Each feature reads the file independently, **once at plugin start** (autostart included), so restart the compositor to apply changes. The one exception is [background](#background), which is watched and hot-reloaded (about 200 ms after the file changes).
 - Precedence where an env var exists: defaults < config file < env var.
 - Colors are `#RRGGBB` or `#RRGGBBAA`.
 
-Sections: [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
+Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
 
 ---
+
+## autostart / environment
+
+Commands launched once when the compositor starts (like niri's `spawn-at-startup` / `spawn-sh-at-startup`). They are **not** re-run when the config changes, and are started right after the plugin is up with `WAYLAND_DISPLAY` set to this compositor. stdout/stderr are inherited (see the compositor's journal); stdin is `/dev/null`. A failing entry is warned about and skipped.
+
+`autostart[]` entries are objects with exactly one of:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `command` | array of strings | argv, run directly, no shell (`~`, `$VAR`, pipes are **not** interpreted). Program is looked up in `PATH` |
+| `sh` | string | run with `/bin/sh -c`, so pipes, `~`, `&&`, `$HOME` work |
+| `exec` | string | shell-style split into argv, no shell (kept for mutterland configs) |
+
+`$name` entries of [`vars`](#bindings--vars) are expanded in all of these.
+
+`environment` (optional object) sets variables in the compositor process before autostart runs, so every client it launches (autostart, `exec`, bindings) inherits them. A string sets, `null` unsets.
+
+```json
+"environment": { "QT_QPA_PLATFORM": "wayland", "DISPLAY": null },
+"autostart": [
+  { "command": ["waybar"] },
+  { "command": ["swaybg", "-i", "/usr/share/backgrounds/wall.png"] },
+  { "sh": "wl-paste --watch cliphist store" }
+]
+```
+
+Waybar needs layer-shell, which is on by default (`MUTTER_LAYER_SHELL=1`). Its workspace and taskbar modules use the Wayland bridge: set `"ipc": { "wayland": true }`.
 
 ## layout
 

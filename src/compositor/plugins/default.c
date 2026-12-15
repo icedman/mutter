@@ -42,6 +42,7 @@
 #include "meta/window.h"
 
 #include "compositor/plugins/gestures.h"
+#include "compositor/plugins/autostart.h"
 #include "compositor/plugins/ipc-core.h"
 #include "compositor/plugins/keybindings.h"
 #include "compositor/plugins/layer-shell.h"
@@ -159,6 +160,7 @@ struct _MetaDefaultPluginPrivate
   MetaGestures *gestures;
   MetaLayoutManager *layout;
   MetaIpc *ipc;
+  MetaAutostart *autostart;
   MetaXdgDecoration *xdg_decoration;
   MetaBorderStyle border_style;
 };
@@ -202,6 +204,7 @@ meta_default_plugin_finalize (GObject *object)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
+  g_clear_pointer (&priv->autostart, meta_autostart_free);
   g_clear_pointer (&priv->ipc, meta_ipc_free);
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
   g_clear_pointer (&priv->gestures, meta_gestures_free);
@@ -483,6 +486,7 @@ start (MetaPlugin *plugin)
   self->priv->gestures = meta_gestures_new (plugin);
   self->priv->layout = meta_layout_manager_new (plugin);
   self->priv->ipc = meta_ipc_new (plugin);
+  self->priv->autostart = meta_autostart_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }

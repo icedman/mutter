@@ -6,6 +6,18 @@
     "$files": "nautilus"
   },
 
+  "environment": {
+    "XDG_CURRENT_DESKTOP": "mutterland",
+    "QT_QPA_PLATFORM": "wayland",
+    "MOZ_ENABLE_WAYLAND": "1"
+  },
+
+  "autostart": [
+    { "command": ["waybar"] }
+  ],
+
+  "ipc": { "wayland": true },
+
   "layout": {
     "enabled": true,
     "default": "tiling",
@@ -22,9 +34,17 @@
   },
 
   "rules": [
-    { "match": { "app_id": "pavucontrol" }, "floating": true },
+    { "match": { "app_id": "gnome-calculator" }, "floating": true },
     { "match": { "app_id": "org.gnome.Calculator" }, "floating": true },
-    { "match": { "title": "^Picture-in-Picture$" }, "floating": true }
+    { "match": { "app_id": "galculator" }, "floating": true },
+    { "match": { "app_id": "blueman-manager" }, "floating": true },
+    { "match": { "app_id": "pavucontrol" }, "floating": true },
+    { "match": { "app_id": "steam" }, "floating": true },
+    { "match": { "app_id": "xdg-desktop-portal" }, "floating": true },
+    { "match": { "app_id": "zoom" }, "floating": true },
+    { "match": { "app_id": "org.quickshell" }, "floating": true },
+    { "match": { "app_id": "firefox", "title": "^Picture-in-Picture$" }, "floating": true },
+    { "match": { "app_id": "nm-connection-editor" }, "floating": false }
   ],
 
   "animations": {
@@ -62,7 +82,9 @@
   "raise_on_click": true,
   "maximize_on_double_click": true,
 
-  "background": {
+  "background": "/home/iceman/Pictures/wallpapers/tokyo.jpg",
+
+  "-background": {
     "mode": "zoom",
     "color": "#2e3440",
     "color2": "#3b4252",
@@ -81,6 +103,8 @@
     { "keys": "<Super>m",         "dispatch": "toggleMaximize" },
     { "keys": "<Super>n",         "dispatch": "minimizeWindow" },
     { "keys": "<Super>space",     "dispatch": "toggleFloating" },
+    { "keys": "<Super><Shift>t",  "dispatch": "toggleFloating" },
+    { "keys": "<Super><Alt>v",    "dispatch": "toggleFloating" },
     { "keys": "<Super>t",         "dispatch": "layoutToggle" },
     { "keys": "<Super>o",         "dispatch": "toggleOrientation" },
     { "keys": "<Super>r",         "dispatch": "rotateGroup" },

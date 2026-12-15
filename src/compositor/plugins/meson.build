@@ -6,6 +6,8 @@ default_plugin_c_args = [
 
 default_plugin = shared_module('default',
   sources: [
+    'autostart.c',
+    'autostart.h',
     'commands.c',
     'commands.h',
     'default.c',
