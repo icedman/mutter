@@ -16,6 +16,7 @@
 
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/ipc-dbus.h"
+#include "compositor/plugins/ipc-socket.h"
 #include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/plugin-config.h"
 #include "compositor/plugins/plugin-events.h"
@@ -73,6 +74,7 @@ struct _MetaIpc
   gulong ws_removed_id;
 
   MetaIpcDbus *dbus;
+  MetaIpcSocket *socket;
 };
 
 /* --- window predicates and lookup -------------------------------------- */
@@ -1026,6 +1028,38 @@ static const struct
   { "ReloadConfig",         "()",       method_reload_config },
 };
 
+MetaPlugin *
+meta_ipc_get_plugin (MetaIpc *self)
+{
+  return self->plugin;
+}
+
+const char *
+meta_ipc_method_signature (const char *method)
+{
+  int i;
+
+  for (i = 0; i < G_N_ELEMENTS (methods); i++)
+    {
+      if (g_str_equal (methods[i].name, method))
+        return methods[i].in;
+    }
+  return NULL;
+}
+
+const char *
+meta_ipc_error_name (const GError *error)
+{
+  static const char *const names[] = {
+    "NotFound", "InvalidArgs", "Disabled", "NotFloating", "Denied", "Failed",
+  };
+
+  if (error && error->domain == META_IPC_ERROR &&
+      error->code >= 0 && error->code < G_N_ELEMENTS (names))
+    return names[error->code];
+  return "Failed";
+}
+
 GVariant *
 meta_ipc_call (MetaIpc     *self,
                const char  *method,
@@ -1182,10 +1216,7 @@ meta_ipc_new (MetaPlugin *plugin)
   self = g_new0 (MetaIpc, 1);
   read_config (self, &want_dbus, &want_socket);
 
-  if (want_socket)
-    g_warning ("ipc.socket is not implemented yet (agents/IPC.md §10)");
-
-  if (!want_dbus)
+  if (!want_dbus && !want_socket)
     {
       g_free (self);
       return NULL;
@@ -1224,9 +1255,15 @@ meta_ipc_new (MetaPlugin *plugin)
     watch_window (self, l->data);
   g_list_free (windows);
 
-  self->dbus = meta_ipc_dbus_new (self);
+  if (want_dbus)
+    self->dbus = meta_ipc_dbus_new (self);
+  if (want_socket)
+    self->socket = meta_ipc_socket_new (self);
 
-  g_message ("IPC: enabled (D-Bus%s)", self->allow_exec ? ", exec allowed" : "");
+  want_socket = self->socket != NULL;
+  g_message ("IPC: enabled (%s%s%s%s)", want_dbus ? "D-Bus" : "",
+             want_dbus && want_socket ? ", " : "", want_socket ? "socket" : "",
+             self->allow_exec ? ", exec allowed" : "");
   return self;
 }
 
@@ -1238,6 +1275,7 @@ meta_ipc_free (MetaIpc *self)
   if (!self)
     return;
 
+  g_clear_pointer (&self->socket, meta_ipc_socket_free);
   g_clear_pointer (&self->dbus, meta_ipc_dbus_free);
 
   g_clear_handle_id (&self->flush_id, g_source_remove);

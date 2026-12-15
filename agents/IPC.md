@@ -265,7 +265,7 @@ These expose less than D-Bus (no floating/mode/geometry control), by design.
 - Should layer-shell surfaces / panels appear in `GetState` (as `kind: "layer"` windows) for shells that want to know about each other?
 - Keybinding-originated "events" (`idle`, custom media keys in MUTTERLAND.md) — expose as `Idle` signal only, or a generic `Event(s name)` signal bindings can emit?
 
-## 10. Socket transport (phase 3)
+## 10. Socket transport (phase 3, built: see §12)
 
 Why: works without a session bus (tty, minimal sessions), trivially scriptable (`socat`), simple always-open event feed, niri/Hyprland-style tooling. It is a thin adapter over the same core, **not** a second API.
 
@@ -315,6 +315,24 @@ Deviations from the sketch above, all deliberate:
 - **Output ids** are the 1-based monitor index as a string. This will not change to a connector name (that would break clients); a separate `connector` key will be added later and `output` stays as is. Indices reshuffle when monitors are plugged/unplugged, so the coming `SwitchWorkspace(output, …)` must be called with a fresh `GetState`/`OutputsChanged` in hand.
 - `MUTTER_IPC_DBUS_NAME` overrides the bus name (tests / nested runs next to a real session).
 - Known limitation: `GetState`/property reads call `flush()`; a transport listener must not call back into `meta_ipc_call` from inside an event callback.
+
+
+## 12. Phase 3 as built (socket transport)
+
+`ipc-socket.{c,h}`, ~400 lines, GIO only. Enabled with `"ipc": {"socket": true}` (independent of `dbus`; either, both, or — if both are off — no IPC object at all). Test: `agents/test-ipc.sh` runs the socket next to D-Bus and checks that the **socket feed carries exactly the same event names and serials as the D-Bus signals** (the drift check), plus the error codes.
+
+Wire format as designed in §10, with these specifics:
+
+- Request `{"id":<any>,"method":"Name","params":[…]}`; `params` is the D-Bus argument tuple as a JSON array and is converted with `json_gvariant_deserialize()` against the method's signature (`meta_ipc_method_signature()` in the core). `id` is optional and echoed back verbatim.
+- Reply `{"id":…,"ok":<result tuple as array>}` (`[]` for methods without results; `GetState` → `[serial, windows, workspaces, outputs]`) or `{"id":…,"err":{"code":"NotFound","message":"…"}}`. Codes are the short names of §3.5 (`NotFound`, `InvalidArgs`, `Disabled`, `NotFloating`, `Denied`, `Failed`). Bad JSON, wrong argument types and unknown methods are `InvalidArgs`; the connection stays open.
+- `{"method":"Subscribe"}` replies `ok: []`, then sends `{"event":"State","serial":N,"data":[windows,workspaces,outputs]}` followed by one line per signal: `{"event":"WindowChanged","serial":N,"data":[id,{changed…}]}`. `data` is the signal's arguments after the serial. `a{sv}` values become JSON objects (variant types are dropped; `uint64` ids are plain numbers, `(iiii)` is a 4-array).
+- Plain requests may be mixed with a subscription on the same connection.
+- Security: socket mode 0600 in `$XDG_RUNTIME_DIR` (0700), `SO_PEERCRED` uid must equal the compositor's, else the peer is dropped. A socket file at the path is replaced only if nothing answers on it (stale); if a live instance answers, the socket transport is disabled with a warning instead. The default name uses the compositor's own Wayland display name (not the environment, which may be a parent session's when nested). A compositor killed by SIGTERM may leave the file behind; the next start replaces it.
+  Also: the path is `unlink`ed on shutdown. Same `exec` gate as D-Bus.
+- Robustness: request lines are capped at 64 KiB (connection closed beyond that); each client has a 1 MiB output queue and is dropped (with a warning) if it falls behind, so a stuck subscriber cannot stall the compositor or grow memory. A half-closed peer (`echo … | socat`) gets its reply, and a subscriber stays subscribed.
+- `MUTTER_IPC_SOCKET` overrides the path; the path is exported as `MUTTERLAND_SOCKET` to processes the compositor launches.
+
+Checked by hand (not part of `test-ipc.sh`): default path naming, `{"dbus":false,"socket":true}` (bus name not owned, socket works), a second instance refusing a live socket. Not covered: the oversize-line and slow-subscriber drops, the uid check (needs a second user), stale-socket replacement.
 
 ---
 

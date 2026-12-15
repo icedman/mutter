@@ -133,15 +133,15 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
 
 ## ipc
-Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). Read once at startup (not hot-reloaded).
+Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus` and `socket` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
 
 | key | type | default | notes |
 |---|---|---|---|
 | `dbus` | bool | `true` | own `org.mutterland.Compositor` on the session bus |
-| `socket` | bool | `false` | JSON socket transport (not implemented yet; logs a notice) |
+| `socket` | bool | `false` | newline-delimited JSON on `$XDG_RUNTIME_DIR/mutterland-$WAYLAND_DISPLAY.sock` (mode 0600, same uid only); exported to launched clients as `MUTTERLAND_SOCKET` |
 | `allow_exec` | bool | `false` | permit the `exec` command via `Dispatch`; other commands are always allowed |
 
-Any process on the session bus can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.
+Any process on the session bus (or, with `socket`, any process of the same user) can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.
 
 ## background
 
@@ -167,6 +167,7 @@ When `background` is absent the GSettings background is used. This is the only s
 | `MUTTER_LAYER_SHELL` | `1` (all clients), `restricted` (compositor-launched clients only), `0` (off) | `1` |
 | `MUTTER_DEBUG_DISABLE_ANIMATIONS` | `1` | unset |
 | `MUTTER_IPC_DBUS_NAME` | D-Bus name to own instead of `org.mutterland.Compositor` (tests, nested runs) | unset |
+| `MUTTER_IPC_SOCKET` | socket path to use instead of the default (tests, nested runs) | unset |
 | `MUTTER_LAYOUT_SCRIPT` | path to a layout test script (test harness only) | unset |
 
 Invalid `MUTTER_XDG_DECORATION` / `MUTTER_LAYER_SHELL` values disable the protocol and log a warning.

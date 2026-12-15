@@ -22,13 +22,14 @@ CFG="$(mktemp -d)"
 mkdir -p "$CFG/mutterland"
 if [ "$MODE" = layout ]; then
   cat > "$CFG/mutterland/config.json" <<JSON
-{ "layout": { "enabled": true, "workspaces": 4, "default": "tiling" } }
+{ "layout": { "enabled": true, "workspaces": 4, "default": "tiling" }, "ipc": { "socket": true } }
 JSON
 else
-  echo '{}' > "$CFG/mutterland/config.json"
+  echo '{ "ipc": { "socket": true } }' > "$CFG/mutterland/config.json"
 fi
 
 export XDG_CONFIG_HOME="$CFG"
+export MUTTER_IPC_SOCKET="$CFG/ipc.sock"
 [ "${ANIM:-0}" = 1 ] || export MUTTER_DEBUG_DISABLE_ANIMATIONS=1
 : > "$OUT"
 
@@ -44,6 +45,11 @@ dbus-run-session -- sh -c '
   gdbus wait --session --timeout 15 $N || { echo "NO BUS NAME" >>"$OUT"; kill $M; exit 1; }
   gdbus monitor --session -d $N >"$OUT.monitor" 2>&1 &
   W=$!
+  # socket transport: a subscriber feed for the whole run
+  echo "{\"method\":\"Subscribe\",\"id\":0}" |
+    socat -t 100 - UNIX-CONNECT:"$MUTTER_IPC_SOCKET" >"$OUT.socket" 2>&1 &
+  S=$!
+  sock() { echo "$1" | socat -t1 - UNIX-CONNECT:"$MUTTER_IPC_SOCKET" 2>&1; }
   sleep 1
   echo "== GetState (empty)" >>"$OUT"; call GetState >>"$OUT"
   export WAYLAND_DISPLAY=ipc-test-0
@@ -84,6 +90,15 @@ dbus-run-session -- sh -c '
     echo "-- SetWindowFloating (must be Disabled)" >>"$OUT"; call SetWindowFloating "$ID" true >>"$OUT"
     echo "-- SetWindowGeometry" >>"$OUT"; call SetWindowGeometry "$ID" "(100,100,500,400)" >>"$OUT"; sleep 1
   fi
+  echo "== socket requests" >>"$OUT"
+  sock "{\"id\":1,\"method\":\"GetState\"}" | cut -c1-200 >>"$OUT"
+  sock "{\"id\":2,\"method\":\"Dispatch\",\"params\":[\"exec true\"]}" >>"$OUT"
+  sock "{\"id\":3,\"method\":\"Dispatch\",\"params\":[\"nonsense\"]}" >>"$OUT"
+  sock "{\"id\":4,\"method\":\"FocusWindow\",\"params\":[999999]}" >>"$OUT"
+  sock "{\"id\":5,\"method\":\"FocusWindow\",\"params\":[\"x\"]}" >>"$OUT"
+  sock "{\"id\":6,\"method\":\"Nope\"}" >>"$OUT"
+  sock "not json" >>"$OUT"
+  sock "{\"id\":8,\"method\":\"Dispatch\",\"params\":[\"focusWindowLeft\"]}" >>"$OUT"
   echo "-- ReloadConfig" >>"$OUT"; call ReloadConfig >>"$OUT"; sleep 1
   echo "-- SwitchWorkspace 0 (must be InvalidArgs)" >>"$OUT"; call SwitchWorkspace "" 0 >>"$OUT"
   echo "== CloseWindow via id of first window" >>"$OUT"
@@ -91,7 +106,7 @@ dbus-run-session -- sh -c '
   call CloseWindow "$ID" >>"$OUT"
   sleep 2
   echo "== GetState (after close)" >>"$OUT"; call GetState >>"$OUT"
-  kill $P1 $P2 $W $M 2>/dev/null
+  kill $P1 $P2 $W $S $M 2>/dev/null
   wait 2>/dev/null
 ' sh "$B" "$LOG" "$OUT" "$MODE" >/dev/null 2>&1
 
@@ -135,6 +150,31 @@ if [ "$MODE" = layout ]; then
 else
   chk "SetWindowFloating Disabled" has "Error.Disabled" "$OUT"
 fi
+# ---- socket transport ----
+SOUT=$(sed -n '/== socket requests/,/-- ReloadConfig/p' "$OUT")
+sk() { desc="$1"; pat="$2"; if echo "$SOUT" | grep -q "$pat"; then ok "$desc"; else bad "$desc"; fi; }
+sk "socket: GetState ok"               '"id":1.*"ok":\[[0-9]'
+sk "socket: exec Denied"               '"id":2.*"code":"Denied"'
+sk "socket: nonsense InvalidArgs"      '"id":3.*"code":"InvalidArgs"'
+sk "socket: unknown id NotFound"       '"id":4.*"code":"NotFound"'
+sk "socket: wrong arg type InvalidArgs" '"id":5.*"code":"InvalidArgs"'
+sk "socket: unknown method InvalidArgs" '"id":6.*"code":"InvalidArgs"'
+sk "socket: bad JSON InvalidArgs"      '"err".*InvalidArgs'
+[ "$MODE" = layout ] && sk "socket: valid dispatch ok"         '"id":8.*"ok":\[\]'  # focusWindowLeft needs the layout
+# Same events, names and serials on both transports (drift check).
+python3 -I - "$M" "$OUT.socket" <<'PY'
+import json,re,sys
+dbus=[(m.group(1),int(m.group(2))) for m in re.finditer(r"Compositor1\.(\w+) \(uint64 (\d+)",open(sys.argv[1]).read())]
+sock=[]
+for l in open(sys.argv[2]):
+    try: o=json.loads(l)
+    except Exception: continue
+    if "event" in o and o["event"]!="State": sock.append((o["event"],o["serial"]))
+print("dbus events",len(dbus),"socket events",len(sock))
+sys.exit(0 if dbus==sock and dbus else 1)
+PY
+chk "socket feed == D-Bus signals (names+serials)" test $? = 0
+chk "socket: first line is the State event" sh -c 'head -3 "$1" | grep -q "\"event\":\"State\""' sh "$OUT.socket"
 chk "no CRITICAL in log" sh -c '! grep -q CRITICAL "$1"' sh "$LOG"
 # every window id named by a WindowChanged/WindowClosed/FocusChanged was
 # announced by a WindowOpened earlier in the stream

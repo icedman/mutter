@@ -65,6 +65,15 @@ GVariant * meta_ipc_call (MetaIpc     *ipc,
                           GVariant    *params,
                           GError     **error);
 
+MetaPlugin * meta_ipc_get_plugin (MetaIpc *ipc);
+
+/* Argument signature of @method (e.g. "(su)"), NULL if unknown. */
+const char * meta_ipc_method_signature (const char *method);
+
+/* Short error name ("NotFound", ...) for @error; "Failed" for foreign errors
+ * (malformed arguments, etc. are reported as "InvalidArgs" by the core). */
+const char * meta_ipc_error_name (const GError *error);
+
 /* Floating value, or NULL if @name is not a property. */
 GVariant * meta_ipc_get_property (MetaIpc    *ipc,
                                   const char *name);
