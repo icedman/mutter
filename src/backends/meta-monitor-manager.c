@@ -123,6 +123,7 @@ typedef struct _MetaMonitorManagerPrivate
   uint32_t backlight_serial;
 
   gboolean power_save_inhibit_orientation_tracking;
+  gboolean orientation_unmanaged_inhibited;
 } MetaMonitorManagerPrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE (MetaMonitorManager, meta_monitor_manager,
@@ -176,6 +177,8 @@ meta_monitor_manager_set_primary_logical_monitor (MetaMonitorManager *manager,
                                                   MetaLogicalMonitor *logical_monitor)
 {
   manager->primary_logical_monitor = logical_monitor;
+  g_list_foreach (manager->logical_monitors,
+                  (GFunc) meta_logical_monitor_clear_primary, NULL);
   if (logical_monitor)
     meta_logical_monitor_make_primary (logical_monitor);
 }
@@ -310,6 +313,23 @@ meta_monitor_manager_power_save_mode_changed (MetaMonitorManager        *manager
     meta_orientation_manager_uninhibit_tracking (orientation_manager);
 }
 
+void
+meta_monitor_manager_set_power_save_mode (MetaMonitorManager *monitor_manager,
+                                          MetaPowerSave       mode)
+{
+  MetaPowerSaveChangeReason reason;
+  MetaMonitorManagerClass *klass;
+
+  klass = META_MONITOR_MANAGER_GET_CLASS (monitor_manager);
+  if (klass->set_power_save_mode)
+    klass->set_power_save_mode (monitor_manager, mode);
+
+  reason = META_POWER_SAVE_CHANGE_REASON_MODE_CHANGE;
+  meta_monitor_manager_power_save_mode_changed (monitor_manager,
+                                                mode,
+                                                reason);
+}
+
 static void
 power_save_mode_changed (MetaMonitorManager *manager,
                          GParamSpec         *pspec,
@@ -317,9 +337,7 @@ power_save_mode_changed (MetaMonitorManager *manager,
 {
   MetaMonitorManagerPrivate *priv =
     meta_monitor_manager_get_instance_private (manager);
-  MetaMonitorManagerClass *klass;
   int mode = meta_dbus_display_config_get_power_save_mode (manager->display_config);
-  MetaPowerSaveChangeReason reason;
 
   if (mode == META_POWER_SAVE_UNSUPPORTED)
     return;
@@ -331,12 +349,7 @@ power_save_mode_changed (MetaMonitorManager *manager,
       return;
     }
 
-  klass = META_MONITOR_MANAGER_GET_CLASS (manager);
-  if (klass->set_power_save_mode)
-    klass->set_power_save_mode (manager, mode);
-
-  reason = META_POWER_SAVE_CHANGE_REASON_MODE_CHANGE;
-  meta_monitor_manager_power_save_mode_changed (manager, mode, reason);
+  meta_monitor_manager_set_power_save_mode (manager, mode);
 }
 
 void
@@ -979,6 +992,34 @@ handle_initial_orientation_change (MetaOrientationManager *orientation_manager,
   return TRUE;
 }
 
+/*
+ * Inhibit orientation tracking only when the panel orientation is unmanaged
+ * and the initial orientation has already been read. Before the initial read
+ * the sensor must be claimable so handle_initial_orientation_change() can run.
+ */
+static void
+sync_orientation_unmanaged_inhibit (MetaMonitorManager *manager)
+{
+  MetaMonitorManagerPrivate *priv =
+    meta_monitor_manager_get_instance_private (manager);
+  MetaOrientationManager *orientation_manager =
+    meta_backend_get_orientation_manager (manager->backend);
+  gboolean should_inhibit;
+
+  should_inhibit = !manager->panel_orientation_managed &&
+                   priv->initial_orient_change_done;
+
+  if (priv->orientation_unmanaged_inhibited == should_inhibit)
+    return;
+
+  priv->orientation_unmanaged_inhibited = should_inhibit;
+
+  if (should_inhibit)
+    meta_orientation_manager_inhibit_tracking (orientation_manager);
+  else
+    meta_orientation_manager_uninhibit_tracking (orientation_manager);
+}
+
 static void
 orientation_changed (MetaMonitorManager *manager)
 {
@@ -990,13 +1031,11 @@ orientation_changed (MetaMonitorManager *manager)
   if (!priv->initial_orient_change_done)
     {
       priv->initial_orient_change_done = TRUE;
-      if (handle_initial_orientation_change (orientation_manager, manager))
-        {
-          meta_orientation_manager_inhibit_tracking (orientation_manager);
-          return;
-        }
 
-      meta_orientation_manager_inhibit_tracking (orientation_manager);
+      sync_orientation_unmanaged_inhibit (manager);
+
+      if (handle_initial_orientation_change (orientation_manager, manager))
+        return;
     }
 
   if (!manager->panel_orientation_managed)
@@ -1098,17 +1137,19 @@ update_panel_orientation_managed (MetaMonitorManager *manager)
   MetaOrientationManager *orientation_manager;
   ClutterBackend *clutter_backend;
   ClutterSeat *seat;
+  MetaMonitor *builtin_monitor;
   gboolean panel_orientation_managed;
 
   clutter_backend = meta_backend_get_clutter_backend (manager->backend);
   seat = clutter_backend_get_default_seat (clutter_backend);
 
   orientation_manager = meta_backend_get_orientation_manager (manager->backend);
+  builtin_monitor = meta_monitor_manager_get_builtin_monitor (manager);
 
   panel_orientation_managed =
     (clutter_seat_get_touch_mode (seat) &&
      meta_orientation_manager_has_accelerometer (orientation_manager) &&
-     meta_monitor_manager_get_builtin_monitor (manager));
+     builtin_monitor);
 
   if (manager->panel_orientation_managed == panel_orientation_managed)
     return;
@@ -1120,32 +1161,30 @@ update_panel_orientation_managed (MetaMonitorManager *manager)
   meta_dbus_display_config_set_panel_orientation_managed (manager->display_config,
                                                           manager->panel_orientation_managed);
 
-  if (panel_orientation_managed)
-    {
-      meta_orientation_manager_uninhibit_tracking (orientation_manager);
+  sync_orientation_unmanaged_inhibit (manager);
 
-      /* Claiming the sensor is asynchronous. We listen to
-       * MetaOrientationManager::sensor-active to rotate to the current orientation
-       * once the sensor is claimed.
-       */
-    }
-  else
+  /* When transitioning to managed, claiming the sensor is asynchronous; we
+   * listen to MetaOrientationManager::sensor-active to rotate to the current
+   * orientation once it's claimed. When transitioning to unmanaged, rotate
+   * back to a normal transform.
+   */
+  if (!panel_orientation_managed)
     {
       MetaMonitorsConfig *current_config =
         meta_monitor_config_manager_get_current (manager->config_manager);
 
-      meta_orientation_manager_inhibit_tracking (orientation_manager);
-
-      /* Rotate back to normal transform when orientation goes unmanaged */
       if (current_config)
         {
+          MtkMonitorTransform transform = MTK_MONITOR_TRANSFORM_NORMAL;
           g_autoptr (MetaMonitorsConfig) config = NULL;
           g_autoptr (GError) error = NULL;
 
+          if (builtin_monitor)
+            transform = meta_monitor_logical_to_crtc_transform (builtin_monitor, transform);
+
           config =
             meta_monitor_config_manager_create_for_orientation (manager->config_manager,
-                                                                current_config,
-                                                                MTK_MONITOR_TRANSFORM_NORMAL);
+                                                                current_config, transform);
 
           if (config)
             {

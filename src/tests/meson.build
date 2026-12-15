@@ -348,6 +348,17 @@ test_cases += [
     ],
   },
   {
+    'name': 'monitor-orientation-phone-tests',
+    'suite': 'backend',
+    'sources': [
+      'monitor-orientation-phone-tests.c',
+      monitor_tests_common,
+    ],
+    'depends': [
+      monitor_tests_common_deps,
+    ],
+  },
+  {
     'name': 'monitor-custom-config-tests',
     'suite': 'backend',
     'sources': [
@@ -1029,6 +1040,7 @@ wayland_test_cases = [
       test_client_executables.get('xdg-toplevel-bounds'),
       test_client_executables.get('toplevel-reuse-surface'),
       test_client_executables.get('toplevel-show-states'),
+      test_client_executables.get('resize-state'),
     ],
   },
   {
@@ -1100,6 +1112,7 @@ wayland_test_cases = [
     ],
     'depends': [
       test_client_executables.get('xdg-foreign'),
+      test_client_executables.get('xdg-foreign-parent-of-destroyed'),
     ],
   },
   {
