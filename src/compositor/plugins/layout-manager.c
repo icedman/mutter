@@ -83,6 +83,9 @@ struct _LWin
   gulong unmanaged_id;
   gulong position_id;
   gulong size_id;
+  gulong max_h_id;
+  gulong max_v_id;
+  gulong full_id;
 };
 
 #define GRAB_PANELS 3
@@ -476,6 +479,8 @@ lwin_tree_add (MetaLayoutManager *self,
     lw->floating = TRUE;
 }
 
+static int arranging; /* >0 while we change maximize state ourselves */
+
 static void
 arrange_workspace (MetaLayoutManager *self,
                    int                monitor,
@@ -509,7 +514,11 @@ arrange_workspace (MetaLayoutManager *self,
         continue;
 
       if (meta_window_is_maximized (lw->window))
-        meta_window_unmaximize (lw->window);
+        {
+          arranging++;
+          meta_window_unmaximize (lw->window);
+          arranging--;
+        }
 
       lw->was_tiled = TRUE;
       meta_window_get_frame_rect (lw->window, &cur);
@@ -772,6 +781,21 @@ on_window_geometry_changed (MetaWindow *window,
   record_float_rect (window, lw);
 }
 
+/* Leaving maximized/fullscreen: Mutter restores the old size on its own and
+ * nothing else would ask the layout to place the window again. */
+static void
+on_window_state_changed (MetaWindow *window,
+                         GParamSpec *pspec,
+                         LWin       *lw)
+{
+  if (arranging > 0 || lw->hidden_by_layout ||
+      meta_window_is_fullscreen (window) || meta_window_is_maximized (window))
+    return;
+
+  if (lwin_tiled (lw->manager, lw))
+    arrange_workspace (lw->manager, lw->monitor, lw->workspace);
+}
+
 static void
 on_window_unmanaged (MetaWindow *window,
                      LWin       *lw)
@@ -793,6 +817,12 @@ lwin_free (LWin *lw)
     g_signal_handler_disconnect (lw->window, lw->position_id);
   if (lw->size_id)
     g_signal_handler_disconnect (lw->window, lw->size_id);
+  if (lw->max_h_id)
+    g_signal_handler_disconnect (lw->window, lw->max_h_id);
+  if (lw->max_v_id)
+    g_signal_handler_disconnect (lw->window, lw->max_v_id);
+  if (lw->full_id)
+    g_signal_handler_disconnect (lw->window, lw->full_id);
   g_free (lw);
 }
 
@@ -828,6 +858,12 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
                                       G_CALLBACK (on_window_geometry_changed), lw);
   lw->size_id = g_signal_connect (window, "size-changed",
                                   G_CALLBACK (on_window_geometry_changed), lw);
+  lw->max_h_id = g_signal_connect (window, "notify::maximized-horizontally",
+                                   G_CALLBACK (on_window_state_changed), lw);
+  lw->max_v_id = g_signal_connect (window, "notify::maximized-vertically",
+                                   G_CALLBACK (on_window_state_changed), lw);
+  lw->full_id = g_signal_connect (window, "notify::fullscreen",
+                                  G_CALLBACK (on_window_state_changed), lw);
   record_float_rect (window, lw);
 
   /* Can't be sized by us: keep it out of the tree. meta_window_allows_resize()
