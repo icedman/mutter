@@ -11,6 +11,7 @@
 
 #include "compositor/plugins/keybindings.h"
 
+#include <gio/gio.h>
 #include <string.h>
 
 #include "clutter/clutter.h"
@@ -24,6 +25,8 @@ struct _MetaKeybindings
   MetaDisplay *display;
   GHashTable *actions; /* guint action id -> char *command */
   gulong activated_id;
+  guint register_id;
+  gboolean deferred;
 };
 
 static void
@@ -130,26 +133,86 @@ register_binding (MetaKeybindings *self,
                        g_steal_pointer (&command));
 }
 
-MetaKeybindings *
-meta_keybindings_new (MetaPlugin *plugin)
+static const char * const gsettings_keybinding_schemas[] = {
+  "org.gnome.desktop.wm.keybindings",
+  "org.gnome.mutter.keybindings",
+  "org.gnome.mutter.wayland.keybindings",
+  NULL
+};
+
+/*
+ * Empties every keybinding key in Mutter's keybinding schemas so that only
+ * the config file's bindings are active. This is only safe with the
+ * in-process memory backend (GSETTINGS_BACKEND=memory), where writes never
+ * reach dconf; with any other backend it would clobber the user's settings,
+ * so it refuses. VT switching (switch-to-session-*) is left alone so a
+ * native session can always escape to a console.
+ */
+static gboolean
+clear_gsettings_keybindings (void)
 {
-  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
-  MetaKeybindings *self;
-  JsonObject *root, *vars = NULL;
+  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
+  const char *backend_name = g_getenv ("GSETTINGS_BACKEND");
+  const char *empty[] = { NULL };
+  int i;
+
+  if (g_strcmp0 (backend_name, "memory") != 0)
+    {
+      g_warning ("GSettings keybindings left active: GSETTINGS_BACKEND is '%s', "
+                 "start mutter with GSETTINGS_BACKEND=memory to ignore them",
+                 backend_name ? backend_name : "(unset)");
+      return FALSE;
+    }
+
+  for (i = 0; gsettings_keybinding_schemas[i]; i++)
+    {
+      g_autoptr (GSettingsSchema) schema =
+        g_settings_schema_source_lookup (source,
+                                         gsettings_keybinding_schemas[i],
+                                         TRUE);
+      g_autoptr (GSettings) settings = NULL;
+      g_auto (GStrv) keys = NULL;
+      int k;
+
+      if (!schema)
+        continue;
+
+      settings = g_settings_new_full (schema, NULL, NULL);
+      keys = g_settings_schema_list_keys (schema);
+      for (k = 0; keys[k]; k++)
+        {
+          g_autoptr (GSettingsSchemaKey) key =
+            g_settings_schema_get_key (schema, keys[k]);
+
+          if (g_str_has_prefix (keys[k], "switch-to-session-") ||
+              !g_variant_type_equal (g_settings_schema_key_get_value_type (key),
+                                     G_VARIANT_TYPE_STRING_ARRAY))
+            continue;
+
+          g_settings_set_strv (settings, keys[k], empty);
+        }
+    }
+
+  return TRUE;
+}
+
+/* Parses and grabs the "bindings" array; returns FALSE if there is none. */
+static gboolean
+register_all (MetaKeybindings *self,
+              JsonParser      *parser)
+{
+  JsonObject *root = json_node_get_object (json_parser_get_root (parser));
+  JsonObject *vars = NULL;
   JsonArray *bindings;
   guint i;
 
-  if (!parser)
-    return NULL;
-
-  root = json_node_get_object (json_parser_get_root (parser));
   if (!json_object_has_member (root, "bindings"))
-    return NULL;
+    return FALSE;
 
   if (!JSON_NODE_HOLDS_ARRAY (json_object_get_member (root, "bindings")))
     {
       g_warning ("'bindings' must be an array");
-      return NULL;
+      return FALSE;
     }
   bindings = json_object_get_array_member (root, "bindings");
 
@@ -163,16 +226,73 @@ meta_keybindings_new (MetaPlugin *plugin)
         g_warning ("'vars' must be an object");
     }
 
+  if (clear_gsettings_keybindings ())
+    self->deferred = TRUE;
+
+  if (!self->deferred)
+    {
+      for (i = 0; i < json_array_get_length (bindings); i++)
+        register_binding (self, vars, json_array_get_element (bindings, i), i);
+    }
+
+  return TRUE;
+}
+
+static gboolean
+register_deferred (gpointer user_data)
+{
+  MetaKeybindings *self = user_data;
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  JsonObject *root, *vars = NULL;
+  JsonArray *bindings;
+  guint i;
+
+  self->register_id = 0;
+  if (!parser)
+    return G_SOURCE_REMOVE;
+
+  root = json_node_get_object (json_parser_get_root (parser));
+  bindings = json_object_get_array_member (root, "bindings");
+  if (json_object_has_member (root, "vars") &&
+      JSON_NODE_HOLDS_OBJECT (json_object_get_member (root, "vars")))
+    vars = json_object_get_object_member (root, "vars");
+
+  for (i = 0; i < json_array_get_length (bindings); i++)
+    register_binding (self, vars, json_array_get_element (bindings, i), i);
+
+  return G_SOURCE_REMOVE;
+}
+
+MetaKeybindings *
+meta_keybindings_new (MetaPlugin *plugin)
+{
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  MetaKeybindings *self;
+
+  if (!parser)
+    return NULL;
+
   self = g_new0 (MetaKeybindings, 1);
   self->plugin = plugin;
   self->display = meta_plugin_get_display (plugin);
   self->actions = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+
+  if (!register_all (self, parser))
+    {
+      g_hash_table_unref (self->actions);
+      g_free (self);
+      return NULL;
+    }
+
   self->activated_id =
     g_signal_connect (self->display, "accelerator-activated",
                       G_CALLBACK (on_accelerator_activated), self);
 
-  for (i = 0; i < json_array_get_length (bindings); i++)
-    register_binding (self, vars, json_array_get_element (bindings, i), i);
+  /* Mutter applies the emptied GSettings keys from idle callbacks; grabbing
+   * before that finishes would collide with the stock bindings. */
+  if (self->deferred)
+    self->register_id = g_idle_add_full (G_PRIORITY_LOW, register_deferred,
+                                         self, NULL);
 
   return self;
 }
@@ -186,6 +306,7 @@ meta_keybindings_free (MetaKeybindings *self)
   if (!self)
     return;
 
+  g_clear_handle_id (&self->register_id, g_source_remove);
   g_clear_signal_handler (&self->activated_id, self->display);
 
   g_hash_table_iter_init (&iter, self->actions);
