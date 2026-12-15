@@ -16,5 +16,6 @@ typedef struct _MetaIpcSocket MetaIpcSocket;
  * adapter over the same core as the D-Bus transport. Path:
  * $MUTTER_IPC_SOCKET, else $XDG_RUNTIME_DIR/mutterland-$WAYLAND_DISPLAY.sock.
  * Returns NULL (after a warning) if the socket can't be created. */
-MetaIpcSocket * meta_ipc_socket_new  (MetaIpc *ipc);
+MetaIpcSocket * meta_ipc_socket_new  (MetaIpc  *ipc,
+                                        gboolean  import_env);
 void            meta_ipc_socket_free (MetaIpcSocket *socket);

@@ -466,8 +466,27 @@ socket_path (MetaIpc *ipc)
   return g_build_filename (runtime, name, NULL);
 }
 
+/* Make the variable visible to what we did not spawn: systemd user services
+ * and D-Bus-activated apps (what niri does for NIRI_SOCKET). Fire and forget;
+ * the tool is absent on some systems, which is fine. */
+static void
+import_environment (void)
+{
+  char *argv[] = { (char *) "dbus-update-activation-environment",
+                   (char *) "--systemd", (char *) "MUTTERLAND_SOCKET", NULL };
+  g_autoptr (GError) error = NULL;
+
+  if (!g_spawn_async (NULL, argv, NULL,
+                      G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                      G_SPAWN_STDERR_TO_DEV_NULL,
+                      NULL, NULL, NULL, &error))
+    g_message ("IPC: not importing MUTTERLAND_SOCKET into the session: %s",
+               error->message);
+}
+
 MetaIpcSocket *
-meta_ipc_socket_new (MetaIpc *ipc)
+meta_ipc_socket_new (MetaIpc  *ipc,
+                     gboolean  import_env)
 {
   MetaIpcSocket *self = g_new0 (MetaIpcSocket, 1);
   g_autoptr (GError) error = NULL;
@@ -525,6 +544,10 @@ meta_ipc_socket_new (MetaIpc *ipc)
   /* Clients we launch find us without guessing the name. */
   g_setenv ("MUTTERLAND_SOCKET", self->path, TRUE);
   g_message ("IPC: socket %s", self->path);
+
+  /* Not for tests or nested runs: MUTTER_IPC_SOCKET means "private". */
+  if (import_env && !g_getenv ("MUTTER_IPC_SOCKET"))
+    import_environment ();
   return self;
 }
 

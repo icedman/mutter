@@ -79,6 +79,7 @@ struct _MetaIpc
   MetaIpcToplevelList *toplevels;
   MetaIpcWorkspaces *workspaces;
   gboolean want_wayland;
+  gboolean import_env;
 };
 
 /* --- window predicates and lookup -------------------------------------- */
@@ -1188,6 +1189,7 @@ read_config (MetaIpc  *self,
   *want_socket = FALSE;
   self->allow_exec = FALSE;
   self->want_wayland = FALSE;
+  self->import_env = TRUE;
 
   if (root && JSON_NODE_HOLDS_OBJECT (root) &&
       json_object_has_member (json_node_get_object (root), "ipc"))
@@ -1207,6 +1209,7 @@ read_config (MetaIpc  *self,
   *want_socket = json_object_get_boolean_member_with_default (cfg, "socket", FALSE);
   self->allow_exec = json_object_get_boolean_member_with_default (cfg, "allow_exec", FALSE);
   self->want_wayland = json_object_get_boolean_member_with_default (cfg, "wayland", FALSE);
+  self->import_env = json_object_get_boolean_member_with_default (cfg, "import_env", TRUE);
   return TRUE;
 }
 
@@ -1264,7 +1267,7 @@ meta_ipc_new (MetaPlugin *plugin)
   if (want_dbus)
     self->dbus = meta_ipc_dbus_new (self);
   if (want_socket)
-    self->socket = meta_ipc_socket_new (self);
+    self->socket = meta_ipc_socket_new (self, self->import_env);
 
   if (self->want_wayland)
     {
