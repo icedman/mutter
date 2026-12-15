@@ -497,9 +497,9 @@ ensure_handles (MetaWindowActor       *window_actor,
           clutter_actor_add_child (CLUTTER_ACTOR (window_actor), handle);
           set->handle[i] = handle;
           /* Destroyed with the parent; forget the pointer then. */
-          g_signal_connect (handle, "destroy",
-                            G_CALLBACK (g_nullify_pointer),
-                            &set->handle[i]);
+          g_signal_connect_swapped (handle, "destroy",
+                                    G_CALLBACK (g_nullify_pointer),
+                                    &set->handle[i]);
         }
       g_object_set_qdata_full (G_OBJECT (window_actor), handles_quark (), set,
                                (GDestroyNotify) handle_set_free);
