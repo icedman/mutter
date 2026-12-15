@@ -1142,6 +1142,104 @@ on_map_effect_stopped (ClutterTimeline    *timeline,
   g_free (data);
 }
 
+static void
+map_effect_start (MetaPlugin      *plugin,
+                  MetaWindowActor *window_actor)
+{
+  ClutterActor *actor = CLUTTER_ACTOR (window_actor);
+  EffectCompleteData *data = g_new0 (EffectCompleteData, 1);
+  ActorPrivate *apriv = get_actor_private (window_actor);
+
+  apriv->tml_map = actor_animate (actor,
+                                  CLUTTER_EASE_OUT_QUAD,
+                                  ANIMATION_MAP,
+                                  "opacity", 255,
+                                  "scale-x", 1.0,
+                                  "scale-y", 1.0,
+                                  NULL);
+  if (apriv->tml_map)
+    {
+      data->actor = actor;
+      data->plugin = plugin;
+      g_signal_connect (apriv->tml_map, "stopped",
+                        G_CALLBACK (on_map_effect_stopped),
+                        data);
+    }
+  else
+    {
+      g_free (data);
+      meta_plugin_map_completed (plugin, window_actor);
+    }
+}
+
+#define MAP_WAIT_MS 120
+
+typedef struct
+{
+  MetaPlugin *plugin;
+  GWeakRef actor;
+  MetaWindow *window;
+  gulong size_id, pos_id;
+  guint timeout_id;
+  gboolean done;
+} MapWait;
+
+static void
+map_wait_finish (MapWait *w)
+{
+  MetaWindowActor *actor;
+
+  if (w->done)
+    return;
+  w->done = TRUE;
+
+  actor = g_weak_ref_get (&w->actor);
+  if (actor)
+    {
+      if (w->size_id)
+        g_signal_handler_disconnect (w->window, w->size_id);
+      if (w->pos_id)
+        g_signal_handler_disconnect (w->window, w->pos_id);
+      map_effect_start (w->plugin, actor);
+      g_object_unref (actor);
+    }
+  w->size_id = w->pos_id = 0;
+}
+
+static void
+on_map_wait_geometry (MetaWindow *window,
+                      MapWait    *w)
+{
+  /* Let the client's first frame at the new size reach the screen. */
+  map_wait_finish (w);
+}
+
+static gboolean
+on_map_wait_timeout (MapWait *w)
+{
+  w->timeout_id = 0;
+  map_wait_finish (w);
+  g_weak_ref_clear (&w->actor);
+  g_free (w);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+map_wait_start (MetaPlugin      *plugin,
+                MetaWindowActor *window_actor)
+{
+  MapWait *w = g_new0 (MapWait, 1);
+
+  w->plugin = plugin;
+  w->window = meta_window_actor_get_meta_window (window_actor);
+  g_weak_ref_init (&w->actor, window_actor);
+  w->size_id = g_signal_connect (w->window, "size-changed",
+                                 G_CALLBACK (on_map_wait_geometry), w);
+  w->pos_id = g_signal_connect (w->window, "position-changed",
+                                G_CALLBACK (on_map_wait_geometry), w);
+  w->timeout_id = g_timeout_add (MAP_WAIT_MS, (GSourceFunc) on_map_wait_timeout, w);
+}
+
 /*
  * Simple map handler: it applies a scale effect which must be reversed on
  * completion).
@@ -1163,34 +1261,19 @@ map (MetaPlugin *plugin, MetaWindowActor *window_actor)
 
   if (type == META_WINDOW_NORMAL)
     {
-      EffectCompleteData *data = g_new0 (EffectCompleteData, 1);
-      ActorPrivate *apriv = get_actor_private (window_actor);
-
       clutter_actor_set_pivot_point (actor, 0.5, 0.5);
       clutter_actor_set_opacity (actor, 0);
       clutter_actor_set_scale (actor, 0.9, 0.9);
       clutter_actor_show (actor);
 
-      apriv->tml_map = actor_animate (actor,
-                                      CLUTTER_EASE_OUT_QUAD,
-                                      ANIMATION_MAP,
-                                      "opacity", 255,
-                                      "scale-x", 1.0,
-                                      "scale-y", 1.0,
-                                      NULL);
-      if (apriv->tml_map)
-        {
-          data->actor = actor;
-          data->plugin = plugin;
-          g_signal_connect (apriv->tml_map, "stopped",
-                            G_CALLBACK (on_map_effect_stopped),
-                            data);
-        }
+      /* A window the layout is about to place is invisible until the client
+       * has taken its new size, so neither the old-size buffer nor the
+       * border shows up at the initial position. */
+      if (priv->layout &&
+          meta_layout_manager_window_awaiting_placement (priv->layout, meta_window))
+        map_wait_start (plugin, window_actor);
       else
-        {
-          g_free (data);
-          meta_plugin_map_completed (plugin, window_actor);
-        }
+        map_effect_start (plugin, window_actor);
     }
   else
     meta_plugin_map_completed (plugin, window_actor);

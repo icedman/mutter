@@ -47,6 +47,8 @@ void meta_layout_manager_window_mapped (MetaLayoutManager *manager,
 
 /* TRUE if @window is being shown/hidden by the layout system, in which case
  * the plugin must not animate it (and must complete the effect at once). */
+gboolean meta_layout_manager_window_awaiting_placement (MetaLayoutManager *manager,
+                                                        MetaWindow        *window);
 gboolean meta_layout_manager_skip_animation (MetaWindow *window);
 
 /* Commands (act on the focused monitor). Indices are 0-based here. */

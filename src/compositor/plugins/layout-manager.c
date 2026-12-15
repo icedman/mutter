@@ -903,6 +903,17 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
   lw->placed = TRUE;
 }
 
+/* TRUE when @window was just put in a tiling tree on a visible workspace, so
+ * its client is about to be resized. */
+gboolean
+meta_layout_manager_window_awaiting_placement (MetaLayoutManager *self,
+                                               MetaWindow        *window)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+
+  return lw && !lw->hidden_by_layout && lwin_tiled (self, lw);
+}
+
 /* --- display / monitor signals ----------------------------------------- */
 
 static void
