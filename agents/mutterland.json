@@ -24,7 +24,8 @@
     "output_management": true,
     "gamma": true,
     "background_effect": true,
-    "data_control": true
+    "data_control": true,
+    "screencopy": true
   },
 
   "layout": {
@@ -107,6 +108,9 @@
     { "keys": "<Super>b",      "dispatch": "exec $browser" },
     { "keys": "<Super>e",      "dispatch": "exec $files" },
 
+    { "keys": "<Super>F6", "dispatch": "exec dms screenshot" },
+    { "keys": "<Super><Alt>F6", "dispatch": "exec dms screenshot window" },
+    { "keys": "<Super><Shift>F6", "dispatch": "exec dms screenshot full" },
     { "keys": "<Super>space", "dispatch": "exec dms ipc call spotlight toggle" },
     
     { "keys": "<Super>q",         "dispatch": "closeWindow" },

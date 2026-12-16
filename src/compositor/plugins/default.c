@@ -46,6 +46,8 @@
 #include "compositor/plugins/background-effect.h"
 #include "compositor/plugins/data-control.h"
 #include "compositor/plugins/gamma-control.h"
+#include "compositor/plugins/introspect.h"
+#include "compositor/plugins/screencopy.h"
 #include "compositor/plugins/output-management.h"
 #include "compositor/plugins/ipc-core.h"
 #include "compositor/plugins/keybindings.h"
@@ -171,6 +173,8 @@ struct _MetaDefaultPluginPrivate
   MetaIdleNotify *idle_notify;
   MetaOutputManagement *output_management;
   MetaGammaControl *gamma_control;
+  MetaScreencopy *screencopy;
+  MetaIntrospect *introspect;
   MetaDataControl *data_control;
   MetaBackgroundEffect *background_effect;
   MetaSessionLock *session_lock;
@@ -235,6 +239,8 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->session_lock, meta_session_lock_free);
   g_clear_pointer (&priv->background_effect, meta_background_effect_free);
   g_clear_pointer (&priv->data_control, meta_data_control_free);
+  g_clear_pointer (&priv->screencopy, meta_screencopy_free);
+  g_clear_pointer (&priv->introspect, meta_introspect_free);
   g_clear_pointer (&priv->gamma_control, meta_gamma_control_free);
   g_clear_pointer (&priv->output_management, meta_output_management_free);
   g_clear_pointer (&priv->idle_notify, meta_idle_notify_free);
@@ -481,9 +487,6 @@ on_reset_keymap_description (MetaBackend       *backend,
     return NULL;
 }
 
-static void
-start (MetaPlugin *plugin)
-{
 /*
  * When run as a managed session (MUTTERLAND_SESSION=1, set by
  * mutterland.service), publish the compositor's environment to systemd and
@@ -516,6 +519,9 @@ import_session_environment (void)
     g_warning ("Failed to import session environment: %s", error->message);
 }
 
+static void
+start (MetaPlugin *plugin)
+{
   MetaDefaultPlugin *self = META_DEFAULT_PLUGIN (plugin);
   MetaDisplay *display = meta_plugin_get_display (plugin);
   MetaContext *context = meta_display_get_context (display);
@@ -543,6 +549,8 @@ import_session_environment (void)
   self->priv->idle_notify = meta_idle_notify_new (plugin);
   self->priv->output_management = meta_output_management_new (plugin);
   self->priv->gamma_control = meta_gamma_control_new (plugin);
+  self->priv->screencopy = meta_screencopy_new (plugin);
+  self->priv->introspect = meta_introspect_new (plugin);
   self->priv->data_control = meta_data_control_new (plugin);
   self->priv->background_effect = meta_background_effect_new (plugin);
   self->priv->session_lock = meta_session_lock_new (plugin);
@@ -552,11 +560,11 @@ import_session_environment (void)
   self->priv->gestures = meta_gestures_new (plugin);
   self->priv->layout = meta_layout_manager_new (plugin);
   self->priv->ipc = meta_ipc_new (plugin);
+  import_session_environment ();
   self->priv->autostart = meta_autostart_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }
-  import_session_environment ();
 
 /*
  * Interactive workspace switch (touchpad gestures). The previous, current and

@@ -170,6 +170,7 @@ Optional Wayland globals, each a boolean under `protocols`:
 | `gamma` | `zwlr_gamma_control_manager_v1` (night-light tools; takes over via the color device's calibration mode, restored when the client exits) | `true` |
 | `background_effect` | `ext_background_effect_manager_v1` (backdrop blur of a client-chosen region; the blur effect sits ahead of the window border effect on the window actor) | `true` |
 | `data_control` | `ext_data_control_manager_v1` (clipboard managers, `wl-clipboard --watch`). Any client that binds it can read the clipboard, so it is **off** by default | `false` |
+| `screencopy` | `zwlr_screencopy_manager_v1` v3 (`grim`, `dms screenshot`; `wl_shm` buffers only, output and region capture, optional cursor). Any client that binds it can read everything on screen, so it is **off** by default. Copies fail while the session is locked | `false` |
 
 ## session_lock
 

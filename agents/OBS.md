@@ -94,3 +94,37 @@ Recommended first target: **the gnome backend for ScreenCast + RemoteDesktop**. 
 - [xdg-desktop-portal-gnome `screencast.c`](https://raw.githubusercontent.com/GNOME/xdg-desktop-portal-gnome/main/src/screencast.c)
 - [xdg-desktop-portal-wlr: systemd user services, pam, and environment variables](https://www.github.com/emersion/xdg-desktop-portal-wlr/wiki/systemd-user-services,-pam,-and-environment-variables)
 - [Mutter issue 2532: OBS capture with NVIDIA + Wayland](https://gitlab.gnome.org/GNOME/mutter/-/issues/2532)
+
+## Window capture: `org.gnome.Shell.Introspect`
+
+Screen capture worked once the portal was running, but OBS's "Window Capture
+(PipeWire)" listed no windows. The portal backend (xdg-desktop-portal-gnome)
+builds its window picker from `org.gnome.Shell.Introspect.GetWindows` and
+refreshes it on `WindowsChanged`. Mutterland did not own that name, so the
+picker was empty.
+
+`src/compositor/plugins/introspect.c` now implements the interface:
+
+- `GetWindows` returns `a{ta{sv}}` keyed by `meta_window_get_id()`. That is the
+  id `org.gnome.Mutter.ScreenCast.RecordWindow` resolves with
+  `meta_display_get_window_from_id`, so a picked window maps to a stream.
+  Keys: `app-id`, `title`, `wm-class`, `client-type`, `is-hidden`, `has-focus`,
+  `width`, `height`. Only normal, dialog, modal-dialog and utility windows
+  are listed.
+- `GetRunningApplications`, plus the `version` (3), `AnimationsEnabled` and
+  `ScreenSize` properties.
+- `WindowsChanged` / `RunningApplicationsChanged`, debounced to 50 ms, on
+  window create/unmanage, focus, title and wm-class changes.
+- Access control: only the owners of `org.freedesktop.impl.portal.desktop.gnome`
+  and `.gtk` may call it (as gnome-kiosk does). Set
+  `MUTTERLAND_INTROSPECT_UNSAFE=1` to allow any caller, for debugging.
+
+Test: `agents/test-introspect.sh` starts the uninstalled build headless on a
+private bus. It checks access denial, an empty list, two `foot` windows listed
+with title and app-id, the properties, `RecordWindow` accepting a listed id,
+and `WindowsChanged` on window open and close. All checks pass.
+
+To pick this up on the real session: reinstall the plugin
+(`./mutterland.py --no-build`), then log out and back in.
+
+Still missing: `org.gnome.Shell.Screenshot`, which the Screenshot portal uses.

@@ -65,7 +65,7 @@ Layer-shell, session-lock and toplevel management are all present in this tree, 
 | Output management (scale, display settings) | `zwlr_output_manager_v1` | **Now yes** (`output-management.c`) | Was: `outputs: []`. Test, apply, disable/enable and scale changes verified headless |
 | Blur behind surfaces | `ext_background_effect_v1` | **Now yes** (`background-effect.c`, `blur-effect.c`) | Blur of the requested region verified by screenshot in a headless run |
 | Monitor DPMS | `zwlr_output_power_manager_v1` | **No** | Not exercised |
-| Screenshots / screen picker | `zwlr_screencopy_manager_v1` | **No** | Not exercised (found in the `dms` binary strings) |
+| Screenshots / screen picker | `zwlr_screencopy_manager_v1` | **Now yes** (`screencopy.c`, needs `protocols.screencopy: true`, `wl_shm` only) | Not yet tested with `grim`/`dms` |
 | Color management | `wp_color_manager_v1` | Present in mutter core (`meta-wayland-color-management.c`) | Not exercised (found in binary strings) |
 | Idle / lock timeouts | `ext_idle_notify_v1` | Not checked | — |
 | Brightness, network, bluetooth, audio, notifications | D-Bus / sysfs / logind | Compositor-independent | Worked |
@@ -88,7 +88,7 @@ Ranked by value:
 
 1. **Make `dms` identify the compositor.** Its only hook is the whitelist of `/proc/<pid>/comm` values and env vars. Options: (a) run the compositor binary under a recognised name (not sensible), or (b) upstream a `mutterland`/`mutter` entry to DMS. Until then "unknown/generic" is the supported path and works for bar, dock, launcher, lock and notifications.
 2. ~~`ext-data-control-v1`~~, ~~`wlr-gamma-control`~~, ~~`wlr-output-management`~~ and ~~`ext-background-effect-v1`~~ are implemented (see the table above and `protocols` in CONFIG.md).
-3. **`wlr-output-power-management`** (DPMS) is still missing, as are `wlr-data-control` and `wlr-screencopy`.
+3. **`wlr-output-power-management`** (DPMS) is still missing and `wlr-data-control` (wlr variant).
 6. **Workspace IPC.** DMS has no generic backend, so the bar's workspace widget will stay empty until the `ext_workspace_v1` bridge is used by DMS. For a custom integration use the D-Bus `org.mutterland.Compositor1` interface (`agents/IPC.md`) and a DMS plugin (`~/.config/DankMaterialShell/plugins`).
 7. Minimize buttons / `supportsMinimize`: DMS enables them because it does not see a tiling compositor. `Compositor.qml` treats `XDG_CURRENT_DESKTOP` values like `dwl` or `river` as tiling, which hides the minimize buttons. That would not change `CompositorService`, which uses the socket owner.
 
