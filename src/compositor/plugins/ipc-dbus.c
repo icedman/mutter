@@ -89,6 +89,7 @@ static const char introspection_xml[] =
   "    <property name='Serial' type='t' access='read'/>"
   "    <property name='Features' type='as' access='read'/>"
   "    <property name='ExecAllowed' type='b' access='read'/>"
+  "    <property name='Locked' type='b' access='read'/>"
   "  </interface>"
   "</node>";
 

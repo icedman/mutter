@@ -10,6 +10,7 @@
 #include "config.h"
 
 #include "compositor/plugins/layer-shell.h"
+#include "compositor/plugins/session-lock.h"
 
 #include <wayland-server-core.h>
 
@@ -653,7 +654,8 @@ update_keyboard_focus (MetaLayerShell *shell)
 {
   LayerSurface *holder;
 
-  if (!shell || shell->updating_focus)
+  /* A locked session owns the keyboard focus. */
+  if (!shell || shell->updating_focus || meta_session_lock_is_active ())
     return;
 
   holder = find_exclusive_focus_holder (shell);

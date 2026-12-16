@@ -12,6 +12,7 @@
 #include "compositor/plugins/commands.h"
 #include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/layout-tree.h"
+#include "compositor/plugins/session-lock.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -540,6 +541,10 @@ meta_commands_dispatch_full (MetaPlugin         *plugin,
   g_autoptr (GError) error = NULL;
   g_auto (GStrv) argv = NULL;
   const Command *cmd;
+
+  /* No command (spawning, focus, workspace changes...) while locked. */
+  if (meta_session_lock_is_active ())
+    return META_COMMAND_DENIED;
 
   if (!command ||
       !g_shell_parse_argv (command, NULL, &argv, &error) || !argv || !argv[0])

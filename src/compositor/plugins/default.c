@@ -52,6 +52,7 @@
 #include "compositor/plugins/layout-anim.h"
 #include "compositor/plugins/layout-manager.h"
 #include "compositor/plugins/workspace-grab.h"
+#include "compositor/plugins/session-lock.h"
 #include "compositor/plugins/xdg-decoration.h"
 
 typedef enum
@@ -162,8 +163,18 @@ struct _MetaDefaultPluginPrivate
   MetaIpc *ipc;
   MetaAutostart *autostart;
   MetaXdgDecoration *xdg_decoration;
+  MetaSessionLock *session_lock;
   MetaBorderStyle border_style;
 };
+
+static gboolean
+keybinding_filter (MetaPlugin     *plugin,
+                   MetaKeyBinding *binding)
+{
+  /* While locked no compositor keybinding fires; the key goes on to the
+   * lock surface instead. */
+  return meta_session_lock_is_active ();
+}
 
 META_PLUGIN_DECLARE_WITH_CODE (MetaDefaultPlugin, meta_default_plugin,
                                G_ADD_PRIVATE_DYNAMIC (MetaDefaultPlugin));
@@ -211,6 +222,7 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->layout, meta_layout_manager_free);
   g_clear_pointer (&priv->keybindings, meta_keybindings_free);
   g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
+  g_clear_pointer (&priv->session_lock, meta_session_lock_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
@@ -236,6 +248,7 @@ meta_default_plugin_class_init (MetaDefaultPluginClass *klass)
   plugin_class->hide_tile_preview = hide_tile_preview;
   plugin_class->kill_window_effects   = kill_window_effects;
   plugin_class->kill_switch_workspace = kill_switch_workspace;
+  plugin_class->keybinding_filter = keybinding_filter;
 }
 
 static void
@@ -480,6 +493,7 @@ start (MetaPlugin *plugin)
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
+  self->priv->session_lock = meta_session_lock_new (plugin);
   meta_border_style_load (&self->priv->border_style);
   meta_window_behavior_load ();
   self->priv->keybindings = meta_keybindings_new (plugin);

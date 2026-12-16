@@ -10,6 +10,7 @@
 #include "config.h"
 
 #include "compositor/plugins/gestures.h"
+#include "compositor/plugins/session-lock.h"
 
 #include <math.h>
 
@@ -419,6 +420,10 @@ on_captured_event (ClutterActor *actor,
   gboolean handled = FALSE;
 
   if (clutter_event_type (event) != CLUTTER_TOUCHPAD_SWIPE)
+    return CLUTTER_EVENT_PROPAGATE;
+
+  /* No compositor gestures while the session is locked. */
+  if (meta_session_lock_is_active ())
     return CLUTTER_EVENT_PROPAGATE;
 
   switch (clutter_event_get_gesture_phase (event))

@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "compositor/plugins/commands.h"
+#include "compositor/plugins/session-lock.h"
 #include "compositor/plugins/ipc-dbus.h"
 #include "compositor/plugins/ipc-i3.h"
 #include "compositor/plugins/ipc-socket.h"
@@ -1101,6 +1102,14 @@ meta_ipc_call (MetaIpc     *self,
   g_autoptr (GVariant) empty = NULL;
   int i;
 
+  /* While locked only read-only state may be queried. */
+  if (meta_session_lock_is_active () && !g_str_equal (method, "GetState"))
+    {
+      g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_DENIED,
+                           "The session is locked");
+      return NULL;
+    }
+
   for (i = 0; i < G_N_ELEMENTS (methods); i++)
     {
       if (!g_str_equal (methods[i].name, method))
@@ -1136,6 +1145,9 @@ meta_ipc_get_property (MetaIpc    *self,
       flush (self);
       return g_variant_new_uint64 (self->serial);
     }
+
+  if (g_str_equal (name, "Locked"))
+    return g_variant_new_boolean (meta_session_lock_is_active ());
 
   if (g_str_equal (name, "ExecAllowed"))
     return g_variant_new_boolean (self->allow_exec);
