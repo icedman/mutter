@@ -494,7 +494,7 @@ test_move (void)
   /* 1 sits in the middle of a vertical stack; no horizontal ancestor. */
   g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_LEFT));
   g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_DOWN));
-  assert_dump (t, "(V 2 3 1)");
+  assert_dump (t, "(V 2 (H 1 3))");
   g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_DOWN));
 
   layout_tree_free (t);
@@ -508,8 +508,30 @@ test_move (void)
   g_assert_true (layout_tree_move (t, W (3), LAYOUT_DIR_LEFT));
   assert_dump (t, "(H 1 3 2)");
   g_assert_false (layout_tree_move (t, W (1), LAYOUT_DIR_LEFT));
+  /* COSMIC: with 3+ siblings, moving onto a neighbour groups the two. */
   g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_RIGHT));
-  assert_dump (t, "(H 3 1 2)");
+  assert_dump (t, "(H (V 1 3) 2)");
+  layout_tree_free (t);
+
+  /* Three columns, focus on the right-most: group it with its left
+   * neighbour, then toggleOrientation flips just that group. */
+  t = new_tree (1000, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  assert_dump (t, "(H 1 2 3)");
+  g_assert_true (layout_tree_move (t, W (3), LAYOUT_DIR_LEFT));
+  assert_dump (t, "(H 1 (V 2 3))");
+  g_assert_true (layout_tree_toggle_orientation (t, W (3)));
+  assert_dump (t, "(H 1 2 3)");
+  layout_tree_free (t);
+
+  /* Exactly two siblings still swap. */
+  t = new_tree (1000, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  g_assert_true (layout_tree_move (t, W (2), LAYOUT_DIR_LEFT));
+  assert_dump (t, "(H 2 1)");
   layout_tree_free (t);
 }
 

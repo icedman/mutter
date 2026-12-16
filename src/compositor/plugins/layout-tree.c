@@ -862,6 +862,43 @@ layout_tree_move (LayoutTree      *tree,
   if (!a)
     return FALSE;
 
+  if (!s->is_split && c == leaf && a->children->len > 2)
+    {
+      /* COSMIC: with three or more siblings, moving onto a neighbouring
+       * window groups the two (perpendicular split, windows keep their
+       * relative order) instead of swapping. toggleOrientation then flips
+       * just that group. Falls through to the swap if there is no room. */
+      LayoutOrientation perp = axis == LAYOUT_ORIENT_HORIZONTAL ?
+                               LAYOUT_ORIENT_VERTICAL : LAYOUT_ORIENT_HORIZONTAL;
+      int extent = perp == LAYOUT_ORIENT_HORIZONTAL ? s->rect.width : s->rect.height;
+
+      if (extent >= 2 * tree->min_size + tree->gap)
+        {
+          Node *group = node_new_split (perp);
+          int i = child_index (a, c);
+
+          g_ptr_array_remove_index (a->children, i);
+          replace_node (tree, s, group);
+          group->weight = s->weight + leaf->weight;
+          s->weight = 0.5;
+          leaf->weight = 0.5;
+          s->parent = group;
+          leaf->parent = group;
+          if (sign < 0)
+            {
+              g_ptr_array_add (group->children, s);
+              g_ptr_array_add (group->children, leaf);
+            }
+          else
+            {
+              g_ptr_array_add (group->children, leaf);
+              g_ptr_array_add (group->children, s);
+            }
+          tree->dirty = TRUE;
+          return TRUE;
+        }
+    }
+
   if (!s->is_split && c == leaf)
     {
       /* Next slot. */

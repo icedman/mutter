@@ -129,7 +129,8 @@ gboolean layout_tree_rotate (LayoutTree *tree,
                              gpointer    window,
                              gboolean    reverse);
 
-/* Moves @window one step in @dir: past a sibling leaf, into a neighbouring
+/* Moves @window one step in @dir: past a sibling leaf (swap; COSMIC-style,
+ * with 3+ siblings it groups with it in a perpendicular split instead), into a neighbouring
  * group (at the slot nearest its centre), or out of its group next to it.
  * Returns FALSE at the edge (same condition as layout_tree_neighbor()
  * returning NULL). */
