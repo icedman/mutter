@@ -88,6 +88,13 @@ META_EXPORT
 ClutterActor * meta_compositor_get_top_window_group (MetaCompositor *compositor);
 
 META_EXPORT
+void meta_compositor_set_capture_restricted (MetaCompositor *compositor,
+                                             gboolean        restricted);
+
+META_EXPORT
+gboolean meta_compositor_is_capture_restricted (MetaCompositor *compositor);
+
+META_EXPORT
 void meta_compositor_disable_unredirect (MetaCompositor *compositor);
 
 META_EXPORT

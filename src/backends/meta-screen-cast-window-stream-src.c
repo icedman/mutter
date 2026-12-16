@@ -26,6 +26,9 @@
 #include "backends/meta-screen-cast-window.h"
 #include "backends/meta-screen-cast-window-stream.h"
 #include "compositor/meta-window-actor-private.h"
+#include "meta/compositor.h"
+#include "meta/display.h"
+#include "meta/window.h"
 
 struct _MetaScreenCastWindowStreamSrc
 {
@@ -324,6 +327,14 @@ maybe_blit_cursor_sprite (MetaScreenCastWindowStreamSrc *window_src,
 }
 
 static gboolean
+is_capture_restricted (MetaScreenCastWindowStreamSrc *window_src)
+{
+  MetaDisplay *display = meta_window_get_display (get_window (window_src));
+
+  return meta_compositor_is_capture_restricted (meta_display_get_compositor (display));
+}
+
+static gboolean
 capture_into (MetaScreenCastWindowStreamSrc *window_src,
               int                            width,
               int                            height,
@@ -339,8 +350,11 @@ capture_into (MetaScreenCastWindowStreamSrc *window_src,
     .height = height,
   };
 
-  meta_screen_cast_window_capture_into (window_src->screen_cast_window,
-                                        &stream_rect, data);
+  if (is_capture_restricted (window_src))
+    memset (data, 0, (size_t) stride * height);
+  else
+    meta_screen_cast_window_capture_into (window_src->screen_cast_window,
+                                          &stream_rect, data);
 
   stream = meta_screen_cast_stream_src_get_stream (src);
   switch (meta_screen_cast_stream_get_cursor_mode (stream))
@@ -664,9 +678,14 @@ meta_screen_cast_window_stream_src_record_to_framebuffer (MetaScreenCastStreamSr
   stream_rect.width = cogl_framebuffer_get_width (framebuffer);
   stream_rect.height = cogl_framebuffer_get_height (framebuffer);
 
-  if (!meta_screen_cast_window_blit_to_framebuffer (window_src->screen_cast_window,
-                                                    &stream_rect,
-                                                    framebuffer))
+  if (is_capture_restricted (window_src))
+    {
+      cogl_framebuffer_clear4f (framebuffer, COGL_BUFFER_BIT_COLOR,
+                                0.0f, 0.0f, 0.0f, 1.0f);
+    }
+  else if (!meta_screen_cast_window_blit_to_framebuffer (window_src->screen_cast_window,
+                                                         &stream_rect,
+                                                         framebuffer))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
                    "Failed to blit window content to framebuffer");

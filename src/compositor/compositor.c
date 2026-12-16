@@ -101,6 +101,8 @@ typedef struct _MetaCompositorPrivate
   MetaDisplay *display;
   MetaBackend *backend;
 
+  gboolean capture_restricted;
+
   gulong stage_presented_id;
   gulong before_paint_handler_id;
   gulong after_paint_handler_id;
@@ -706,6 +708,36 @@ on_top_window_actor_destroyed (MetaWindowActor *window_actor,
   priv->windows = g_list_remove (priv->windows, window_actor);
 
   meta_stack_tracker_queue_sync_stack (priv->display->stack_tracker);
+}
+
+/**
+ * meta_compositor_set_capture_restricted:
+ * @compositor: a #MetaCompositor
+ * @restricted: whether captures that read window contents directly must
+ *   be blanked
+ *
+ * Lets a shell (e.g. a session lock) stop per-window screen cast streams
+ * from reading window actors, which are not covered by anything it puts on
+ * the stage. Streams keep running and produce black frames. Stage-based
+ * captures are unaffected, they see whatever the shell displays.
+ */
+void
+meta_compositor_set_capture_restricted (MetaCompositor *compositor,
+                                        gboolean        restricted)
+{
+  MetaCompositorPrivate *priv =
+    meta_compositor_get_instance_private (compositor);
+
+  priv->capture_restricted = !!restricted;
+}
+
+gboolean
+meta_compositor_is_capture_restricted (MetaCompositor *compositor)
+{
+  MetaCompositorPrivate *priv =
+    meta_compositor_get_instance_private (compositor);
+
+  return priv->capture_restricted;
 }
 
 void

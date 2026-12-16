@@ -336,6 +336,7 @@ gboolean            meta_wayland_surface_assign_role (MetaWaylandSurface *surfac
                                                       const char         *first_property_name,
                                                       ...);
 
+META_EXPORT_TEST
 MetaWaylandBuffer  *meta_wayland_surface_get_buffer (MetaWaylandSurface *surface);
 
 META_EXPORT_TEST
@@ -370,6 +371,7 @@ void                meta_wayland_surface_drag_dest_update    (MetaWaylandSurface
 
 void                meta_wayland_surface_update_outputs (MetaWaylandSurface *surface);
 
+META_EXPORT_TEST
 MetaWaylandSurface *meta_wayland_surface_get_toplevel (MetaWaylandSurface *surface);
 
 gboolean            meta_wayland_surface_is_synchronized (MetaWaylandSurface *surface);

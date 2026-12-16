@@ -24,6 +24,7 @@
 #include <glib-object.h>
 
 #include "clutter/clutter.h"
+#include "meta/common.h"
 #include "wayland/meta-wayland-types.h"
 
 #define META_TYPE_WAYLAND_INPUT (meta_wayland_input_get_type ())
@@ -73,6 +74,7 @@ struct _MetaWaylandEventInterface
 
 MetaWaylandInput * meta_wayland_input_new (MetaWaylandSeat *seat);
 
+META_EXPORT
 MetaWaylandEventHandler * meta_wayland_input_attach_event_handler (MetaWaylandInput                *input,
                                                                    const MetaWaylandEventInterface *iface,
                                                                    gboolean                         grab,
@@ -81,6 +83,7 @@ MetaWaylandEventHandler * meta_wayland_input_attach_event_handler (MetaWaylandIn
 gboolean meta_wayland_input_is_current_handler (MetaWaylandInput        *input,
                                                 MetaWaylandEventHandler *handler);
 
+META_EXPORT
 void meta_wayland_input_detach_event_handler (MetaWaylandInput        *input,
                                               MetaWaylandEventHandler *handler);
 
@@ -90,9 +93,11 @@ gboolean meta_wayland_input_handle_event (MetaWaylandInput   *input,
 void meta_wayland_input_invalidate_focus (MetaWaylandInput *input,
                                           ClutterFocus     *focus);
 
+META_EXPORT
 MetaWaylandSurface * meta_wayland_event_handler_chain_up_get_focus_surface (MetaWaylandEventHandler *handler,
                                                                             ClutterFocus            *focus);
 
+META_EXPORT
 void meta_wayland_event_handler_chain_up_focus (MetaWaylandEventHandler *handler,
                                                 ClutterFocus            *focus,
                                                 MetaWaylandSurface      *surface);

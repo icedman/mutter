@@ -32,6 +32,7 @@
 #include "wayland/meta-wayland-tablet-tool.h"
 #include "wayland/meta-wayland-text-input.h"
 #include "wayland/meta-wayland-touch.h"
+#include "meta/common.h"
 #include "wayland/meta-wayland-types.h"
 
 struct _MetaWaylandSeat
@@ -96,6 +97,7 @@ gboolean meta_wayland_seat_has_touch (MetaWaylandSeat *seat);
 
 MetaWaylandCompositor * meta_wayland_seat_get_compositor (MetaWaylandSeat *seat);
 
+META_EXPORT
 MetaWaylandInput * meta_wayland_seat_get_input (MetaWaylandSeat *seat);
 
 MetaWaylandSurface * meta_wayland_seat_get_current_surface (MetaWaylandSeat *seat,
