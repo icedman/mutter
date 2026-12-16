@@ -323,9 +323,22 @@ get_monitor (MetaLayoutManager *self,
   return g_ptr_array_index (self->monitors, index);
 }
 
+/* Windows smaller than this at map time are focus-stealing helpers (wl-copy
+ * opens an invisible 1x1 toplevel, as Mutter has no data-control protocol),
+ * not something to give a tile to. */
+#define TINY_WINDOW_PX 48
+
 static gboolean
 is_eligible (MetaWindow *window)
 {
+  MtkRectangle r;
+
+  meta_window_get_frame_rect (window, &r);
+  g_debug ("layout: map '%s' app_id=%s %dx%d", meta_window_get_title (window),
+           meta_window_get_wm_class (window), r.width, r.height);
+  if (r.width < TINY_WINDOW_PX || r.height < TINY_WINDOW_PX)
+    return FALSE;
+
   return meta_window_get_window_type (window) == META_WINDOW_NORMAL &&
          !meta_window_is_override_redirect (window) &&
          !meta_window_get_transient_for (window) &&
