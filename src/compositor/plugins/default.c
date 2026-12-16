@@ -484,6 +484,38 @@ on_reset_keymap_description (MetaBackend       *backend,
 static void
 start (MetaPlugin *plugin)
 {
+/*
+ * When run as a managed session (MUTTERLAND_SESSION=1, set by
+ * mutterland.service), publish the compositor's environment to systemd and
+ * D-Bus activation so that portals and other activated services see the right
+ * WAYLAND_DISPLAY/DISPLAY/XDG_CURRENT_DESKTOP. Mutter itself only pushes these
+ * to org.gnome.SessionManager, which does not exist here. Not done for nested
+ * or test runs, which would otherwise clobber the real session's environment.
+ */
+static void
+import_session_environment (void)
+{
+  /* Import the environment, wait until mutter owns the bus names that portal
+   * backends probe at startup (they decide once whether the display server is
+   * usable), then tell systemd (Type=notify) that the session is ready. */
+  static const char script[] =
+    "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY "
+    "XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP; "
+    "for name in org.gnome.Mutter.ServiceChannel org.gnome.Mutter.ScreenCast; do "
+    "i=0; while [ $i -lt 100 ] && ! busctl --user status $name >/dev/null 2>&1; "
+    "do sleep 0.1; i=$((i+1)); done; done; "
+    "[ -n \"$NOTIFY_SOCKET\" ] && systemd-notify --ready; true";
+  const char *argv[] = { "/bin/sh", "-c", script, NULL };
+  g_autoptr (GError) error = NULL;
+
+  if (g_strcmp0 (g_getenv ("MUTTERLAND_SESSION"), "1") != 0)
+    return;
+
+  if (!g_spawn_async (NULL, (char **) argv, NULL,
+                      G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, &error))
+    g_warning ("Failed to import session environment: %s", error->message);
+}
+
   MetaDefaultPlugin *self = META_DEFAULT_PLUGIN (plugin);
   MetaDisplay *display = meta_plugin_get_display (plugin);
   MetaContext *context = meta_display_get_context (display);
@@ -524,6 +556,7 @@ start (MetaPlugin *plugin)
 
   clutter_actor_show (meta_backend_get_stage (backend));
 }
+  import_session_environment ();
 
 /*
  * Interactive workspace switch (touchpad gestures). The previous, current and

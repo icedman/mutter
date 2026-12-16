@@ -1,0 +1,43 @@
+#!/bin/sh
+# Start Mutterland as a systemd user service so that graphical-session.target
+# (required by xdg-desktop-portal) is active. Modelled on niri-session.
+# Runs as the GDM session command (see mutterland.desktop).
+#
+# The service lives in the long-lived systemd user manager, so logging out
+# kills only this script. Hence: stop the service when this script is
+# terminated, and replace a stale service left behind by a dead login session.
+
+STATE="${XDG_RUNTIME_DIR:-/tmp}/mutterland-session-id"
+
+if systemctl --user -q is-active mutterland.service; then
+    old=$(cat "$STATE" 2>/dev/null)
+    if [ -n "$old" ] && [ "$old" != "$XDG_SESSION_ID" ] &&
+       [ "$(loginctl show-session "$old" -p State --value 2>/dev/null)" = "active" ]; then
+        echo "A Mutterland session is already running (login session $old)." >&2
+        exit 1
+    fi
+    echo "Replacing stale Mutterland service (login session ${old:-unknown})." >&2
+    systemctl --user stop mutterland.service
+fi
+echo "$XDG_SESSION_ID" > "$STATE"
+
+systemctl --user reset-failed
+export XDG_CURRENT_DESKTOP=mutterland
+export XDG_SESSION_DESKTOP=mutterland
+export XDG_SESSION_TYPE=wayland
+
+# Import the login environment into systemd and D-Bus activation.
+dbus-update-activation-environment --systemd --all
+
+stop() {
+    systemctl --user stop mutterland.service
+    systemctl --user start --job-mode=replace-irreversibly mutterland-shutdown.target
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY
+    rm -f "$STATE"
+}
+trap 'stop; exit 0' TERM HUP INT
+
+# Run in the background and wait, so the trap fires immediately on logout.
+systemctl --user --wait start mutterland.service &
+wait $!
+stop

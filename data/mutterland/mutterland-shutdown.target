@@ -1,0 +1,6 @@
+[Unit]
+Description=Shutdown running Mutterland session
+DefaultDependencies=no
+StopWhenUnneeded=true
+Conflicts=graphical-session.target graphical-session-pre.target
+After=graphical-session.target graphical-session-pre.target

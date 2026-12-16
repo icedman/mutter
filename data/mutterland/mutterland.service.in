@@ -1,0 +1,16 @@
+[Unit]
+Description=Mutterland, a scrollable-tiling Wayland compositor
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+
+[Service]
+Slice=session.slice
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=30
+Environment=MUTTERLAND_SESSION=1
+Environment=GSETTINGS_BACKEND=memory
+Environment=LD_LIBRARY_PATH=@LDPATH@
+ExecStart=@MUTTER@ --wayland --mutter-plugin @PLUGIN@
