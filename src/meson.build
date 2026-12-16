@@ -1064,6 +1064,7 @@ wayland_protocols = [
   ['ext-background-effect', 'staging', 1, ],
   ['ext-data-control', 'staging', 1, ],
   ['ext-foreign-toplevel-list', 'staging', 1, ],
+  ['ext-idle-notify', 'staging', 1, ],
   ['ext-session-lock', 'staging', 1, ],
   ['ext-workspace', 'staging', 1, ],
   ['fractional-scale', 'staging', 1, ],

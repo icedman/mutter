@@ -102,6 +102,7 @@ Use `MetaWaylandExternalShellRole`: assign at `get_lock_surface`, create a `Meta
 
 None of this is required by the protocol, but it is what makes "lock" useful:
 
+- **Idle notification**: `ext-idle-notify-v1` is advertised by `idle-notify.c` (plugin), backed by core `MetaIdleMonitor` (so idle-inhibit and session inhibitors apply; the v2 `get_input_idle_notification` ignores them). `MUTTER_IDLE_NOTIFY=off` hides it. `swayidle -w timeout N '<locker>' resume '…'` works against it (tested headless with RemoteDesktop key injection).
 - **Lock on idle**: not in the protocol. The locker client (swaylock, hyprlock, gtklock, or a Mutterland `exec` binding) is started by a plugin idle watch (`MetaIdleMonitor` is available) or by an external idle daemon.
 - **Lock before sleep**: take a logind *delay* inhibitor, on `PrepareForSleep(true)` start the locker, release the inhibitor once `locked` is sent. **Decision:** do it plugin-side with its own system-bus subscription to logind (`PrepareForSleep`) and `Inhibit("sleep", ..., "delay")`. This needs no core change. Exposing the core `prepare_for_sleep_cb` to plugins can be revisited later if more than one consumer wants it.
 - **logind `Lock`/`Unlock` signals** (`loginctl lock-session`): plugin subscribes on the system bus and spawns the configured locker.

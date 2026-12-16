@@ -58,6 +58,7 @@
 #include "compositor/plugins/workspace-grab.h"
 #include "compositor/plugins/session-lock.h"
 #include "compositor/plugins/xdg-decoration.h"
+#include "compositor/plugins/idle-notify.h"
 
 typedef enum
 {
@@ -167,6 +168,7 @@ struct _MetaDefaultPluginPrivate
   MetaIpc *ipc;
   MetaAutostart *autostart;
   MetaXdgDecoration *xdg_decoration;
+  MetaIdleNotify *idle_notify;
   MetaOutputManagement *output_management;
   MetaGammaControl *gamma_control;
   MetaDataControl *data_control;
@@ -235,6 +237,7 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->data_control, meta_data_control_free);
   g_clear_pointer (&priv->gamma_control, meta_gamma_control_free);
   g_clear_pointer (&priv->output_management, meta_output_management_free);
+  g_clear_pointer (&priv->idle_notify, meta_idle_notify_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
@@ -505,6 +508,7 @@ start (MetaPlugin *plugin)
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
+  self->priv->idle_notify = meta_idle_notify_new (plugin);
   self->priv->output_management = meta_output_management_new (plugin);
   self->priv->gamma_control = meta_gamma_control_new (plugin);
   self->priv->data_control = meta_data_control_new (plugin);
