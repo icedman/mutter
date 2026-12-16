@@ -155,6 +155,15 @@
     { "keys": "<Super><Ctrl>k", "dispatch": "resizeWindowTop" },
     { "keys": "<Super><Ctrl>j", "dispatch": "resizeWindowBottom" },
 
+    { "keys": "<Super><Ctrl><Shift>Left", "dispatch": "resizeWindowLeft -40" },
+    { "keys": "<Super><Ctrl><Shift>Right", "dispatch": "resizeWindowRight -40" },
+    { "keys": "<Super><Ctrl><Shift>Up", "dispatch": "resizeWindowTop -40" },
+    { "keys": "<Super><Ctrl><Shift>Down", "dispatch": "resizeWindowBottom -40" },
+    { "keys": "<Super><Ctrl><Shift>h", "dispatch": "resizeWindowLeft -40" },
+    { "keys": "<Super><Ctrl><Shift>l", "dispatch": "resizeWindowRight -40" },
+    { "keys": "<Super><Ctrl><Shift>k", "dispatch": "resizeWindowTop -40" },
+    { "keys": "<Super><Ctrl><Shift>j", "dispatch": "resizeWindowBottom -40" },
+
     { "keys": "<Super>1", "dispatch": "workspace 1" },
     { "keys": "<Super>2", "dispatch": "workspace 2" },
     { "keys": "<Super>3", "dispatch": "workspace 3" },
