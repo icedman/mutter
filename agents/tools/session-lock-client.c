@@ -1,7 +1,7 @@
 /*
  * Test client for ext-session-lock-v1 (agents/SESSION-LOCK.md §7 step 7).
  *
- *   session-lock-client [-t SECONDS] [-s] [-u] [-E] [-D] [-S] [-N]
+ *   session-lock-client [-t SECONDS] [-s] [-u] [-E] [-D] [-S] [-N] [-V]
  *
  * Locks the session and prints every event as one line:
  *   locked / finished / surface OUTPUT WxH / error CODE
@@ -12,6 +12,8 @@
  * -E          unlock_and_destroy right after lock (before locked): protocol error
  * -D          create two surfaces for the first output: protocol error
  * -S          destroy the lock object after `locked` without unlocking: error
+ * -V          victim mode: no lock, just an xdg toplevel that reports keyboard/
+ *             pointer events as `victim ...` lines (for confinement checks)
  * -N          bind a second manager and lock again after `locked`
  *             (must get `finished`; checked via the second lock object)
  * Built by agents/test-session-lock.sh against the generated protocol sources.
@@ -41,6 +43,7 @@ struct output
   struct ext_session_lock_surface_v1 *ls2;
 };
 
+static void draw (struct wl_surface *s, int w, int h);
 static struct wl_display *display;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -48,7 +51,50 @@ static struct ext_session_lock_manager_v1 *manager;
 static struct wl_list outputs;
 static struct ext_session_lock_v1 *lock, *lock2;
 static int opt_surfaces, opt_unlock, opt_early, opt_dup, opt_destroy, opt_second;
-static int is_locked, is_finished, sent_surfaces;
+static int is_locked, is_finished, sent_surfaces, opt_victim;
+static struct wl_seat *seat;
+static struct xdg_wm_base *wm_base;
+static const char *tag = "lock";
+
+static void kb_keymap (void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t sz) { close (fd); }
+static void kb_enter (void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) { printf ("%s kb-enter\n", tag); fflush (stdout); }
+static void kb_leave (void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) { printf ("%s kb-leave\n", tag); fflush (stdout); }
+static void kb_key (void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st) { printf ("%s key %u %u\n", tag, key, st); fflush (stdout); }
+static void kb_mods (void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {}
+static void kb_repeat (void *d, struct wl_keyboard *k, int32_t r, int32_t dl) {}
+static const struct wl_keyboard_listener kb_listener = { kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat };
+
+static void ptr_enter (void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { printf ("%s ptr-enter\n", tag); fflush (stdout); }
+static void ptr_leave (void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) { printf ("%s ptr-leave\n", tag); fflush (stdout); }
+static void ptr_motion (void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {}
+static void ptr_button (void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) { printf ("%s button %u %u\n", tag, b, st); fflush (stdout); }
+static void ptr_axis (void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) {}
+static const struct wl_pointer_listener ptr_listener = { ptr_enter, ptr_leave, ptr_motion, ptr_button, ptr_axis };
+
+static void
+seat_caps (void *d, struct wl_seat *st, uint32_t caps)
+{
+  if (caps & WL_SEAT_CAPABILITY_KEYBOARD)
+    wl_keyboard_add_listener (wl_seat_get_keyboard (st), &kb_listener, NULL);
+  if (caps & WL_SEAT_CAPABILITY_POINTER)
+    wl_pointer_add_listener (wl_seat_get_pointer (st), &ptr_listener, NULL);
+}
+static void seat_name (void *d, struct wl_seat *st, const char *n) {}
+static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
+
+static void wm_ping (void *d, struct xdg_wm_base *w, uint32_t s) { xdg_wm_base_pong (w, s); }
+static const struct xdg_wm_base_listener wm_listener = { wm_ping };
+static struct wl_surface *victim_surface;
+static void xs_configure (void *d, struct xdg_surface *x, uint32_t serial)
+{
+  xdg_surface_ack_configure (x, serial);
+  draw (victim_surface, 400, 300);
+}
+static const struct xdg_surface_listener xs_listener = { xs_configure };
+static void tl_configure (void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {}
+static void tl_close (void *d, struct xdg_toplevel *t) {}
+static const struct xdg_toplevel_listener tl_listener = { tl_configure, tl_close };
+
 
 static void
 draw (struct wl_surface *s, int w, int h)
@@ -153,6 +199,16 @@ registry_global (void *data, struct wl_registry *reg, uint32_t name,
     shm = wl_registry_bind (reg, name, &wl_shm_interface, 1);
   else if (!strcmp (iface, ext_session_lock_manager_v1_interface.name))
     manager = wl_registry_bind (reg, name, &ext_session_lock_manager_v1_interface, 1);
+  else if (!strcmp (iface, "wl_seat"))
+    {
+      seat = wl_registry_bind (reg, name, &wl_seat_interface, 1);
+      wl_seat_add_listener (seat, &seat_listener, NULL);
+    }
+  else if (!strcmp (iface, "xdg_wm_base"))
+    {
+      wm_base = wl_registry_bind (reg, name, &xdg_wm_base_interface, 1);
+      xdg_wm_base_add_listener (wm_base, &wm_listener, NULL);
+    }
   else if (!strcmp (iface, "wl_output"))
     {
       struct output *o = calloc (1, sizeof *o);
@@ -193,7 +249,7 @@ main (int argc, char **argv)
   struct wl_registry *reg;
   time_t start;
 
-  while ((c = getopt (argc, argv, "t:suEDSN")) != -1)
+  while ((c = getopt (argc, argv, "t:suEDSNV")) != -1)
     switch (c)
       {
       case 't': secs = atoi (optarg); break;
@@ -203,6 +259,7 @@ main (int argc, char **argv)
       case 'D': opt_dup = opt_surfaces = 1; break;
       case 'S': opt_destroy = 1; break;
       case 'N': opt_second = 1; break;
+      case 'V': opt_victim = 1; tag = "victim"; break;
       default: return 2;
       }
 
@@ -218,10 +275,25 @@ main (int argc, char **argv)
   wl_display_roundtrip (display);
   wl_display_roundtrip (display);
 
-  if (!manager)
+  if (!manager && !opt_victim)
     {
       printf ("no-global\n");
       return 3;
+    }
+
+  if (opt_victim)
+    {
+      struct xdg_surface *xs;
+      struct xdg_toplevel *tl;
+
+      victim_surface = wl_compositor_create_surface (compositor);
+      xs = xdg_wm_base_get_xdg_surface (wm_base, victim_surface);
+      xdg_surface_add_listener (xs, &xs_listener, NULL);
+      tl = xdg_surface_get_toplevel (xs);
+      xdg_toplevel_add_listener (tl, &tl_listener, NULL);
+      xdg_toplevel_set_title (tl, "victim");
+      wl_surface_commit (victim_surface);
+      goto run;
     }
 
   lock = ext_session_lock_manager_v1_lock (manager);
@@ -278,6 +350,8 @@ run:
     }
   (void) locked_at_second;
 
+  if (opt_victim)
+    return 0;
   if (opt_unlock && is_locked)
     {
       ext_session_lock_v1_unlock_and_destroy (lock);
