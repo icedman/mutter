@@ -7,7 +7,7 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 - Precedence where an env var exists: defaults < config file < env var.
 - Colors are `#RRGGBB` or `#RRGGBBAA`.
 
-Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
+Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
 
 ---
 
