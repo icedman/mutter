@@ -171,6 +171,10 @@ Optional Wayland globals, each a boolean under `protocols`:
 | `background_effect` | `ext_background_effect_manager_v1` (backdrop blur of a client-chosen region; the blur effect sits ahead of the window border effect on the window actor) | `true` |
 | `data_control` | `ext_data_control_manager_v1` (clipboard managers, `wl-clipboard --watch`). Any client that binds it can read the clipboard, so it is **off** by default | `false` |
 
+## session_lock
+
+`session_lock.command` (string, shell-style words) is the locker started when logind asks the session to lock (`loginctl lock-session`) or before sleep, e.g. `{ "session_lock": { "command": "swaylock -f" } }`. `MUTTER_SESSION_LOCK_COMMAND` overrides it. Without either, logind lock requests only set the locked hint. The compositor side of locking (`ext_session_lock_v1`) is always available; see [SESSION-LOCK.md](SESSION-LOCK.md).
+
 ## ipc
 Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket`, `i3` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
 
@@ -207,12 +211,15 @@ When `background` is absent the GSettings background is used. This is the only s
 | `MUTTER_BORDER` | `thickness=3,radius=10,color=#88c0d0,...` (same keys as [border](#border)) | unset |
 | `MUTTER_XDG_DECORATION` | `server`, `client`, `off` (no global advertised) | `server` |
 | `MUTTER_LAYER_SHELL` | `1` (all clients), `restricted` (compositor-launched clients only), `0` (off) | `1` |
+| `MUTTER_SESSION_LOCK` | `on` (all clients see `ext_session_lock_manager_v1`), `restricted` (compositor-launched clients only), `off` (no global); see [SESSION-LOCK.md](SESSION-LOCK.md) | `on` |
+| `MUTTER_SESSION_LOCK_COMMAND` | locker command run on logind `Lock` / before sleep (overrides config `session_lock.command`) | unset |
+| `MUTTER_IDLE_NOTIFY` | `off` (no `ext_idle_notifier_v1` global; swayidle, DMS and similar idle managers then see no idle support) | advertised |
 | `MUTTER_DEBUG_DISABLE_ANIMATIONS` | `1` | unset |
 | `MUTTER_IPC_DBUS_NAME` | D-Bus name to own instead of `org.mutterland.Compositor` (tests, nested runs) | unset |
 | `MUTTER_IPC_SOCKET` | socket path to use instead of the default (tests, nested runs) | unset |
 | `MUTTER_LAYOUT_SCRIPT` | path to a layout test script (test harness only) | unset |
 
-Invalid `MUTTER_XDG_DECORATION` / `MUTTER_LAYER_SHELL` values disable the protocol and log a warning.
+Invalid `MUTTER_XDG_DECORATION` / `MUTTER_LAYER_SHELL` / `MUTTER_SESSION_LOCK` values disable the protocol and log a warning.
 
 ## commands
 
@@ -223,10 +230,14 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Run | `exec <program> [args…]` |
 | Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
 | Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
-| Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom}`, `toggleOrientation`, `rotateGroup [reverse]` |
+| Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
 | Layout mode | `layoutToggle`, `layoutSet <tiling\|floating>`, `setOption <name> <value>` |
 | Debug / internal | `layoutDump`, `slideBegin`, `slideUpdate <px>`, `slideEnd` |
 
 `workspace` indices are 1-based.
+
+Notes on the rearrange commands (tiling workspaces):
+- `moveWindow*` follows COSMIC: past a neighbouring window it swaps when the split has two children, and **groups** with it in a perpendicular split when there are three or more (`A|B|C`, focus C, move left → `A|[B/C]`). `toggleOrientation` then flips only the focused window's group. Use `swapWindow*` to always swap.
+- `resizeWindow*` moves the named edge outward by `px` (default `layout.step`); a negative `px` moves it inward (shrink). An edge with no neighbour does nothing.
