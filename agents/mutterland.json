@@ -107,11 +107,12 @@
     { "keys": "<Super>b",      "dispatch": "exec $browser" },
     { "keys": "<Super>e",      "dispatch": "exec $files" },
 
+    { "keys": "<Super>space", "dispatch": "exec dms ipc call spotlight toggle" },
+    
     { "keys": "<Super>q",         "dispatch": "closeWindow" },
     { "keys": "<Super>f",         "dispatch": "toggleFullscreen" },
     { "keys": "<Super>m",         "dispatch": "toggleMaximize" },
     { "keys": "<Super>n",         "dispatch": "minimizeWindow" },
-    { "keys": "<Super>space",     "dispatch": "toggleFloating" },
     { "keys": "<Super><Shift>t",  "dispatch": "toggleFloating" },
     { "keys": "<Super><Alt>v",    "dispatch": "toggleFloating" },
     { "keys": "<Super>t",         "dispatch": "layoutToggle" },
