@@ -1,8 +1,8 @@
 {
   "vars": {
-    "$term": "kitty",
+    "$term": "ghostty",
     "$launcher": "fuzzel",
-    "$browser": "firefox",
+    "$browser": "flatpak run com.google.Chrome",
     "$files": "nautilus"
   },
 
@@ -13,7 +13,9 @@
   },
 
   "autostart": [
-    { "command": ["waybar"] }
+    { "command": ["dms", "run"] },
+    { "-command": ["waybar"] },
+    { "-command": ["swayidle", "-w", "timeout", "120", "swaylock -f", "before-sleep", "swaylock -f"] }
   ],
 
   "ipc": { "wayland": true },
@@ -82,9 +84,9 @@
   "raise_on_click": true,
   "maximize_on_double_click": true,
 
-  "background": "/home/iceman/Pictures/wallpapers/tokyo.jpg",
+  "-background": "/home/iceman/Pictures/wallpapers/tokyo.jpg",
 
-  "-background": {
+  "background": {
     "mode": "zoom",
     "color": "#2e3440",
     "color2": "#3b4252",
