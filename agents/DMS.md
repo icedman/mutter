@@ -60,10 +60,10 @@ Layer-shell, session-lock and toplevel management are all present in this tree, 
 | Taskbar / window list | `zwlr_foreign_toplevel_manager_v1` | Yes (v3, `ipc-wayland-wlr.c`) | — |
 | Lock screen | `ext_session_lock_v1` | Yes (`session-lock.c`) | Only the nested run's missing logind session was warned about |
 | Workspaces (generic) | `ext_workspace_v1` | Yes (`ipc-wayland-workspace.c`) | Not used by DMS (it uses compositor-specific IPC only) |
-| Night mode / gamma (`gamma` service) | `zwlr_gamma_control_manager_v1` | **No** | `ERROR: compositor does not support gamma control` |
-| Clipboard history | `ext_data_control_manager_v1` (or wlr-data-control) | **No** | `ERROR: compositor does not support ext_data_control_manager_v1` |
-| Output management (scale, display settings) | `zwlr_output_manager_v1` | **No** | `outputs: []`, `WlrOutputService: Received empty outputs list`. The backend says "initialized" but sees no outputs |
-| Blur behind surfaces | `ext_background_effect_v1` | **No** | `Cannot enable background effect as ext-background-effect-v1 is not supported` |
+| Night mode / gamma (`gamma` service) | `zwlr_gamma_control_manager_v1` | **Now yes** (`gamma-control.c`), hardware path untested | Was: `ERROR: compositor does not support gamma control`. Headless virtual CRTCs have no LUT, so the control answers `failed` there |
+| Clipboard history | `ext_data_control_manager_v1` (or wlr-data-control) | **Now yes** (`data-control.c`, needs `protocols.data_control: true`) | Was: `ERROR: compositor does not support ext_data_control_manager_v1`. `wl-copy`/`wl-paste`/`--watch` verified. The older wlr variant is not implemented |
+| Output management (scale, display settings) | `zwlr_output_manager_v1` | **Now yes** (`output-management.c`) | Was: `outputs: []`. Test, apply, disable/enable and scale changes verified headless |
+| Blur behind surfaces | `ext_background_effect_v1` | **Now yes** (`background-effect.c`, `blur-effect.c`) | Blur of the requested region verified by screenshot in a headless run |
 | Monitor DPMS | `zwlr_output_power_manager_v1` | **No** | Not exercised |
 | Screenshots / screen picker | `zwlr_screencopy_manager_v1` | **No** | Not exercised (found in the `dms` binary strings) |
 | Color management | `wp_color_manager_v1` | Present in mutter core (`meta-wayland-color-management.c`) | Not exercised (found in binary strings) |
@@ -87,10 +87,8 @@ After the config fix, if DMS still does not appear:
 Ranked by value:
 
 1. **Make `dms` identify the compositor.** Its only hook is the whitelist of `/proc/<pid>/comm` values and env vars. Options: (a) run the compositor binary under a recognised name (not sensible), or (b) upstream a `mutterland`/`mutter` entry to DMS. Until then "unknown/generic" is the supported path and works for bar, dock, launcher, lock and notifications.
-2. **`ext-data-control-v1`** (+ `wlr-data-control`). Needed for clipboard history. Mutter has a data-device core that makes this a moderate port.
-3. **`wlr-gamma-control`.** Needs a Mutter color/gamma hook (`MetaMonitor` gamma/CRTC LUT).
-4. **`wlr-output-management`** and **`wlr-output-power-management`.** Display settings and DPMS. Mutter has `MetaMonitorManager` for this.
-5. **`ext-background-effect-v1`.** Blur. Optional.
+2. ~~`ext-data-control-v1`~~, ~~`wlr-gamma-control`~~, ~~`wlr-output-management`~~ and ~~`ext-background-effect-v1`~~ are implemented (see the table above and `protocols` in CONFIG.md).
+3. **`wlr-output-power-management`** (DPMS) is still missing, as are `wlr-data-control` and `wlr-screencopy`.
 6. **Workspace IPC.** DMS has no generic backend, so the bar's workspace widget will stay empty until the `ext_workspace_v1` bridge is used by DMS. For a custom integration use the D-Bus `org.mutterland.Compositor1` interface (`agents/IPC.md`) and a DMS plugin (`~/.config/DankMaterialShell/plugins`).
 7. Minimize buttons / `supportsMinimize`: DMS enables them because it does not see a tiling compositor. `Compositor.qml` treats `XDG_CURRENT_DESKTOP` values like `dwl` or `river` as tiling, which hides the minimize buttons. That would not change `CompositorService`, which uses the socket owner.
 

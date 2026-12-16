@@ -70,6 +70,7 @@ void meta_logical_monitor_clear_primary (MetaLogicalMonitor *logical_monitor);
 META_EXPORT_TEST
 float meta_logical_monitor_get_scale (MetaLogicalMonitor *logical_monitor);
 
+META_EXPORT_TEST
 MtkMonitorTransform meta_logical_monitor_get_transform (MetaLogicalMonitor *logical_monitor);
 
 META_EXPORT_TEST

@@ -20,6 +20,13 @@
 
   "ipc": { "wayland": true },
 
+  "protocols": {
+    "output_management": true,
+    "gamma": true,
+    "background_effect": true,
+    "data_control": true
+  },
+
   "layout": {
     "enabled": true,
     "default": "tiling",
@@ -84,9 +91,9 @@
   "raise_on_click": true,
   "maximize_on_double_click": true,
 
-  "-background": "/home/iceman/Pictures/wallpapers/tokyo.jpg",
+  "background": "/home/iceman/Pictures/wallpapers/rog.jpg",
 
-  "background": {
+  "-background": {
     "mode": "zoom",
     "color": "#2e3440",
     "color2": "#3b4252",

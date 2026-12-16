@@ -15,3 +15,10 @@
  * the file is absent, with a warning if invalid) or a parser whose root is a
  * JSON object. */
 JsonParser *meta_plugin_config_load (void);
+
+/* Reads "protocols.<name>" (bool) from the config. Returns @default_value when
+ * the config, the "protocols" object or the key is absent. Used to gate the
+ * optional Wayland globals (output_management, gamma, data_control,
+ * background_effect). */
+gboolean meta_plugin_config_protocol_enabled (const char *name,
+                                              gboolean    default_value);

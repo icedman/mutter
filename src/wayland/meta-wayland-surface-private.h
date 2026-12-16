@@ -325,6 +325,7 @@ void                meta_wayland_surface_apply_placement_ops (MetaWaylandSurface
 void                meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                                       MetaWaylandSurfaceState *state);
 
+META_EXPORT_TEST
 MetaWaylandSurfaceState *
                     meta_wayland_surface_get_pending_state (MetaWaylandSurface *surface);
 

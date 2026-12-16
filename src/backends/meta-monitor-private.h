@@ -110,6 +110,7 @@ MetaMonitorTiled * meta_monitor_tiled_new (MetaMonitorManager  *monitor_manager,
 MetaMonitorNormal * meta_monitor_normal_new (MetaMonitorManager *monitor_manager,
                                              MetaOutput         *output);
 
+META_EXPORT_TEST
 MetaMonitorSpec * meta_monitor_get_spec (MetaMonitor *monitor);
 
 MetaBackend * meta_monitor_get_backend (MetaMonitor *monitor);

@@ -25,6 +25,7 @@
 #include <glib.h>
 #include <wayland-server.h>
 
+#include "core/util-private.h"
 #include "wayland/meta-wayland-types.h"
 
 MetaWaylandRegion * meta_wayland_region_create (MetaWaylandCompositor *compositor,
@@ -32,4 +33,5 @@ MetaWaylandRegion * meta_wayland_region_create (MetaWaylandCompositor *composito
                                                 struct wl_resource    *compositor_resource,
                                                 guint32                id);
 
+META_EXPORT_TEST
 MtkRegion * meta_wayland_region_peek_region (MetaWaylandRegion *region);

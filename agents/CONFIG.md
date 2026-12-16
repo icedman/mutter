@@ -159,6 +159,17 @@ Top-level keys. Unset keys keep the GSettings behaviour.
 | `raise_on_click` | bool | unset | |
 | `maximize_on_double_click` | bool | `true` | double-click on the border drag strip |
 
+## protocols
+
+Optional Wayland globals, each a boolean under `protocols`:
+
+| key | protocol | default |
+|---|---|---|
+| `output_management` | `zwlr_output_manager_v1` (display settings; apply uses a temporary config, test uses verify) | `true` |
+| `gamma` | `zwlr_gamma_control_manager_v1` (night-light tools; takes over via the color device's calibration mode, restored when the client exits) | `true` |
+| `background_effect` | `ext_background_effect_manager_v1` (backdrop blur of a client-chosen region; the blur effect sits ahead of the window border effect on the window actor) | `true` |
+| `data_control` | `ext_data_control_manager_v1` (clipboard managers, `wl-clipboard --watch`). Any client that binds it can read the clipboard, so it is **off** by default | `false` |
+
 ## ipc
 Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket`, `i3` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
 

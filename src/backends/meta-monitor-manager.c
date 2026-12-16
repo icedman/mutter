@@ -2463,7 +2463,7 @@ meta_monitor_manager_is_scale_supported_for_config (MetaMonitorManager *manager,
   return FALSE;
 }
 
-static gboolean
+gboolean
 meta_monitor_manager_is_config_applicable (MetaMonitorManager *manager,
                                            MetaMonitorsConfig *config,
                                            GError            **error)

@@ -43,6 +43,10 @@
 
 #include "compositor/plugins/gestures.h"
 #include "compositor/plugins/autostart.h"
+#include "compositor/plugins/background-effect.h"
+#include "compositor/plugins/data-control.h"
+#include "compositor/plugins/gamma-control.h"
+#include "compositor/plugins/output-management.h"
 #include "compositor/plugins/ipc-core.h"
 #include "compositor/plugins/keybindings.h"
 #include "compositor/plugins/layer-shell.h"
@@ -163,6 +167,10 @@ struct _MetaDefaultPluginPrivate
   MetaIpc *ipc;
   MetaAutostart *autostart;
   MetaXdgDecoration *xdg_decoration;
+  MetaOutputManagement *output_management;
+  MetaGammaControl *gamma_control;
+  MetaDataControl *data_control;
+  MetaBackgroundEffect *background_effect;
   MetaSessionLock *session_lock;
   MetaBorderStyle border_style;
 };
@@ -223,6 +231,10 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->keybindings, meta_keybindings_free);
   g_clear_pointer (&priv->wallpaper, meta_wallpaper_free);
   g_clear_pointer (&priv->session_lock, meta_session_lock_free);
+  g_clear_pointer (&priv->background_effect, meta_background_effect_free);
+  g_clear_pointer (&priv->data_control, meta_data_control_free);
+  g_clear_pointer (&priv->gamma_control, meta_gamma_control_free);
+  g_clear_pointer (&priv->output_management, meta_output_management_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
@@ -493,6 +505,10 @@ start (MetaPlugin *plugin)
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
+  self->priv->output_management = meta_output_management_new (plugin);
+  self->priv->gamma_control = meta_gamma_control_new (plugin);
+  self->priv->data_control = meta_data_control_new (plugin);
+  self->priv->background_effect = meta_background_effect_new (plugin);
   self->priv->session_lock = meta_session_lock_new (plugin);
   meta_border_style_load (&self->priv->border_style);
   meta_window_behavior_load ();
@@ -1268,6 +1284,8 @@ map (MetaPlugin *plugin, MetaWindowActor *window_actor)
 
   type = meta_window_get_window_type (meta_window);
 
+  /* Before the border: the blur effect must be first in the effect list. */
+  meta_background_effect_window_mapped (priv->background_effect, meta_window);
   meta_window_border_attach (window_actor, &priv->border_style);
 
   if (priv->layout)

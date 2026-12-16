@@ -337,11 +337,13 @@ void               meta_monitor_manager_lid_is_closed_changed (MetaMonitorManage
 META_EXPORT_TEST
 gboolean           meta_monitor_manager_is_headless (MetaMonitorManager *manager);
 
+META_EXPORT_TEST
 float              meta_monitor_manager_calculate_monitor_mode_scale (MetaMonitorManager           *manager,
                                                                       MetaLogicalMonitorLayoutMode  layout_mode,
                                                                       MetaMonitor                  *monitor,
                                                                       MetaMonitorMode              *monitor_mode);
 
+META_EXPORT_TEST
 float *            meta_monitor_manager_calculate_supported_scales (MetaMonitorManager          *,
                                                                     MetaLogicalMonitorLayoutMode ,
                                                                     MetaMonitor                 *,
@@ -409,7 +411,13 @@ gboolean meta_monitor_manager_apply_monitors_config (MetaMonitorManager        *
                                                      MetaMonitorsConfigMethod   method,
                                                      GError                   **error);
 
+META_EXPORT_TEST
 MetaLogicalMonitorLayoutMode meta_monitor_manager_get_layout_mode (MetaMonitorManager *manager);
+
+META_EXPORT_TEST
+gboolean meta_monitor_manager_is_config_applicable (MetaMonitorManager *manager,
+                                                    MetaMonitorsConfig *config,
+                                                    GError            **error);
 
 MetaOutput * meta_monitor_manager_find_output (MetaMonitorManager *monitor_manager,
                                                MetaOutput         *old_output);
