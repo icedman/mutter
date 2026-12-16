@@ -142,6 +142,10 @@ struct _MetaLayoutManager
   gulong entered_monitor_id;
   gulong monitors_changed_id;
   gulong workareas_id;
+
+  guint watchdog_id;         /* debounce timer, see watchdog_check() */
+  int watchdog_fixes;        /* consecutive corrections without a clean pass */
+  gint64 watchdog_last_fix;
 };
 
 static MetaLayoutManager *default_manager;
@@ -479,6 +483,8 @@ lwin_tree_add (MetaLayoutManager *self,
     lw->floating = TRUE;
 }
 
+static void watchdog_kick (MetaLayoutManager *self);
+
 static int arranging; /* >0 while we change maximize state ourselves */
 
 static void
@@ -492,6 +498,7 @@ arrange_workspace (MetaLayoutManager *self,
   guint i;
 
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
+  watchdog_kick (self);
 
   if (!mon || index != mon->active)
     return;
@@ -533,6 +540,159 @@ arrange_workspace (MetaLayoutManager *self,
         lwin_apply_rect (self, lw, &target);
       }
     }
+}
+
+/* --- watchdog ----------------------------------------------------------
+ *
+ * Every event that can move or size a window (map, unmap, geometry/state
+ * changes, arranging) re-arms a short timer. When it finally fires with
+ * nothing animating or grabbed, each visible tiling workspace is checked and
+ * re-arranged if any window is not where the tree says. Clients that cannot
+ * take the requested size are given up on after a few tries. */
+
+#define WATCHDOG_MS 250
+#define WATCHDOG_MAX_FIXES 3
+#define WATCHDOG_CELL_SLACK 48
+
+static gboolean watchdog_cb (gpointer data);
+
+static void
+watchdog_kick (MetaLayoutManager *self)
+{
+  gint64 now = g_get_monotonic_time ();
+
+  if (!self->monitors)
+    return;
+
+  /* Fresh activity long after the last correction gets a fresh budget. */
+  if (now - self->watchdog_last_fix > 2 * G_USEC_PER_SEC)
+    self->watchdog_fixes = 0;
+
+  g_clear_handle_id (&self->watchdog_id, g_source_remove);
+  self->watchdog_id = g_timeout_add (WATCHDOG_MS, watchdog_cb, self);
+}
+
+static gboolean
+window_is_animating (MetaWindow *window)
+{
+  MetaWindowActor *wa = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
+  ClutterActor *actor = wa ? CLUTTER_ACTOR (wa) : NULL;
+
+  return actor && (clutter_actor_get_transition (actor, "opacity") ||
+                   clutter_actor_get_transition (actor, "translation-x") ||
+                   clutter_actor_get_transition (actor, "scale-x"));
+}
+
+static gboolean
+watchdog_busy (MetaLayoutManager *self)
+{
+  GHashTableIter iter;
+  gpointer key;
+
+  if (self->grab.active || meta_display_is_grabbed (self->display))
+    return TRUE;
+
+  g_hash_table_iter_init (&iter, self->windows);
+  while (g_hash_table_iter_next (&iter, &key, NULL))
+    if (window_is_animating (key))
+      return TRUE;
+
+  return FALSE;
+}
+
+/* TRUE if a window of the visible tiling workspace of @monitor is off. */
+static gboolean
+workspace_misplaced (MetaLayoutManager *self,
+                     int                monitor)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  g_autoptr (GArray) leaves = NULL;
+  LWorkspace *ws;
+  guint i;
+
+  if (!mon)
+    return FALSE;
+
+  ws = g_ptr_array_index (mon->workspaces, mon->active);
+  if (ws->mode != META_LAYOUT_MODE_TILING)
+    return FALSE;
+
+  ws_prepare_tree (self, monitor, ws);
+  leaves = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+  layout_tree_arrange (ws->tree, leaves);
+
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
+      LWin *lw = leaf->window;
+      MtkRectangle cur;
+
+      /* Maximized is the user's choice; leave it alone. */
+      if (lw->hidden_by_layout || meta_window_is_fullscreen (lw->window) ||
+          meta_window_is_maximized (lw->window))
+        continue;
+
+      meta_window_get_frame_rect (lw->window, &cur);
+      /* Clients with a resize increment (terminals) round the size down to
+       * their cell grid, so a smaller-by-less-than-a-cell size is fine. */
+      if (cur.x != leaf->rect.x || cur.y != leaf->rect.y ||
+          cur.width > leaf->rect.width || cur.height > leaf->rect.height ||
+          cur.width < leaf->rect.width - WATCHDOG_CELL_SLACK ||
+          cur.height < leaf->rect.height - WATCHDOG_CELL_SLACK)
+        {
+          g_debug ("layout watchdog: %s at %d,%d %dx%d, expected %d,%d %dx%d",
+                   meta_window_get_title (lw->window),
+                   cur.x, cur.y, cur.width, cur.height,
+                   (int) leaf->rect.x, (int) leaf->rect.y,
+                   (int) leaf->rect.width, (int) leaf->rect.height);
+          return TRUE;
+        }
+    }
+
+  return FALSE;
+}
+
+static gboolean
+watchdog_cb (gpointer data)
+{
+  MetaLayoutManager *self = data;
+  gboolean fixed = FALSE;
+  guint m;
+
+  self->watchdog_id = 0;
+
+  if (watchdog_busy (self))
+    {
+      watchdog_kick (self);
+      return G_SOURCE_REMOVE;
+    }
+
+  for (m = 0; m < self->monitors->len; m++)
+    {
+      LMonitor *mon = g_ptr_array_index (self->monitors, m);
+
+      if (!workspace_misplaced (self, m))
+        continue;
+
+      if (self->watchdog_fixes >= WATCHDOG_MAX_FIXES)
+        {
+          g_message ("layout watchdog: giving up on monitor %u", m);
+          continue;
+        }
+
+      arrange_workspace (self, m, mon->active);
+      fixed = TRUE;
+    }
+
+  if (fixed)
+    {
+      self->watchdog_fixes++;
+      self->watchdog_last_fix = g_get_monotonic_time ();
+    }
+  else
+    self->watchdog_fixes = 0;
+
+  return G_SOURCE_REMOVE;
 }
 
 static void
@@ -779,6 +939,7 @@ on_window_geometry_changed (MetaWindow *window,
                             LWin       *lw)
 {
   record_float_rect (window, lw);
+  watchdog_kick (lw->manager);
 }
 
 /* Leaving maximized/fullscreen: Mutter restores the old size on its own and
@@ -803,6 +964,7 @@ on_window_unmanaged (MetaWindow *window,
   MetaLayoutManager *self = lw->manager;
 
   lwin_detach (self, lw);
+  watchdog_kick (self);
   g_hash_table_remove (self->windows, window);
 }
 
@@ -2500,6 +2662,7 @@ meta_layout_manager_free (MetaLayoutManager *self)
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);
   g_clear_signal_handler (&self->workareas_id, self->display);
+  g_clear_handle_id (&self->watchdog_id, g_source_remove);
 
   /* Leave no window hidden behind. */
   if (self->windows)

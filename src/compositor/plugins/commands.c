@@ -168,6 +168,21 @@ cmd_close_window (MetaPlugin *plugin, char **argv)
   return TRUE;
 }
 
+/* Debug aid: knock the focused window out of place (watchdog test). */
+static gboolean
+cmd_debug_misplace (MetaPlugin *plugin, char **argv)
+{
+  MetaWindow *w = get_focus (plugin);
+  MtkRectangle r;
+
+  if (!w)
+    return FALSE;
+  meta_window_get_frame_rect (w, &r);
+  meta_window_move_resize_frame (w, FALSE, r.x + 40, r.y + 30,
+                                 r.width - 50, r.height - 20);
+  return TRUE;
+}
+
 static gboolean
 cmd_toggle_maximize (MetaPlugin *plugin, char **argv)
 {
@@ -463,6 +478,7 @@ static const Command commands[] = {
   { "focusWindowBottom", cmd_focus_bottom },
   { "closeWindow", cmd_close_window },
   { "toggleMaximize", cmd_toggle_maximize },
+  { "debugMisplace", cmd_debug_misplace },
   { "toggleFullscreen", cmd_toggle_fullscreen },
   { "minimizeWindow", cmd_minimize_window },
   { "workspaceNext", cmd_workspace_next },

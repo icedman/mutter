@@ -248,6 +248,15 @@ Everything is gated by `"layout": {"enabled": true}` (default off); with it off 
 
 Also fixed on the way: `window-border.c` connected `size-changed` with a `notify::` handler signature (CRITICAL on every resize).
 
+**Watchdog.** Map/unmanage, geometry changes and every arrange re-arm a 250 ms
+timer. When it fires with no animation or grab running, each visible tiling
+workspace is compared with its tree (position exact; size may be up to 48 px
+smaller, for terminals that round to their cell grid) and re-arranged if a
+window is off. Maximized/fullscreen windows are ignored; after 3 failed
+corrections in a row it gives up until new activity. `G_MESSAGES_DEBUG=all`
+logs each mismatch; the `debugMisplace` command knocks the focused window out
+of place to test it.
+
 ### 10.2 Config keys (under `"layout"`)
 
 `enabled` (false), `workspaces` (4, 1–32), `wrap_workspaces` (false), `default` (`floating`|`tiling`), `gap` (8), `outer_gap` (8), `min_size` (120), `min_ratio` (0.1), `new_split` (`auto`|`horizontal`|`vertical`), `workspace_axis` (`horizontal`|`vertical`|`both`), `spill_skip_empty` (false), `step` (40, px for floating nudge/resize). Top-level `animations`: `enabled` (true), `duration` (200 ms), `workspace_min` (100) / `workspace_max` (350) ms slide clamp. `gestures` also takes `fingers` (3–5, default 4, the workspace drag), `begin_distance`, `threshold`, `threshold_percent`, `flick_velocity` (2 px/ms). `setOption <name> <value>` changes `wrap_workspaces`, `spill_skip_empty`, `workspace_axis`, `new_split`, `gap`, `outer_gap`, `step` at runtime.
