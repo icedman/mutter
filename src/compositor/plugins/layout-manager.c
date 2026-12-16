@@ -124,6 +124,7 @@ struct _MetaLayoutManager
   int gap;
   int outer_gap;
   int min_size;
+  int watchdog_retries;      /* corrections per burst of activity; 0 disables */
   double min_ratio;
   LayoutWorkspaceAxis ws_axis;
   gboolean spill_skip_empty;
@@ -551,7 +552,6 @@ arrange_workspace (MetaLayoutManager *self,
  * take the requested size are given up on after a few tries. */
 
 #define WATCHDOG_MS 250
-#define WATCHDOG_MAX_FIXES 3
 #define WATCHDOG_CELL_SLACK 48
 
 static gboolean watchdog_cb (gpointer data);
@@ -561,7 +561,7 @@ watchdog_kick (MetaLayoutManager *self)
 {
   gint64 now = g_get_monotonic_time ();
 
-  if (!self->monitors)
+  if (!self->monitors || self->watchdog_retries <= 0)
     return;
 
   /* Fresh activity long after the last correction gets a fresh budget. */
@@ -674,7 +674,7 @@ watchdog_cb (gpointer data)
       if (!workspace_misplaced (self, m))
         continue;
 
-      if (self->watchdog_fixes >= WATCHDOG_MAX_FIXES)
+      if (self->watchdog_fixes >= self->watchdog_retries)
         {
           g_message ("layout watchdog: giving up on monitor %u", m);
           continue;
@@ -2599,6 +2599,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
   self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
   self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
+  self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
   self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
   {
