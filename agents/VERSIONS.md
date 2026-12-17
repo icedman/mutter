@@ -1,6 +1,6 @@
 # GNOME version management
 
-**Status:** Procedure and policy. `mutterland-g50` exists locally (not pushed); `mutterland-g51` is not started.
+**Status:** Procedure and policy. `mutterland-g50` exists (pushed to `origin`); `mutterland-g51` is not started.
 
 How Mutterland tracks GNOME/Mutter versions across branches. The mechanics of one upstream merge are in [UPDATE_MUTTER.md](UPDATE_MUTTER.md); this document decides *which branch gets what, and when*. Overview: [MUTTERLAND.md](MUTTERLAND.md).
 
