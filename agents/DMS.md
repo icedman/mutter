@@ -2,7 +2,7 @@
 
 What DMS needs from the compositor, how to run it here, and known issues. DMS (`dms`, UI run by `qs`/quickshell) provides the bar, dock, launcher, lock screen and notifications.
 
-**Status:** `dms run` starts against this compositor and the Go backend and quickshell UI ran for 40 s headless without a crash (2026-12-16, `dms` v2.1.2). Bar rendering was **not** visually verified. Protocols added after that test (screencopy, gamma, introspect) are not run-tested with DMS itself.
+**Status:** `dms run` starts against this compositor and the Go backend and quickshell UI ran for 40 s headless without a crash (2026-12-16, `dms` v2.1.2). The bar has since been visually verified by the maintainer in a real session (2026-12-17, reported by the user; not an automated check). Protocols added after that test (screencopy, gamma, introspect) are not run-tested with DMS itself.
 
 ## Running DMS
 
