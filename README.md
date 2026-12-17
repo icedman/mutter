@@ -9,14 +9,14 @@ Features:
 - **Tiling layout**: tree-based tiling and floating windows, directional focus/move/swap/resize, per-monitor workspaces, and window rules ([LAYOUT.md](agents/LAYOUT.md), [STACKS.md](agents/STACKS.md))
 - **Keybindings and commands**: config-driven bindings with variables, plus an `exec` command ([CONFIG.md](agents/CONFIG.md))
 - **Touchpad gestures**: 4-finger workspace swipe
-- **Animations and borders**: window map and workspace-switch animations, and a shader-drawn window border ([ANIMATION.md](agents/ANIMATION.md))
+- **Animations and borders**: window map and workspace-switch animations, and a shader-drawn window border ([ANIMATION.md](agents/ANIMATION.md), [XDG-DECORATION.md](agents/XDG-DECORATION.md))
 - **Layer-shell**: native `zwlr_layer_shell_v1` for bars, docks and wallpapers ([LAYER_SHELL.md](agents/LAYER_SHELL.md))
 - **Session lock and idle**: `ext_session_lock_v1`, logind lock integration ([SESSION-LOCK.md](agents/SESSION-LOCK.md))
 - **IPC**: `org.mutterland.Compositor` on D-Bus, an optional JSON socket, an i3/sway-compatible socket, and wlr/ext toplevel and workspace protocols for stock bars ([IPC.md](agents/IPC.md))
 - **Optional protocols**: output management, gamma, background effect and data control, each toggled in the config
 - **Autostart and environment**: launch programs such as `dms run` at session start
 
-See [agents/MUTTERLAND.md](agents/MUTTERLAND.md) for the original feature inventory and [agents/DMS.md](agents/DMS.md) for DMS compatibility notes.
+See [agents/MUTTERLAND.md](agents/MUTTERLAND.md) for the Mutterland readme (build, install, run, documentation index) and [agents/DMS.md](agents/DMS.md) for DMS compatibility notes.
 
 # Mutter
 

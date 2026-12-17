@@ -1,6 +1,20 @@
-# Stacks (tabbed groups) — design for future implementation
+# Stacks (tabbed groups)
 
-Status: **not implemented.** Deferred from Phase 7 of `agents/LAYOUT.md`. Everything else in the layout system (tiling tree, focus, spill, monitors, rules, swap/move/rotate) is done; this document records the design so stacks can be added later without re-deriving it.
+Design for tabbed groups in the tiling tree, so stacks can be added without re-deriving it.
+
+**Status:** planned, not implemented. Verified by grep: no `STACK` node kind, `hidden_by_stack`, or `toggleStack`/`stackWindow`/`focusTab` command exists in `src/compositor/plugins/`, and no `stack_header`/`tab_height`/`stack_new_windows` config is read. The rest of the layout system is implemented ([LAYOUT.md](LAYOUT.md)).
+
+## Config keys (when implemented)
+
+Under `"layout"`: `stack_header` (`"horizontal"`|`"vertical"`|`"none"`, default `horizontal`), `tab_height` (28), `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it). Not yet in [CONFIG.md](CONFIG.md#layout).
+
+## Source files (to be touched)
+
+`layout-tree.{c,h}`, `layout-manager.c`, `layout-focus.c`, `commands.c`, `tests/layout-tests.c`, later `window-border.c` for tab-bar styling.
+
+## How to test (planned)
+
+Unit tests in `tests/layout-tests.c` first; headless `agents/test-layout-stacks.sh` (not yet written) checking via `layoutDump` that exactly one tab per stack is visible after creation, workspace switch away and back, slide, mode toggle, alt-tab (external unminimize) and closing the active tab.
 
 ## 1. Goal
 
@@ -95,20 +109,23 @@ Build stacks **without** a tab bar first: the dump shows `(S A1 [A2] A3)` and ta
 - Hit testing for clicks to select a tab; middle-click closes; drag reorder later.
 - Open question: draw with Cairo/Pango into a `ClutterCanvas`, or reuse the border effect code. Decide when starting the UI step; it does not affect the tree or manager design.
 
-## 5. Config (when implemented)
-
-Under `"layout"`: `stack_header` (`"horizontal"`|`"vertical"`|`"none"`, default `horizontal`), `tab_height` (28), `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it).
-
-## 6. Suggested implementation order
+## 5. Suggested implementation order
 
 1. Tree: stack node, invariants, dump, unit tests (incl. randomized). No manager changes; everything stays green.
-2. Manager: `hidden_by_stack`, arrange reconciliation, the visibility traps in §3.1, `toggleStack`/`stackWindow*`/`unstackWindow`/`focusTab`. Headless test script `agents/test-layout-stacks.sh` that checks via `layoutDump` that exactly one tab per stack is visible after: creation, workspace switch away and back, slide, mode toggle, alt-tab (external unminimize) and closing the active tab.
-3. Focus integration (§3.3) and spill.
-4. Tab bar UI (§4).
+2. Manager: `hidden_by_stack`, arrange reconciliation, the visibility traps in section 3.1, `toggleStack`/`stackWindow*`/`unstackWindow`/`focusTab`. Headless test script `agents/test-layout-stacks.sh` that checks via `layoutDump` that exactly one tab per stack is visible after: creation, workspace switch away and back, slide, mode toggle, alt-tab (external unminimize) and closing the active tab.
+3. Focus integration (section 3.3) and spill.
+4. Tab bar UI (section 4).
 5. Rule `"stack"` and `stack_new_windows`.
 
-## 7. Risks
+## Known gaps
 
-- Visibility is the whole difficulty: three independent causes of "minimized" must stay consistent; add the headless check above before building UI on top.
-- Hidden tabs are minimized windows: they show up as minimized to taskbars/foreign-toplevel clients (same caveat as hidden workspaces, `LAYOUT.md` §10 spike notes).
-- Wayland clients receive configures only for the active tab; a tab activated later must be resized before it is shown to avoid a flash at the old size (activate → arrange → unminimize order).
+Everything above is unimplemented. Non-goals for v1: nested stacks, stacks in floating workspaces, tab drag-and-drop, a stack of splits.
+
+## Agent notes
+
+- **Risk:** visibility is the whole difficulty. Three independent causes of "minimized" (user, inactive workspace, inactive tab) must stay consistent; add the headless check before building UI on top.
+- Hidden tabs are minimized windows, so they show as minimized to taskbars/foreign-toplevel clients (same caveat as hidden workspaces, see [LAYOUT.md](LAYOUT.md) agent notes).
+- Wayland clients get configures only for the active tab; a tab activated later must be resized before it is shown to avoid a flash at the old size (order: activate, arrange, unminimize).
+- Decision: `swapWindow*`/`moveWindow*` act on the focused window only, not the whole stack (a tab leaves its stack when moved out).
+- Open: tab bar via Cairo/Pango `ClutterCanvas` or reuse border effect code; decide when starting the UI step, it does not affect tree/manager design.
+- Origin: deferred from the layout phase plan; modelled on COSMIC stacking groups.

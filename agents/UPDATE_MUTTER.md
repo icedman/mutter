@@ -1,11 +1,13 @@
 # Updating the Mutter base from upstream
 
-Procedure (for an agent or a human) to pull upstream Mutter into this fork's `mutterland` branch, build it, and resolve problems. Related: `agents/MUTTERLAND.md`, `agents/LAYER_SHELL.md`, `agents/XDG-DECORATION.md`, `agents/test-run.sh`.
+**Status:** Procedure. The commands are the established workflow.
+
+Procedure (for an agent or a human) to pull upstream Mutter into this fork's `mutterland` branch, build it, and resolve problems. Related: [MUTTERLAND.md](MUTTERLAND.md), [LAYER_SHELL.md](LAYER_SHELL.md), [XDG-DECORATION.md](XDG-DECORATION.md), `agents/test-run.sh`.
 
 ## Facts about this repo
 
 - Remotes: `origin` = `git@github.com:icedman/mutter` (fork), `upstream` = `https://gitlab.gnome.org/GNOME/mutter`.
-- Our work lives on `mutterland` (in-tree plugins under `src/compositor/plugins/`, `agents/`, layout/IPC/layer-shell/xdg-decoration changes). It was branched from an upstream `gnome-NN` stable branch and is **merged**, never rebased (the history is shared with `origin`).
+- Our work (Mutterland) lives on the `mutterland` branch: in-tree plugins under `src/compositor/plugins/`, `agents/`, and small generic core hooks. It was branched from an upstream `gnome-NN` stable branch and is **merged**, never rebased (the history is shared with `origin`).
 - Local `gnome-NN` branches track `origin/gnome-NN` and may carry fork-only commits (e.g. layer-shell protocol). Never use them as the "upstream" reference; always use `upstream/gnome-NN`.
 - Build dir: `build/` (meson, `buildtype=debug`, prefix `/usr/local`). Nested test: `agents/test-run.sh`.
 
@@ -111,7 +113,7 @@ Then a nested smoke test (the host session keeps running):
 agents/test-run.sh display-4 &         # devkit viewer; TRACE=1 for logs
 WAYLAND_DISPLAY=display-4 gtk4-layer-demo   # layer-shell still works
 # fork scripts, if the nested session is up:
-agents/test-layout.sh; agents/test-layout-tiling.sh; agents/test-ipc.sh
+agents/test-layout.sh; agents/test-layout-tiling.sh; agents/test-ipc.sh   # see MUTTERLAND.md for the full list
 ```
 
 Needs a human eye for the viewer window: run it, check the compositor starts and a client maps, then tell the user what to look at (tiling, layer-shell bar, xdg-decoration). Stop only processes you started, by PID.
@@ -122,7 +124,7 @@ Needs a human eye for the viewer window: run it, check the compositor starts and
 2. Fast-forward `mutterland` to the scratch branch: `git switch mutterland && git merge --ff-only update/…`. **ASK** before this if any ASK happened above or any test failed.
 3. Do **not** push, and do not delete `pre-update-*`, unless the user says so. Suggest: `git push origin mutterland`.
 4. Optionally refresh the fork's stable branch: `git branch -f` is **not** allowed; to sync `gnome-$MAJOR` with upstream, tell the user the command (`git push origin $TARGET^{commit}:refs/heads/gnome-$MAJOR` is destructive on the fork's branch if it carries fork-only commits).
-5. Update docs touching version numbers (`agents/MUTTERLAND.md` mentions "50.x-era base", `agents/test-run.sh` paths) only if they changed.
+5. Update docs touching version numbers (`agents/MUTTERLAND.md`, `agents/test-run.sh` paths) only if they changed.
 
 ### 7. Report
 
@@ -148,4 +150,13 @@ git reset --hard pre-update-YYYYMMDD  # only if mutterland was already advanced,
 
 ## Major bump (e.g. 50 → 51)
 
-Same steps, plus: expect `meson.build` API-version bumps (`libmutter-N`, `mutter_api_version`), renamed headers in `src/meta/`, and new required deps; update `agents/MUTTERLAND.md` version notes. Prefer merging each upstream minor release in order (`50.4 → 50.6 → 51.0`) rather than one big jump when conflicts exceed ~15 files. Always **ASK** before starting a major bump.
+Same steps, plus: expect `meson.build` API-version bumps (`libmutter-N`, `mutter_api_version`), renamed headers in `src/meta/`, and new required deps; update any version notes in `agents/MUTTERLAND.md`. Prefer merging each upstream minor release in order (`50.4 → 50.6 → 51.0`) rather than one big jump when conflicts exceed ~15 files. Always **ASK** before starting a major bump.
+
+## Agent notes
+
+- Local `gnome-NN` branches may carry fork-only commits (for example the layer-shell protocol); always compare against `upstream/gnome-NN` or the tag.
+- Merge, never rebase: history is shared with `origin`. Do the merge on a scratch branch `update/<target>-<date>` and fast-forward `mutterland` only at the end.
+- Typical conflict hot spots: `src/compositor/*`, `src/wayland/meta-wayland*.c`, `src/meson.build`, `src/compositor/plugins/meson.build`. Because the Mutterland code is mostly in new plugin files, conflicts tend to be in build files and in the few generic core hooks (for example `meta_compositor_set_capture_restricted()`).
+- Compile errors in plugin code after a merge are almost always an upstream API rename. Adapt the plugin; do not patch upstream files.
+- The build installs the plugin as `libmutterland.so` via `mutterland.py`; a merge does not affect that script, but re-run it after landing to refresh the installed copy.
+- The nested smoke test needs a human to look at the viewer window; scripts alone do not cover tiling, layer-shell bar or decoration visuals.

@@ -1,5 +1,9 @@
 # Configuration reference
 
+Every config key, environment variable and command of Mutterland.
+
+**Status:** keys, ranges and defaults cross-checked against `plugin-config.c`, `layout-manager.c`, `gestures.c`, `ipc-core.c`, `window-behavior.c` and the protocol sources on 2026-12-17. Parsing was verified by reading the code; individual features carry their own status in their documents.
+
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
 - Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
@@ -21,7 +25,7 @@ Commands launched once when the compositor starts (like niri's `spawn-at-startup
 |---|---|---|
 | `command` | array of strings | argv, run directly, no shell (`~`, `$VAR`, pipes are **not** interpreted). Program is looked up in `PATH` |
 | `sh` | string | run with `/bin/sh -c`, so pipes, `~`, `&&`, `$HOME` work |
-| `exec` | string | shell-style split into argv, no shell (kept for mutterland configs) |
+| `exec` | string | shell-style split into argv, no shell (shell-style convenience form) |
 
 `$name` entries of [`vars`](#bindings--vars) are expanded in all of these.
 
@@ -60,7 +64,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 
 Runtime changes (not persisted): `setOption <name> <value>` for `wrap_workspaces`, `spill_skip_empty` (`on|off`), `workspace_axis` (`horizontal|vertical|both`), `new_split` (`auto|horizontal|vertical`), `gap`, `outer_gap`, `step` (integer).
 
-Designed in `agents/LAYOUT.md` but **not read by the code yet**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`).
+Designed in [LAYOUT.md](LAYOUT.md) but **not read by the code yet**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`).
 
 ## rules
 
@@ -185,7 +189,7 @@ Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbu
 | `socket` | bool | `false` | newline-delimited JSON on `$XDG_RUNTIME_DIR/mutterland-$WAYLAND_DISPLAY.sock` (mode 0600, same uid only); exported to launched clients as `MUTTERLAND_SOCKET` |
 | `import_env` | bool | `true` | with `socket`: push `MUTTERLAND_SOCKET` into the systemd user and D-Bus activation environments (`dbus-update-activation-environment --systemd`) so services and activated apps find it. Skipped when `MUTTER_IPC_SOCKET` is set. Set `false` for nested/dev runs on a live session |
 | `allow_exec` | bool | `false` | permit the `exec` command via `Dispatch`; other commands are always allowed |
-| `i3` | bool | `false` | serve a subset of the i3/sway IPC protocol so workspace bars work (waybar `sway/workspaces`, `sway/window`; polybar `i3`, see IPC.md §14). Exports `SWAYSOCK` and `I3SOCK`, which makes other tools believe they are on sway/i3, hence off by default. Imported into the session under the `import_env` rule. Read at startup only |
+| `i3` | bool | `false` | serve a subset of the i3/sway IPC protocol so workspace bars work (waybar `sway/workspaces`, `sway/window`; polybar `i3`, see [IPC.md](IPC.md)). Exports `SWAYSOCK` and `I3SOCK`, which makes other tools believe they are on sway/i3, hence off by default. Imported into the session under the `import_env` rule. Read at startup only |
 | `wayland` | bool | `false` | publish `ext-foreign-toplevel-list-v1`, `wlr-foreign-toplevel-management-v1` (taskbars; clients can also activate/close/minimize/maximize/fullscreen windows) and `ext-workspace-v1` to **all** Wayland clients (stock bars/pagers). Exposes window titles and app ids to every client, hence off by default; works with `dbus` and `socket` both off. Read at startup only |
 
 Any process on the session bus (or, with `socket`, any process of the same user) can call `Dispatch` (focus/close/move windows, switch workspaces). Set `"dbus": false` to disable.
@@ -242,3 +246,31 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 Notes on the rearrange commands (tiling workspaces):
 - `moveWindow*` follows COSMIC: past a neighbouring window it swaps when the split has two children, and **groups** with it in a perpendicular split when there are three or more (`A|B|C`, focus C, move left → `A|[B/C]`). `toggleOrientation` then flips only the focused window's group. Use `swapWindow*` to always swap.
 - `resizeWindow*` moves the named edge outward by `px` (default `layout.step`); a negative `px` moves it inward (shrink). An edge with no neighbour does nothing.
+
+## Source files
+
+| Area | Files |
+|---|---|
+| Config loading, protocol toggles | `plugin-config.c` (`meta_plugin_config_protocol_enabled`) |
+| Autostart, `environment` | `autostart.c` |
+| layout, rules | `layout-manager.c` |
+| bindings, commands | `keybindings.c`, `commands.c` |
+| gestures | `gestures.c` |
+| border | `window-border.c` |
+| window behavior | `window-behavior.c` |
+| ipc | `ipc-core.c` |
+| background | `wallpaper.c` |
+
+All in `src/compositor/plugins/`. The sample config is [mutterland.json](mutterland.json).
+
+## How to test
+
+Copy the sample to a scratch `XDG_CONFIG_HOME` and start the headless compositor, as in the reproduce recipe in [DMS.md](DMS.md#how-to-test). Warnings about ignored keys appear on the compositor's stderr. The `agents/test-*.sh` scripts write their own minimal configs.
+
+## Agent notes
+
+- Every feature parses `config.json` on its own, so there is no central schema. When adding a key, document it here and, if useful, in the sample.
+- `agents/mutterland.json` conventions: a key prefixed with `-` (`"-command"`, `"-background"`) is a disabled entry. It is ignored as an unknown key; for `autostart[]` entries the compositor warns `needs 'command', 'sh' or 'exec'`, which is harmless.
+- The sample is valid JSON and uses only keys listed above. It sets gestures `fingers` to 3 (the code default is 4), and enables `data_control` and `screencopy` (default off). Its `background` path points at the author's home directory; edit it before use.
+- `"command": ["dms run"]` is a classic mistake: argv is not shell-split, so use `["dms", "run"]`, `{"sh": "dms run"}` or `{"exec": "dms run"}`.
+- `layout.dynamic_workspaces`, `new_window_monitor` and `monitors[]` are designed in LAYOUT.md but not read by the code.
