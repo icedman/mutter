@@ -71,6 +71,7 @@ Each document starts with a status line and ends with an **Agent notes** section
 | [OBS.md](OBS.md) | Reference | Session setup, portals, screen capture |
 | [DMS.md](DMS.md) | Reference | DMS compatibility and missing protocols |
 | [UPDATE_MUTTER.md](UPDATE_MUTTER.md) | Procedure | Merging upstream Mutter into this branch |
+| [VERSIONS.md](VERSIONS.md) | Procedure | Branch model per GNOME version (`mutterland`, `mutterland-gNN`) |
 
 ## Test scripts
 
@@ -103,7 +104,7 @@ Everything is in `src/compositor/mutterland/`; `default.c` is the plugin entry p
 
 ## Agent notes
 
-- **Branches and upstream.** Work lives on the `mutterland` branch and is merged, never rebased, with upstream `gnome-NN`. Follow [UPDATE_MUTTER.md](UPDATE_MUTTER.md).
+- **Branches and upstream.** Work lives on the `mutterland` branch and is merged, never rebased, with upstream `gnome-NN`. Follow [UPDATE_MUTTER.md](UPDATE_MUTTER.md); per-GNOME-version branches are in [VERSIONS.md](VERSIONS.md).
 - **Where code goes.** New protocols and features go in the in-tree plugin. Add a generic hook to Mutter core only when the plugin cannot do it alone, and keep it useful beyond Mutterland.
 - **Docs convention.** One document per feature: title, purpose, status, features, config keys (link to [CONFIG.md](CONFIG.md)), source files, tests, known gaps, then Agent notes. Update the document and the table above when a feature changes. Do not upgrade a "not run-tested" claim without evidence.
 - **Naming.** The D-Bus name is `org.mutterland.Compositor`; the config directory is `~/.config/mutterland/`.

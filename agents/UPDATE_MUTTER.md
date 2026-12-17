@@ -2,7 +2,7 @@
 
 **Status:** Procedure. The commands are the established workflow.
 
-Procedure (for an agent or a human) to pull upstream Mutter into this fork's `mutterland` branch, build it, and resolve problems. Related: [MUTTERLAND.md](MUTTERLAND.md), [LAYER_SHELL.md](LAYER_SHELL.md), [XDG-DECORATION.md](XDG-DECORATION.md), `agents/test-run.sh`.
+Procedure (for an agent or a human) to pull upstream Mutter into this fork's `mutterland` branch, build it, and resolve problems. Which branch is updated for which GNOME version is decided in [VERSIONS.md](VERSIONS.md). Related: [MUTTERLAND.md](MUTTERLAND.md), [LAYER_SHELL.md](LAYER_SHELL.md), [XDG-DECORATION.md](XDG-DECORATION.md), `agents/test-run.sh`.
 
 ## Facts about this repo
 
