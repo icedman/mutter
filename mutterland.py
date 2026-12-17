@@ -10,6 +10,8 @@ Wayland session so it can be chosen from GDM.
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 
@@ -35,11 +37,36 @@ def fill(name, out, **subs):
         f.write(text)
 
 
+def die(msg):
+    sys.exit("error: " + msg)
+
+
 def run(cmd, sudo=False, **kw):
     if sudo and os.geteuid() != 0:
         cmd = ["sudo"] + cmd
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True, **kw)
+    try:
+        subprocess.run(cmd, check=True, **kw)
+    except FileNotFoundError:
+        die("'%s' not found; install it and retry" % cmd[0])
+    except subprocess.CalledProcessError as e:
+        die("command failed (exit %d): %s" % (e.returncode, " ".join(cmd)))
+
+
+def preflight(need_sudo, build_needed, session):
+    """Fail early with a clear message when a required tool is missing."""
+    tools = ["install"]
+    if build_needed:
+        tools += ["meson", "ninja"]
+    else:
+        tools += ["meson"]
+    if need_sudo and os.geteuid() != 0:
+        tools.append("sudo")
+    if session:
+        tools.append("systemctl")
+    missing = [t for t in tools if shutil.which(t) is None]
+    if missing:
+        die("missing tools: %s. See 'Requirements' in agents/MUTTERLAND.md." % ", ".join(missing))
 
 
 def writable(path):
@@ -82,6 +109,9 @@ def main():
               "(run 'ninja -C %s uninstall' to remove them)." % build)
         return
 
+    system_dirs = [prefix] + ([] if a.no_session else [a.session_dir, a.unit_dir, a.portals_dir])
+    preflight(any(not writable(d) for d in system_dirs), not a.no_build, not a.no_session)
+
     if not a.no_build:
         if not os.path.exists(os.path.join(build, "build.ninja")):
             cmd = ["meson", "setup", build, ROOT, "--prefix", prefix]
@@ -92,15 +122,29 @@ def main():
             run(["meson", "configure", build, "--prefix", prefix])
         run(["meson", "compile", "-C", build])
 
-    run(["meson", "install", "-C", build, "--no-rebuild"], sudo=not writable(prefix))
+    # No sudo wrapper: meson asks for privileges itself when the prefix is not
+    # writable, and that keeps the build dir owned by the current user.
+    run(["meson", "install", "-C", build, "--no-rebuild"])
 
     # Ask meson where things were installed (the plugin dir depends on the API
     # version and libdir; scanning the prefix can hit stale directories).
-    inst = json.loads(subprocess.run(["meson", "introspect", build, "--installed"],
-                                     capture_output=True, text=True, check=True).stdout)
-    plugin = next(v for k, v in inst.items() if k.endswith("/libmutterland.so"))
-    src_lib = next(v for k, v in inst.items() if k.endswith("/libmutter-18.so.0.0.0"))
-    mutter = next(v for k, v in inst.items() if k == os.path.join(build, "src", "mutter"))
+    try:
+        inst = json.loads(subprocess.run(["meson", "introspect", build, "--installed"],
+                                         capture_output=True, text=True, check=True).stdout)
+    except subprocess.CalledProcessError:
+        die("meson introspect failed; is %s a configured meson build dir?" % build)
+
+    def installed(pattern, what):
+        for k, v in inst.items():
+            if re.search(pattern, k):
+                return v
+        die("%s not found in the install plan (pattern %s)" % (what, pattern))
+
+    plugin = installed(r"/libmutterland\.so$", "libmutterland.so")
+    # The libmutter API number changes with the GNOME major (libmutter-18 on
+    # GNOME 50), so do not hardcode it.
+    src_lib = installed(r"/libmutter-\d+\.so\.\d+\.\d+\.\d+$", "libmutter-N.so")
+    mutter = installed(r"^%s$" % re.escape(os.path.join(build, "src", "mutter")), "mutter binary")
     found = os.path.dirname(plugin)
     # The mutter binary has no rpath for a non-system prefix, so without this it
     # would load the system libmutter (wrong version -> undefined symbols).
@@ -108,7 +152,7 @@ def main():
     ldpath = ":".join([libdir, os.path.dirname(found)])
 
     if not os.path.exists(mutter):
-        sys.exit("error: %s not found after install" % mutter)
+        die("%s not found after install" % mutter)
 
     if not a.no_session:
         # Session script + systemd user units + portal config. The compositor
@@ -146,7 +190,9 @@ def main():
     print("\nInstalled:\n  compositor: %s\n  plugin:     %s" % (mutter, plugin))
     if not a.no_session:
         print("  session:    %s (runs %s via mutterland.service)" % (session_file, sess))
-    print("Pick 'Mutterland' from the gear menu on the GDM login screen.")
+        print("\nIf the units were just installed, run: systemctl --user daemon-reload")
+    print("Pick 'Mutterland' from the gear menu on the GDM login screen "
+          "(other display managers: see 'Requirements' in agents/MUTTERLAND.md).")
 
 
 if __name__ == "__main__":

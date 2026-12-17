@@ -22,6 +22,18 @@ Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on M
 | Other protocols | Output management, gamma control, data control, background blur; each toggled in the config | [CONFIG.md](CONFIG.md#protocols), [DMS.md](DMS.md) |
 | Autostart and environment | Launch programs such as `dms run` at session start | [CONFIG.md](CONFIG.md#autostart--environment) |
 
+## Requirements
+
+Mutterland builds the whole Mutter tree, so it needs Mutter's build dependencies, plus a few runtime pieces for the session.
+
+**Build:** `meson`, `ninja`, a C compiler, `pkg-config`, and Mutter's development libraries. On Fedora, `sudo dnf builddep mutter` installs nearly all of them (the Fedora list is verified; the others below are not). On Debian/Ubuntu try `sudo apt build-dep mutter`; on Arch the `mutter` package's makedepends. If `meson setup` reports a missing dependency, install that `-devel`/`-dev` package and rerun. The tree must match your installed GNOME major (see [VERSIONS.md](VERSIONS.md)): use branch `mutterland-gNN` for GNOME NN.
+
+**Install:** `sudo` (or write access to the prefix), `systemctl`, and a display manager that reads `/usr/share/wayland-sessions`.
+
+**Runtime for the session:** `systemd` user session, `xdg-desktop-portal`, `xdg-desktop-portal-gnome` (screen capture), `xdg-desktop-portal-gtk` (the default portal backend in `mutterland-portals.conf`), `pipewire` and `wireplumber`, `dbus-update-activation-environment` (from `dbus`) and `loginctl`.
+
+**Other display managers and distros:** `mutterland.py` writes to `/usr/share/wayland-sessions`, `/etc/systemd/user` and `/usr/share/xdg-desktop-portal`. Override with `--session-dir`, `--unit-dir` and `--portals-dir` (for example `--unit-dir /usr/lib/systemd/user`). The install goes to `/usr/local` by default; GSettings schemas and typelibs are found only if `XDG_DATA_DIRS` lists `/usr/local/share` (the usual default; unchecked on non-Fedora distros). After installing units, run `systemctl --user daemon-reload`.
+
 ## Build and install
 
 ```sh
