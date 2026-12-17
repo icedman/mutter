@@ -6,6 +6,7 @@ Wayland session so it can be chosen from GDM.
   ./mutterland.py --prefix /opt/ml      # other prefix
   ./mutterland.py --no-session          # skip the GDM session entry
   ./mutterland.py --uninstall           # remove the session entry and unit files
+  ./mutterland.py --uninstall --purge   # also remove everything meson installed
 """
 import argparse
 import json
@@ -90,13 +91,25 @@ def main():
     p.add_argument("--no-session", action="store_true", help="do not install the session .desktop file")
     p.add_argument("--no-build", action="store_true", help="skip meson setup/compile")
     p.add_argument("--uninstall", action="store_true", help="remove the session entry and unit files")
+    p.add_argument("--purge", action="store_true",
+                   help="with --uninstall: also run 'ninja uninstall' (removes the installed mutter, "
+                        "libmutter and plugin from the prefix) and the portal drop-in directory")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation with --purge")
     a = p.parse_args()
 
     prefix = os.path.abspath(a.prefix)
     build = os.path.abspath(a.builddir)
     session_file = os.path.join(a.session_dir, "mutterland.desktop")
 
+    if a.purge and not a.uninstall:
+        die("--purge only works together with --uninstall")
+
     if a.uninstall:
+        if a.purge and not a.yes:
+            print("--purge will remove everything meson installed from %s (mutter, libmutter, "
+                  "libmutterland, headers, schemas)." % prefix)
+            if input("Continue? [y/N] ").strip().lower() != "y":
+                die("aborted")
         for f in [session_file,
                   os.path.join(a.unit_dir, "mutterland.service"),
                   os.path.join(a.unit_dir, "mutterland-shutdown.target"),
@@ -105,8 +118,21 @@ def main():
                   os.path.join(prefix, "bin", "mutterland-session")]:
             if os.path.exists(f):
                 run(["rm", "-f", f], sudo=not writable(f))
-        print("Removed session entry. Installed binaries are left in place "
-              "(run 'ninja -C %s uninstall' to remove them)." % build)
+        if a.purge:
+            dropin = os.path.join(a.unit_dir, "xdg-desktop-portal.service.d")
+            if os.path.isdir(dropin) and not os.listdir(dropin):
+                run(["rmdir", dropin], sudo=not writable(dropin))
+            if not os.path.exists(os.path.join(build, "build.ninja")):
+                die("%s is not a configured build dir; cannot run ninja uninstall" % build)
+            if shutil.which("ninja") is None:
+                die("missing tools: ninja")
+            run(["ninja", "-C", build, "uninstall"], sudo=not writable(prefix))
+            print("Removed the session entry and everything installed under %s." % prefix)
+            if not a.no_session:
+                print("Run: systemctl --user daemon-reload")
+        else:
+            print("Removed session entry. Installed binaries are left in place "
+                  "(use --purge, or run 'ninja -C %s uninstall', to remove them)." % build)
         return
 
     system_dirs = [prefix] + ([] if a.no_session else [a.session_dir, a.unit_dir, a.portals_dir])

@@ -50,6 +50,7 @@ To install and register a GDM session:
 ./mutterland.py --prefix /opt/ml   # other prefix
 ./mutterland.py --no-session       # skip the GDM session entry
 ./mutterland.py --uninstall        # remove the session entry and unit files
+./mutterland.py --uninstall --purge # also remove everything meson installed (asks first; --yes skips)
 ```
 
 It installs `libmutterland.so` next to the stock `libdefault.so` (which stays untouched), `bin/mutterland-session`, the user units `mutterland.service` and `mutterland-shutdown.target`, a portal drop-in and `mutterland-portals.conf` (templates in `data/mutterland/`), and the `mutterland.desktop` session. Pick **Mutterland** from the gear menu on the GDM login screen.
