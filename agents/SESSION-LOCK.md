@@ -1,6 +1,6 @@
 # Session lock and idle
 
-`ext-session-lock-v1`, logind lock integration and `ext-idle-notify-v1`, implemented in the Mutterland plugin (`src/compositor/plugins/`) with one small generic Mutter core hook.
+`ext-session-lock-v1`, logind lock integration and `ext-idle-notify-v1`, implemented in the Mutterland plugin (`src/compositor/mutterland/`) with one small generic Mutter core hook.
 
 **Status:** implemented and headless-tested for the protocol and input confinement (35 checks in `agents/test-session-lock.sh`). logind integration and several visual/hotplug paths are not run-tested (see Not covered by tests).
 
@@ -28,7 +28,7 @@
 
 ## Source files
 
-`session-lock.c/.h`, `session-lock-private.h`, `session-lock-logind.c`, `idle-notify.c/.h` in `src/compositor/plugins/`; hosted by `default.c`. Protocol XML: `ext-session-lock` (staging) in the `src/meson.build` protocol table. Core hook: `meta_compositor_set_capture_restricted()`.
+`session-lock.c/.h`, `session-lock-private.h`, `session-lock-logind.c`, `idle-notify.c/.h` in `src/compositor/mutterland/`; hosted by `default.c`. Protocol XML: `ext-session-lock` (staging) in the `src/meson.build` protocol table. Core hook: `meta_compositor_set_capture_restricted()`.
 
 ## How to test
 

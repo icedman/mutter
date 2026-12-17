@@ -2,7 +2,7 @@
 
 Design for tabbed groups in the tiling tree, so stacks can be added without re-deriving it.
 
-**Status:** planned, not implemented. Verified by grep: no `STACK` node kind, `hidden_by_stack`, or `toggleStack`/`stackWindow`/`focusTab` command exists in `src/compositor/plugins/`, and no `stack_header`/`tab_height`/`stack_new_windows` config is read. The rest of the layout system is implemented ([LAYOUT.md](LAYOUT.md)).
+**Status:** planned, not implemented. Verified by grep: no `STACK` node kind, `hidden_by_stack`, or `toggleStack`/`stackWindow`/`focusTab` command exists in `src/compositor/mutterland/`, and no `stack_header`/`tab_height`/`stack_new_windows` config is read. The rest of the layout system is implemented ([LAYOUT.md](LAYOUT.md)).
 
 ## Config keys (when implemented)
 

@@ -27,7 +27,7 @@ dbus-run-session -- sh -c '
   "$B/src/mutter" --headless --wayland \
     --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
     --wayland-display=layout-test-0 \
-    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >"$LOG" 2>&1 &
+    --mutter-plugin="$B/src/compositor/mutterland/libmutterland.so" >"$LOG" 2>&1 &
   M=$!
   sleep 3
   export WAYLAND_DISPLAY=layout-test-0

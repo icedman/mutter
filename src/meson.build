@@ -1280,6 +1280,7 @@ pkg.generate(libmutter,
 )
 
 subdir('compositor/plugins')
+subdir('compositor/mutterland')
 if have_xwayland
   subdir('frames')
 endif

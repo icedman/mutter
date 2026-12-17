@@ -13,10 +13,10 @@ OBS on Wayland has no direct screen access. It calls `xdg-desktop-portal` (`org.
 | User service | `mutterland.service.in` | `Type=notify`, `BindsTo=graphical-session.target`. `xdg-desktop-portal.service` has `Requisite=graphical-session.target`, which has `RefuseManualStart=yes`, so the compositor itself must be a unit that binds it. Sets `MUTTERLAND_SESSION=1`. |
 | Shutdown target | `mutterland-shutdown.target` | Conflicts with `graphical-session.target` so logout tears the session down. |
 | Session script | `mutterland-session.in` (installed as `bin/mutterland-session`, the `Exec=` of the GDM entry) | Sets `XDG_CURRENT_DESKTOP=mutterland`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, imports the login environment (`dbus-update-activation-environment --systemd --all`), starts the service, stops it on logout (trap), and replaces a stale service left by a dead login session. |
-| Environment import | `import_session_environment()` in `src/compositor/plugins/default.c` | Only when `MUTTERLAND_SESSION=1`, so nested and test runs never touch the real session. Runs `dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP`, waits until mutter owns `org.gnome.Mutter.ServiceChannel` and `.ScreenCast`, then `systemd-notify --ready`. Mutter itself only pushes these to `org.gnome.SessionManager`, which does not exist here. |
+| Environment import | `import_session_environment()` in `src/compositor/mutterland/default.c` | Only when `MUTTERLAND_SESSION=1`, so nested and test runs never touch the real session. Runs `dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP`, waits until mutter owns `org.gnome.Mutter.ServiceChannel` and `.ScreenCast`, then `systemd-notify --ready`. Mutter itself only pushes these to `org.gnome.SessionManager`, which does not exist here. |
 | Backend selection | `mutterland-portals.conf` (installed to `/usr/share/xdg-desktop-portal/`) | portals.conf is looked up by lowercased `XDG_CURRENT_DESKTOP`. Maps `ScreenCast` and `RemoteDesktop` to `gnome`, `default=gtk`. Backends are also matched by `UseIn=` in `*.portal` files and `mutterland` is in none of them, so the explicit conf is needed. |
 | Portal drop-in | `xdg-desktop-portal-mutterland.conf`, installed as `xdg-desktop-portal.service.d/mutterland.conf` | `ExecStartPre` waits for the backend's ScreenCast interface (no-op unless `XDG_CURRENT_DESKTOP=mutterland`). The frontend caches the backend ScreenCast version once at startup and the backend exports it asynchronously. |
-| Window list | `src/compositor/plugins/introspect.c` | See below. |
+| Window list | `src/compositor/mutterland/introspect.c` | See below. |
 
 `./mutterland.py` installs all of this ([MUTTERLAND.md](MUTTERLAND.md#build-and-install)). After changing the plugin, `./mutterland.py --no-build` reinstalls, then log out and in. Do not set `XDG_CURRENT_DESKTOP=mutterland:GNOME` as a shortcut: it makes DMS, GTK settings and others treat the session as GNOME.
 
@@ -35,7 +35,7 @@ None specific. Session-related environment variables (`MUTTERLAND_SESSION`, `MUT
 
 ## Source files
 
-`src/compositor/plugins/introspect.c/.h`, `default.c` (`import_session_environment()`), `data/mutterland/*`, `mutterland.py` (installer).
+`src/compositor/mutterland/introspect.c/.h`, `default.c` (`import_session_environment()`), `data/mutterland/*`, `mutterland.py` (installer).
 
 ## How to test
 

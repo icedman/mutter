@@ -57,7 +57,7 @@ D-Bus/IPC is a thin mirror of the same command table ([IPC.md](IPC.md)).
 
 ## Source files
 
-In `src/compositor/plugins/`:
+In `src/compositor/mutterland/`:
 
 - `layout-manager.{c,h}`: `LayoutManager`, monitor/workspace/window tables, signal wiring, config parsing of the `layout` section, rules, watchdog.
 - `layout-tree.{c,h}`: pure tree ops and geometry (GLib only, unit-tested).
@@ -69,7 +69,7 @@ In `src/compositor/plugins/`:
 
 ## How to test
 
-- Unit: `meson test -C build layout-tests` (`src/compositor/plugins/tests/layout-tests.c`: tree and focus logic, randomized invariants).
+- Unit: `meson test -C build layout-tests` (`src/compositor/mutterland/tests/layout-tests.c`: tree and focus logic, randomized invariants).
 - Headless scenarios (run from repo root against the uninstalled build; each runs a scripted command sequence through `MUTTER_LAYOUT_SCRIPT` with `foot` clients and prints the model dump (`tree=` s-expression, window rects) plus any CRITICAL/WARNING):
   - `agents/test-layout.sh`: workspaces
   - `agents/test-layout-tiling.sh`: tiling, `layoutSet`, `toggleFloating`

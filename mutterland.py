@@ -5,7 +5,7 @@ Wayland session so it can be chosen from GDM.
   ./mutterland.py                       # build + install to /usr/local
   ./mutterland.py --prefix /opt/ml      # other prefix
   ./mutterland.py --no-session          # skip the GDM session entry
-  ./mutterland.py --uninstall           # remove the session entry and plugin copy
+  ./mutterland.py --uninstall           # remove the session entry and unit files
 """
 import argparse
 import json
@@ -14,7 +14,6 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PLUGIN_NAME = "libmutterland.so"
 
 DESKTOP = """[Desktop Entry]
 Name=Mutterland
@@ -63,7 +62,7 @@ def main():
                    help="where to install mutterland-portals.conf (default: %(default)s)")
     p.add_argument("--no-session", action="store_true", help="do not install the session .desktop file")
     p.add_argument("--no-build", action="store_true", help="skip meson setup/compile")
-    p.add_argument("--uninstall", action="store_true", help="remove session entry and mutterland plugin")
+    p.add_argument("--uninstall", action="store_true", help="remove the session entry and unit files")
     a = p.parse_args()
 
     prefix = os.path.abspath(a.prefix)
@@ -99,13 +98,10 @@ def main():
     # version and libdir; scanning the prefix can hit stale directories).
     inst = json.loads(subprocess.run(["meson", "introspect", build, "--installed"],
                                      capture_output=True, text=True, check=True).stdout)
-    src_plugin = next(v for k, v in inst.items() if k.endswith("/libdefault.so"))
+    plugin = next(v for k, v in inst.items() if k.endswith("/libmutterland.so"))
     src_lib = next(v for k, v in inst.items() if k.endswith("/libmutter-18.so.0.0.0"))
     mutter = next(v for k, v in inst.items() if k == os.path.join(build, "src", "mutter"))
-    found = os.path.dirname(src_plugin)
-    # Install a copy named mutterland; the stock libdefault.so stays.
-    plugin = os.path.join(found, PLUGIN_NAME)
-    run(["install", "-m", "755", src_plugin, plugin], sudo=not writable(found))
+    found = os.path.dirname(plugin)
     # The mutter binary has no rpath for a non-system prefix, so without this it
     # would load the system libmutter (wrong version -> undefined symbols).
     libdir = os.path.dirname(src_lib)

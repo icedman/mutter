@@ -261,7 +261,7 @@ Notes on the rearrange commands (tiling workspaces):
 | ipc | `ipc-core.c` |
 | background | `wallpaper.c` |
 
-All in `src/compositor/plugins/`. The sample config is [mutterland.json](mutterland.json).
+All in `src/compositor/mutterland/`. The sample config is [mutterland.json](mutterland.json).
 
 ## How to test
 

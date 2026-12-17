@@ -2,7 +2,7 @@
 
 Control and state interface so an external shell (bar, launcher, OSD, scripts, `busctl`) can control the compositor and observe its state without polling. Four transports share one core.
 
-**Status:** implemented. D-Bus (default on), JSON socket, i3/sway socket and the Wayland-protocol bridge all exist in `src/compositor/plugins/` and have headless test scripts. Not covered by tests or not run: see [Known gaps](#known-gaps). The `Idle` signal and the geometry rate limit were designed but are not built.
+**Status:** implemented. D-Bus (default on), JSON socket, i3/sway socket and the Wayland-protocol bridge all exist in `src/compositor/mutterland/` and have headless test scripts. Not covered by tests or not run: see [Known gaps](#known-gaps). The `Idle` signal and the geometry rate limit were designed but are not built.
 
 ## Transports
 
@@ -122,7 +122,7 @@ Serves the i3/sway binary protocol (`i3-ipc` magic, native-endian length and typ
 
 ## Source files
 
-`src/compositor/plugins/`: `plugin-events.{c,h}`, `ipc-core.{c,h}`, `ipc-dbus.{c,h}`, `ipc-socket.{c,h}`, `ipc-i3.{c,h}`, `ipc-wayland.h`, `ipc-wayland-toplevel.c`, `ipc-wayland-wlr.c`, `ipc-wayland-workspace.c`; additive hooks in `layout-manager.{c,h}` (read-only getters, `LAYOUT_CHANGED` emits), `commands.{c,h}` (`meta_commands_dispatch_full`, `META_COMMAND_FLAG_NO_EXEC`), `default.c` (create/free), `plugin-config.c` (`ipc` block), `meson.build`. Protocol XML under `src/wayland/protocol/`.
+`src/compositor/mutterland/`: `plugin-events.{c,h}`, `ipc-core.{c,h}`, `ipc-dbus.{c,h}`, `ipc-socket.{c,h}`, `ipc-i3.{c,h}`, `ipc-wayland.h`, `ipc-wayland-toplevel.c`, `ipc-wayland-wlr.c`, `ipc-wayland-workspace.c`; additive hooks in `layout-manager.{c,h}` (read-only getters, `LAYOUT_CHANGED` emits), `commands.{c,h}` (`meta_commands_dispatch_full`, `META_COMMAND_FLAG_NO_EXEC`), `default.c` (create/free), `plugin-config.c` (`ipc` block), `meson.build`. Protocol XML under `src/wayland/protocol/`.
 
 ## How to test
 

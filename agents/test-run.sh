@@ -26,7 +26,7 @@ cd "$(dirname "$0")/.."
 BUILD_DIR="$PWD/build"
 MUTTER_BIN="$BUILD_DIR/src/mutter"
 DEVKIT_BIN="$BUILD_DIR/mdk/mutter-devkit"
-PLUGIN="$BUILD_DIR/src/compositor/plugins/libdefault.so"
+PLUGIN="$BUILD_DIR/src/compositor/mutterland/libmutterland.so"
 
 if [ ! -x "$MUTTER_BIN" ] || [ ! -x "$DEVKIT_BIN" ] || [ ! -f "$PLUGIN" ]; then
   echo "Missing build artifacts. Run: meson compile -C build" >&2

@@ -24,7 +24,7 @@ dbus-run-session -- sh -c '
   check() { if eval "$2"; then echo "PASS $1" >>"$OUT"; else echo "FAIL $1" >>"$OUT"; fail=1; fi; }
   "$B/src/mutter" --headless --wayland --virtual-monitor 1280x720 \
     --wayland-display=introspect-test-0 \
-    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >"$LOG" 2>&1 &
+    --mutter-plugin="$B/src/compositor/mutterland/libmutterland.so" >"$LOG" 2>&1 &
   M=$!
   gdbus wait --session --timeout 15 $N || { echo "FAIL no bus name" >>"$OUT"; kill $M; exit 1; }
   gdbus monitor --session -d $N >"$OUT.monitor" 2>&1 &
@@ -44,7 +44,7 @@ dbus-run-session -- sh -c '
   export MUTTERLAND_INTROSPECT_UNSAFE=1
   "$B/src/mutter" --headless --wayland --virtual-monitor 1280x720 \
     --wayland-display=introspect-test-1 \
-    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >>"$LOG" 2>&1 &
+    --mutter-plugin="$B/src/compositor/mutterland/libmutterland.so" >>"$LOG" 2>&1 &
   M=$!
   gdbus wait --session --timeout 15 $N || { echo "FAIL no bus name (2)" >>"$OUT"; kill $M; exit 1; }
   gdbus monitor --session -d $N >"$OUT.monitor" 2>&1 &

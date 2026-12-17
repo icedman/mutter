@@ -64,7 +64,7 @@ mkdir -p /tmp/dmstest/cfg/mutterland
 cp agents/mutterland.json /tmp/dmstest/cfg/mutterland/config.json
 XDG_CONFIG_HOME=/tmp/dmstest/cfg timeout 40 dbus-run-session -- env GSETTINGS_BACKEND=memory \
   build/src/mutter --wayland --headless --virtual-monitor 1280x720 \
-  --wayland-display=dmstest --mutter-plugin=$PWD/build/src/compositor/plugins/libdefault.so
+  --wayland-display=dmstest --mutter-plugin=$PWD/build/src/compositor/mutterland/libmutterland.so
 ```
 
 Use `["dms","run","--log-level","debug"]` for backend and QML logs. A screenshot is needed to confirm the bar renders; the headless run only shows that surfaces are not rejected.

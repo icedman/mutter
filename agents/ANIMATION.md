@@ -49,7 +49,7 @@ Gestures drive `grab_begin/update/end` on the layout manager (one `LGrab` at a t
 
 ## Source files
 
-All in `src/compositor/plugins/`:
+All in `src/compositor/mutterland/`:
 
 - `layout-anim.{c,h}`: `layout_anim_actor_to()` (implicit animation from the current value, GWeakRef-safe done callback, synchronous completion when disabled), `layout_anim_configure()`, enabled/duration/slide-clamp getters.
 - `layout-manager.c`: `lwin_apply_rect()` (FLIP), `LGrab` slide (`grab_begin/update/end`, `slide_run`, `slide_to`, `grab_finish`).

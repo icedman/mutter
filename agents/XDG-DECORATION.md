@@ -43,9 +43,9 @@ Unknown value: `g_warning` and fall back to `off`. In `server` mode there is no 
 
 ## Source files
 
-- `src/compositor/plugins/xdg-decoration.{c,h}`: manager, per-toplevel objects, policy, `meta_xdg_decoration_window_is_ssd()`.
-- `src/compositor/plugins/window-border.{c,h}`: effect, eligibility, handles, `MUTTER_BORDER` and config parsing.
-- `src/compositor/plugins/default.c`: create/free, attach on `map`, detach on `destroy`.
+- `src/compositor/mutterland/xdg-decoration.{c,h}`: manager, per-toplevel objects, policy, `meta_xdg_decoration_window_is_ssd()`.
+- `src/compositor/mutterland/window-border.{c,h}`: effect, eligibility, handles, `MUTTER_BORDER` and config parsing.
+- `src/compositor/mutterland/default.c`: create/free, attach on `map`, detach on `destroy`.
 - `src/meson.build`: `['xdg-decoration', 'unstable', 1, ]` in the protocol table.
 - Core hooks: `meta_wayland_xdg_toplevel_resource_get_surface()` (`src/wayland/meta-wayland-xdg-shell.[ch]`), `meta_prefs_override_focus_mode()`, `meta_prefs_override_raise_on_click()` (`src/meta/prefs.h`; overrides are not persisted to GSettings).
 
@@ -66,7 +66,7 @@ No dedicated script. Manual: nested run with `agents/test-run.sh`, then a client
 ## Agent notes
 
 - **Placement.** The protocol lives in the in-tree plugin (like `layer-shell.c`) so GNOME Shell, which loads its own plugin, never advertises SSD without something drawing it. Mutter core only gained the small hooks listed above.
-- **Why a core accessor was needed.** `libdefault.so` cannot resolve the unexported `get_type` symbols of `META_WAYLAND_SURFACE_ROLE` / `META_IS_WAYLAND_XDG_TOPLEVEL`, so `meta_wayland_xdg_toplevel_resource_get_surface()` was exported.
+- **Why a core accessor was needed.** `libmutterland.so` cannot resolve the unexported `get_type` symbols of `META_WAYLAND_SURFACE_ROLE` / `META_IS_WAYLAND_XDG_TOPLEVEL`, so `meta_wayland_xdg_toplevel_resource_get_surface()` was exported.
 - **qdata.** The decoration is stored as qdata on the toplevel's `MetaWaylandSurface` (not the xdg surface), copying the `meta-wayland-xdg-dialog.c` pattern. State is kept in a file-static policy; manager resources outlive the plugin object. The decoration is never a global.
 - **Why an effect, not a sibling actor.** Content must be clipped to the inner rounded rect, otherwise square client corners poke through a rounded border.
 - **Offscreen padding.** `ClutterOffscreenEffect` pads its texture (`_clutter_actor_box_enlarge_for_effects`): width +3 px with origin at -2 px for integer sizes. The shader offsets the ring accordingly and uses the real resource scale (not texture width / buffer width); uniforms refresh in `paint_target` because `create_pipeline` only runs on FBO realloc. Outer edge coverage is `clamp(0.5 - d, 0, 1)` so straight edges are fully opaque.

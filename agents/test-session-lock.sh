@@ -44,7 +44,7 @@ start_mutter() {
   "$B/src/mutter" --headless --wayland \
     --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
     --wayland-display=$DISP \
-    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >>"$LOG" 2>&1 &
+    --mutter-plugin="$B/src/compositor/mutterland/libmutterland.so" >>"$LOG" 2>&1 &
   M=$!
   i=0; while [ ! -S "$XDG_RUNTIME_DIR/$DISP" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
   sleep 1

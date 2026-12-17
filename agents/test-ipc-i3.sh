@@ -21,7 +21,7 @@ export G_MESSAGES_DEBUG=all
 dbus-run-session -- sh -c '
   "$1/src/mutter" --headless --wayland --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
     --wayland-display=ipc-i3-0 \
-    --mutter-plugin="$1/src/compositor/plugins/libdefault.so" >"$2" 2>&1 &
+    --mutter-plugin="$1/src/compositor/mutterland/libmutterland.so" >"$2" 2>&1 &
   M=$!
   i=0; while [ ! -S "$MUTTER_IPC_I3_SOCKET" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   sleep 1

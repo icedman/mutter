@@ -40,7 +40,7 @@ dbus-run-session -- sh -c '
   "$B/src/mutter" --headless --wayland \
     --virtual-monitor 1280x720 --virtual-monitor 1280x720 \
     --wayland-display=ipc-test-0 \
-    --mutter-plugin="$B/src/compositor/plugins/libdefault.so" >"$LOG" 2>&1 &
+    --mutter-plugin="$B/src/compositor/mutterland/libmutterland.so" >"$LOG" 2>&1 &
   M=$!
   gdbus wait --session --timeout 15 $N || { echo "NO BUS NAME" >>"$OUT"; kill $M; exit 1; }
   gdbus monitor --session -d $N >"$OUT.monitor" 2>&1 &

@@ -2,7 +2,7 @@
 
 `zwlr_screencopy_manager_v1` v3 in the Mutterland plugin, so `grim` and `dms screenshot` work.
 
-**Status:** implemented in `src/compositor/plugins/screencopy.c` (wl_shm only, off by default via `protocols.screencopy`); not yet run-tested, no test script.
+**Status:** implemented in `src/compositor/mutterland/screencopy.c` (wl_shm only, off by default via `protocols.screencopy`); not yet run-tested, no test script.
 
 ## What it does
 
@@ -20,7 +20,7 @@
 
 ## Source files
 
-`src/compositor/plugins/screencopy.c/.h`, hooked from `default.c` next to `gamma_control`; protocol `wlr-screencopy-unstable-v1` (private) in the `src/meson.build` protocol table.
+`src/compositor/mutterland/screencopy.c/.h`, hooked from `default.c` next to `gamma_control`; protocol `wlr-screencopy-unstable-v1` (private) in the `src/meson.build` protocol table.
 
 ## How to test
 

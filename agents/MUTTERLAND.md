@@ -1,6 +1,6 @@
 # Mutterland
 
-Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on Mutter (in the spirit of niri, dwl and COSMIC). It lives in this tree as a selectable Mutter plugin (`src/compositor/plugins/`, built as `libdefault.so`, installed as `libmutterland.so`), so stock GNOME Shell sessions are unaffected. It is designed to run [DMS (DankMaterialShell)](DMS.md) as its bar, dock, launcher, lock screen and notification shell.
+Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on Mutter (in the spirit of niri, dwl and COSMIC). It lives in this tree as a selectable Mutter plugin (`src/compositor/mutterland/`, built as its own `libmutterland.so`, separate from the stock `plugins/` directory), so stock GNOME Shell sessions are unaffected. It is designed to run [DMS (DankMaterialShell)](DMS.md) as its bar, dock, launcher, lock screen and notification shell.
 
 **Status:** usable daily on the `mutterland` branch. Per-feature status is in the table below and at the top of each document.
 
@@ -29,7 +29,7 @@ meson setup build            # first time; buildtype=debug is fine
 meson compile -C build
 ```
 
-The compositor is `build/src/mutter` and the plugin is `build/src/compositor/plugins/libdefault.so`.
+The compositor is `build/src/mutter` and the plugin is `build/src/compositor/mutterland/libmutterland.so`.
 
 To install and register a GDM session:
 
@@ -40,14 +40,14 @@ To install and register a GDM session:
 ./mutterland.py --uninstall        # remove the session entry and unit files
 ```
 
-It installs a copy of the plugin as `libmutterland.so` (the stock `libdefault.so` stays), `bin/mutterland-session`, the user units `mutterland.service` and `mutterland-shutdown.target`, a portal drop-in and `mutterland-portals.conf` (templates in `data/mutterland/`), and the `mutterland.desktop` session. Pick **Mutterland** from the gear menu on the GDM login screen.
+It installs `libmutterland.so` next to the stock `libdefault.so` (which stays untouched), `bin/mutterland-session`, the user units `mutterland.service` and `mutterland-shutdown.target`, a portal drop-in and `mutterland-portals.conf` (templates in `data/mutterland/`), and the `mutterland.desktop` session. Pick **Mutterland** from the gear menu on the GDM login screen.
 
 ## Run
 
 - **Nested, safe next to a running desktop:** `agents/test-run.sh [display-name]` starts the uninstalled build in a devkit viewer window inside its own D-Bus session. Run clients with `WAYLAND_DISPLAY=<display-name> <client>`.
-- **Headless:** `mutter --wayland --headless --virtual-monitor 1280x720 --mutter-plugin build/src/compositor/plugins/libdefault.so` (this is what the test scripts use).
+- **Headless:** `mutter --wayland --headless --virtual-monitor 1280x720 --mutter-plugin build/src/compositor/mutterland/libmutterland.so` (this is what the test scripts use).
 - **As a login session:** the GDM entry runs `mutterland.service` (a `Type=notify` systemd user unit bound to `graphical-session.target`), so `xdg-desktop-portal` works. Details in [OBS.md](OBS.md).
-- **Plain mutter with the plugin:** `mutter --wayland --mutter-plugin <path>/libdefault.so`. `agents/mutterland.desktop` is an example launcher for the uninstalled build; edit its paths.
+- **Plain mutter with the plugin:** `mutter --wayland --mutter-plugin <path>/libmutterland.so`. `agents/mutterland.desktop` is an example launcher for the uninstalled build; edit its paths.
 
 ## Configuration
 
@@ -84,11 +84,11 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-session-lock.sh` | `ext-session-lock-v1` ([SESSION-LOCK.md](SESSION-LOCK.md)) |
 | `agents/test-introspect.sh` | `org.gnome.Shell.Introspect` ([OBS.md](OBS.md)) |
 
-Helpers (C and Python clients the scripts build or run) are in `agents/tools/`. Layout unit tests are in `src/compositor/plugins/tests/`.
+Helpers (C and Python clients the scripts build or run) are in `agents/tools/`. Layout unit tests are in `src/compositor/mutterland/tests/`.
 
 ## Source layout
 
-Everything is in `src/compositor/plugins/`; `default.c` is the plugin entry point. Mutter core only gains small, generic hooks where a plugin cannot do the job alone.
+Everything is in `src/compositor/mutterland/`; `default.c` is the plugin entry point. Mutter core only gains small, generic hooks where a plugin cannot do the job alone.
 
 | Files | Role |
 |---|---|
