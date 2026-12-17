@@ -2,6 +2,8 @@
 
 Mutterland is this branch of Mutter turned into a keyboard-driven, scrollable-tiling Wayland compositor (in the spirit of niri, dwl and COSMIC). It is built in-tree as a selectable Mutter plugin, so stock GNOME Shell sessions are unaffected. Configuration lives in `~/.config/mutterland/config.json` (template: [agents/mutterland.json](agents/mutterland.json)).
 
+![Mutterland running DMS with tiled terminals](src/compositor/mutterland/screenshots/screenshot_2026-12-17_10-48-31.png)
+
 **Works with DMS.** It is currently updated to run [DMS (DankMaterialShell)](agents/DMS.md) as its bar, dock, launcher, lock screen and notification shell. It provides the protocols DMS relies on: layer-shell, session lock, foreign-toplevel management, output management, gamma control, data control (clipboard history) and background blur.
 
 Features:
