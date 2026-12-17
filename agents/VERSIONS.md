@@ -1,6 +1,6 @@
 # GNOME version management
 
-**Status:** Procedure and policy. The `mutterland-gNN` branches described here are not created yet (see [Bootstrap](#bootstrap)); today only `mutterland` exists, based on GNOME 50.
+**Status:** Procedure and policy. `mutterland-g50` exists locally (not pushed); `mutterland-g51` is not started.
 
 How Mutterland tracks GNOME/Mutter versions across branches. The mechanics of one upstream merge are in [UPDATE_MUTTER.md](UPDATE_MUTTER.md); this document decides *which branch gets what, and when*. Overview: [MUTTERLAND.md](MUTTERLAND.md).
 
@@ -21,11 +21,34 @@ Rules:
 4. Each line is updated to new upstream point releases (`50.6 → 50.7`) by [UPDATE_MUTTER.md](UPDATE_MUTTER.md) on a scratch branch `update/<target>-<date>`, then fast-forwarded.
 5. Release lines `mutterland-gNN` stay supported while a GNOME NN is a supported stable release; after that they are frozen (tag `mutterland-gNN-final`) and receive nothing.
 
+## Sync rule
+
+Trunk first, release line follows. How `mutterland-gNN` is kept current depends on whether trunk still has the same GNOME major.
+
+**Phase 1: trunk is on the same major (today: `mutterland` and `mutterland-g50`, both GNOME 50).**
+
+```sh
+git switch mutterland-g50
+git merge --ff-only mutterland      # if it refuses, the line diverged: ASK
+```
+
+- Everything on trunk flows to the line, features included. No cherry-picks.
+- Do the sync after landing work on trunk (and after each upstream point-release update, which is done on trunk first).
+
+**Phase 2: trunk has moved to the next major (trunk on 51, `mutterland-g50` frozen at its last 50 base).**
+
+- **Never merge `mutterland` into `mutterland-gNN`**: it would bring the newer Mutter base into the old line.
+- Before the move, fast-forward the line to the last trunk commit that is still on the old major (see [Moving trunk](#moving-trunk-to-a-new-gnome-major) step 1). That is its freeze point.
+- Afterwards the line gets only: fixes cherry-picked with `-x` from trunk, and upstream point-release merges for its own major ([UPDATE_MUTTER.md](UPDATE_MUTTER.md)). Features stay on trunk unless the user asks for a back-port.
+- The same pattern repeats for each line: `mutterland-g51` follows trunk until trunk moves to 52.
+
+Quick check of where a line stands: `git log --oneline mutterland-gNN..mutterland` (what it is missing) and `git log --oneline mutterland..mutterland-gNN` (line-only commits; should be empty in phase 1).
+
 ## Where does a change go?
 
 | Change | Goes to | Then |
 |---|---|---|
-| New feature, refactor, docs | `mutterland` | Back-port to older lines only if the user asks. |
+| New feature, refactor, docs | `mutterland` | Phase 1: fast-forward the line ([Sync rule](#sync-rule)). Phase 2: back-port only if the user asks. |
 | Bug fix in plugin code | `mutterland` | Cherry-pick (`-x`) to each active `mutterland-gNN` that has the bug. |
 | Upstream point-release merge | the line whose major matches | Do not carry it to other lines (different base). |
 | Adaptation to a new Mutter API | the line that needs it | Keep it out of older lines; see [API drift](#api-drift). |
@@ -120,7 +143,7 @@ Update when a line changes. "Verified" means evidence, not expectation.
 | Line | Upstream base | Build | Verified |
 |---|---|---|---|
 | `mutterland` (trunk) | 50.6 | builds | daily use on the dev machine |
-| `mutterland-g50` | 50.6 | not created yet | n/a |
+| `mutterland-g50` | 50.6 | builds (same commit as trunk) | not separately run |
 | `mutterland-g51` | not started | n/a | n/a |
 
 ## Agent notes
