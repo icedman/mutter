@@ -74,6 +74,7 @@ Each document starts with a status line and ends with an **Agent notes** section
 |---|---|---|
 | [CONFIG.md](CONFIG.md) | Reference | Every config key, environment variable and command |
 | [LAYOUT.md](LAYOUT.md) | Reference | Layout model, commands, focus and workspace behavior |
+| [ROADMAP.md](ROADMAP.md) | Plan | What exists, what is planned, proposed layout and visual work, compositor comparison |
 | [STACKS.md](STACKS.md) | Design (planned) | Tabbed groups, not implemented |
 | [ANIMATION.md](ANIMATION.md) | Reference | Animation system and config |
 | [XDG-DECORATION.md](XDG-DECORATION.md) | Reference | `xdg-decoration` and border decoration |
