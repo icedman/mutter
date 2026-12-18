@@ -17,6 +17,7 @@
 #include "clutter/clutter.h"
 #include "compositor/mutterland/commands.h"
 #include "compositor/mutterland/plugin-config.h"
+#include "compositor/mutterland/plugin-events.h"
 #include "meta/display.h"
 
 struct _MetaKeybindings
@@ -26,6 +27,7 @@ struct _MetaKeybindings
   GHashTable *actions; /* guint action id -> char *command */
   gulong activated_id;
   guint register_id;
+  guint events_id;
   gboolean deferred;
 };
 
@@ -263,6 +265,115 @@ register_deferred (gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+/* Structural check of one binding, as register_binding() does before it
+ * grabs: used by a reload so that nothing is touched if any entry is bad. */
+static gboolean
+binding_is_valid (JsonObject *vars,
+                  JsonNode   *node,
+                  guint       index)
+{
+  JsonObject *obj;
+  const char *keys, *dispatch;
+  g_autofree char *command = NULL;
+
+  if (!JSON_NODE_HOLDS_OBJECT (node))
+    {
+      g_warning ("bindings[%u]: must be an object", index);
+      return FALSE;
+    }
+
+  obj = json_node_get_object (node);
+  keys = json_object_get_string_member_with_default (obj, "keys", NULL);
+  dispatch = json_object_get_string_member_with_default (obj, "dispatch", NULL);
+  if (!keys || !dispatch)
+    {
+      g_warning ("bindings[%u]: 'keys' and 'dispatch' are required strings", index);
+      return FALSE;
+    }
+
+  command = expand_vars (vars, dispatch);
+  if (!meta_commands_is_known (command))
+    {
+      g_warning ("bindings[%u]: unknown command '%s'", index, command);
+      return FALSE;
+    }
+  return TRUE;
+}
+
+/* Re-reads the bindings. All or nothing as far as the file goes: unless
+ * the file parses and every entry is structurally valid, the current
+ * bindings stay. A key that cannot be grabbed (invalid or taken by someone
+ * else) is skipped with a warning, as at startup. */
+static void
+keybindings_reload (MetaKeybindings *self)
+{
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  GHashTableIter iter;
+  gpointer key;
+  JsonObject *root, *vars = NULL;
+  JsonArray *bindings;
+  guint i;
+
+  if (self->register_id)
+    return; /* startup registration has not run yet */
+
+  if (!parser)
+    {
+      g_message ("Keybindings: reload skipped (no valid config file), keeping current bindings");
+      return;
+    }
+
+  root = json_node_get_object (json_parser_get_root (parser));
+  if (!json_object_has_member (root, "bindings") ||
+      !JSON_NODE_HOLDS_ARRAY (json_object_get_member (root, "bindings")))
+    {
+      g_warning ("Keybindings: reload rejected: 'bindings' must be an array, keeping current bindings");
+      return;
+    }
+  bindings = json_object_get_array_member (root, "bindings");
+
+  if (json_object_has_member (root, "vars"))
+    {
+      JsonNode *n = json_object_get_member (root, "vars");
+
+      if (!JSON_NODE_HOLDS_OBJECT (n))
+        {
+          g_warning ("Keybindings: reload rejected: 'vars' must be an object, keeping current bindings");
+          return;
+        }
+      vars = json_node_get_object (n);
+    }
+
+  for (i = 0; i < json_array_get_length (bindings); i++)
+    {
+      if (!binding_is_valid (vars, json_array_get_element (bindings, i), i))
+        {
+          g_warning ("Keybindings: reload rejected, keeping current bindings");
+          return;
+        }
+    }
+
+  g_hash_table_iter_init (&iter, self->actions);
+  while (g_hash_table_iter_next (&iter, &key, NULL))
+    meta_display_ungrab_accelerator (self->display, GPOINTER_TO_UINT (key));
+  g_hash_table_remove_all (self->actions);
+
+  for (i = 0; i < json_array_get_length (bindings); i++)
+    register_binding (self, vars, json_array_get_element (bindings, i), i);
+
+  g_message ("Keybindings: reloaded (%u of %u bindings active)",
+             g_hash_table_size (self->actions),
+             json_array_get_length (bindings));
+}
+
+static void
+on_plugin_event (MetaPluginEventType type,
+                 gpointer            user_data)
+{
+  if (type == META_PLUGIN_EVENT_CONFIG_RELOADED)
+    keybindings_reload (user_data);
+}
+
 MetaKeybindings *
 meta_keybindings_new (MetaPlugin *plugin)
 {
@@ -284,6 +395,7 @@ meta_keybindings_new (MetaPlugin *plugin)
       return NULL;
     }
 
+  self->events_id = meta_plugin_events_connect (on_plugin_event, self);
   self->activated_id =
     g_signal_connect (self->display, "accelerator-activated",
                       G_CALLBACK (on_accelerator_activated), self);
@@ -307,6 +419,8 @@ meta_keybindings_free (MetaKeybindings *self)
     return;
 
   g_clear_handle_id (&self->register_id, g_source_remove);
+  if (self->events_id)
+    meta_plugin_events_disconnect (self->events_id);
   g_clear_signal_handler (&self->activated_id, self->display);
 
   g_hash_table_iter_init (&iter, self->actions);

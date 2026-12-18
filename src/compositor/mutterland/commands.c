@@ -12,6 +12,7 @@
 #include "compositor/mutterland/commands.h"
 #include "compositor/mutterland/layout-manager.h"
 #include "compositor/mutterland/layout-tree.h"
+#include "compositor/mutterland/plugin-events.h"
 #include "compositor/mutterland/session-lock.h"
 
 #include <math.h>
@@ -278,6 +279,13 @@ cmd_workspace_back_and_forth (MetaPlugin *plugin, char **argv)
   return layout && meta_layout_manager_workspace_back_and_forth (layout);
 }
 
+static gboolean
+cmd_reload_config (MetaPlugin *plugin, char **argv)
+{
+  meta_plugin_events_emit (META_PLUGIN_EVENT_CONFIG_RELOADED);
+  return TRUE;
+}
+
 /* "workspace N" — N is 1-based. */
 static gboolean
 cmd_workspace (MetaPlugin *plugin, char **argv)
@@ -493,6 +501,7 @@ static const Command commands[] = {
   { "workspacePrevious", cmd_workspace_previous },
   { "workspace", cmd_workspace },
   { "workspaceBackAndForth", cmd_workspace_back_and_forth },
+  { "reloadConfig", cmd_reload_config },
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
   { "layoutSet", cmd_layout_set },

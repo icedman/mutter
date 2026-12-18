@@ -59,7 +59,7 @@ A monotonic `Serial` (`t`) increments on every state change. Every signal carrie
 | `MoveWindowToWorkspace` | `(t id, s output, u index, b follow)` | same |
 | `SetWindowGeometry` | `(t id, (iiii))` | tiled window with layout on: `NotFloating`; leaves fullscreen/maximized first; without layout works on any window |
 | `SetWindowFloating` | `(t id, b)` | `Disabled` without layout |
-| `ReloadConfig` | `()` | no global hot reload exists: re-reads `ipc.allow_exec`, emits plugin event `CONFIG_RELOADED` (wallpaper reapplies), then `ConfigReloaded`. `ok` false if no usable config file (old values kept). Bindings, layout and gestures still need a restart |
+| `ReloadConfig` | `()` | re-reads `ipc.allow_exec`, emits plugin event `CONFIG_RELOADED`, then `ConfigReloaded`. The layout options, rules, bindings, animations and wallpaper reapply all-or-nothing ([CONFIG.md](CONFIG.md#reloading)); gestures, border and protocols still need a restart. `ok` reflects only the IPC part (false if no usable config file); a rejected layout or binding reload is reported in the log, not in `ok` |
 
 Typed methods exist only where an explicit window id is needed; everything focus-relative goes through `Dispatch`, so new commands are reachable automatically.
 

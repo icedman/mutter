@@ -144,6 +144,7 @@ struct _MetaLayoutManager
   gulong entered_monitor_id;
   gulong monitors_changed_id;
   gulong workareas_id;
+  guint events_id;           /* plugin event bus (config reload) */
 
   guint watchdog_id;         /* debounce timer, see watchdog_check() */
   int watchdog_fixes;        /* consecutive corrections without a clean pass */
@@ -160,26 +161,31 @@ lrule_free (LRule *r)
   g_free (r);
 }
 
-static void
-load_rules (MetaLayoutManager *self,
-            JsonParser        *parser)
+/* Parses the top-level "rules" array. Individual bad entries are skipped
+ * with a warning. Returns the rule list (possibly empty); *valid is FALSE
+ * if "rules" is present but not an array (the list is then empty). */
+static GPtrArray *
+parse_rules (JsonParser *parser,
+             gboolean   *valid)
 {
   JsonNode *root = json_parser_get_root (parser);
+  GPtrArray *rules = g_ptr_array_new_with_free_func ((GDestroyNotify) lrule_free);
   JsonObject *obj;
   JsonArray *arr;
   guint i;
 
-  self->rules = g_ptr_array_new_with_free_func ((GDestroyNotify) lrule_free);
+  *valid = TRUE;
 
   if (!root || !JSON_NODE_HOLDS_OBJECT (root))
-    return;
+    return rules;
   obj = json_node_get_object (root);
   if (!json_object_has_member (obj, "rules"))
-    return;
+    return rules;
   if (!JSON_NODE_HOLDS_ARRAY (json_object_get_member (obj, "rules")))
     {
       g_warning ("'rules' must be an array");
-      return;
+      *valid = FALSE;
+      return rules;
     }
 
   arr = json_object_get_array_member (obj, "rules");
@@ -237,8 +243,10 @@ load_rules (MetaLayoutManager *self,
           continue;
         }
 
-      g_ptr_array_add (self->rules, r);
+      g_ptr_array_add (rules, r);
     }
+
+  return rules;
 }
 
 static gboolean
@@ -2595,6 +2603,125 @@ get_layout_config (JsonParser *parser)
   return json_object_get_object_member (root, "layout");
 }
 
+/* Options that can be changed by a config reload. Pure parsing with
+ * clamping: it cannot fail, so a reload applies it on a scratch copy first. */
+static void
+parse_options (MetaLayoutManager *self,
+               JsonObject        *cfg)
+{
+  self->wrap = json_object_get_boolean_member_with_default (cfg, "wrap_workspaces", FALSE);
+  self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
+  self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
+  self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
+  self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
+  self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
+  self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
+  {
+    const char *split = json_object_get_string_member_with_default (cfg, "new_split", "auto");
+
+    if (g_str_equal (split, "horizontal"))
+      self->new_split = LAYOUT_ORIENT_HORIZONTAL;
+    else if (g_str_equal (split, "vertical"))
+      self->new_split = LAYOUT_ORIENT_VERTICAL;
+    else
+      self->new_split = -1;
+  }
+
+  {
+    const char *axis = json_object_get_string_member_with_default (cfg, "workspace_axis", "horizontal");
+
+    self->ws_axis = g_str_equal (axis, "vertical") ? LAYOUT_WS_AXIS_VERTICAL :
+                    g_str_equal (axis, "both") ? LAYOUT_WS_AXIS_BOTH :
+                    LAYOUT_WS_AXIS_HORIZONTAL;
+  }
+  self->spill_skip_empty = json_object_get_boolean_member_with_default (cfg, "spill_skip_empty", FALSE);
+
+}
+
+/* Re-reads the config file and applies what can change at runtime: the
+ * layout options and the window rules. All or nothing: the file is parsed
+ * into scratch values first and nothing changes unless it is valid.
+ * "enabled", "workspaces" and "default" need a restart. Returns TRUE if the
+ * new values were applied. Open windows keep the rules they were placed by
+ * (rules only run at first map); gaps and sizes are re-applied at once. */
+static gboolean
+layout_reload_config (MetaLayoutManager *self)
+{
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  g_autoptr (GPtrArray) rules = NULL;
+  g_autoptr (JsonObject) empty = json_object_new ();
+  JsonObject *cfg = NULL, *root;
+  MetaLayoutManager scratch;
+  gboolean valid;
+
+  if (!parser)
+    {
+      g_message ("Layout: config reload skipped (no valid config file), keeping current settings");
+      return FALSE;
+    }
+
+  root = json_node_get_object (json_parser_get_root (parser));
+  if (json_object_has_member (root, "layout"))
+    {
+      if (!JSON_NODE_HOLDS_OBJECT (json_object_get_member (root, "layout")))
+        {
+          g_warning ("Layout: config reload rejected: 'layout' must be an object");
+          return FALSE;
+        }
+      cfg = json_object_get_object_member (root, "layout");
+    }
+
+  rules = parse_rules (parser, &valid);
+  if (!valid)
+    {
+      g_warning ("Layout: config reload rejected, keeping current settings");
+      return FALSE;
+    }
+
+  if (cfg)
+    {
+      int n = CLAMP ((int) json_object_get_int_member_with_default (cfg, "workspaces", 4), 1, 32);
+
+      if (n != self->n_workspaces ||
+          !json_object_get_boolean_member_with_default (cfg, "enabled", FALSE))
+        g_message ("Layout: 'enabled' and 'workspaces' only take effect after a restart");
+    }
+
+  scratch = *self;
+  parse_options (&scratch, cfg ? cfg : empty);
+  /* Valid: commit. */
+  self->wrap = scratch.wrap;
+  self->gap = scratch.gap;
+  self->outer_gap = scratch.outer_gap;
+  self->min_size = scratch.min_size;
+  self->watchdog_retries = scratch.watchdog_retries;
+  self->step = scratch.step;
+  self->min_ratio = scratch.min_ratio;
+  self->new_split = scratch.new_split;
+  self->ws_axis = scratch.ws_axis;
+  self->spill_skip_empty = scratch.spill_skip_empty;
+
+  g_ptr_array_unref (self->rules);
+  self->rules = g_steal_pointer (&rules);
+
+  layout_anim_configure (root);
+
+  self->anim_suppress++;
+  arrange_all (self);
+  self->anim_suppress--;
+
+  g_message ("Layout: config reloaded (%u rules)", self->rules->len);
+  return TRUE;
+}
+
+static void
+on_plugin_event (MetaPluginEventType type,
+                 gpointer            user_data)
+{
+  if (type == META_PLUGIN_EVENT_CONFIG_RELOADED)
+    layout_reload_config (user_data);
+}
+
 MetaLayoutManager *
 meta_layout_manager_new (MetaPlugin *plugin)
 {
@@ -2622,38 +2749,17 @@ meta_layout_manager_new (MetaPlugin *plugin)
 
   self->n_workspaces = CLAMP ((int) json_object_get_int_member_with_default (cfg, "workspaces", 4),
                               1, 32);
-  self->wrap = json_object_get_boolean_member_with_default (cfg, "wrap_workspaces", FALSE);
   self->default_mode =
     g_str_equal (json_object_get_string_member_with_default (cfg, "default", "floating"),
                  "tiling") ? META_LAYOUT_MODE_TILING : META_LAYOUT_MODE_FLOATING;
 
-  self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
-  self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
-  self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
-  self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
-  self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
-  self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
-  {
-    const char *split = json_object_get_string_member_with_default (cfg, "new_split", "auto");
-
-    if (g_str_equal (split, "horizontal"))
-      self->new_split = LAYOUT_ORIENT_HORIZONTAL;
-    else if (g_str_equal (split, "vertical"))
-      self->new_split = LAYOUT_ORIENT_VERTICAL;
-    else
-      self->new_split = -1;
-  }
+  parse_options (self, cfg);
 
   {
-    const char *axis = json_object_get_string_member_with_default (cfg, "workspace_axis", "horizontal");
+    gboolean valid;
 
-    self->ws_axis = g_str_equal (axis, "vertical") ? LAYOUT_WS_AXIS_VERTICAL :
-                    g_str_equal (axis, "both") ? LAYOUT_WS_AXIS_BOTH :
-                    LAYOUT_WS_AXIS_HORIZONTAL;
+    self->rules = parse_rules (parser, &valid);
   }
-  self->spill_skip_empty = json_object_get_boolean_member_with_default (cfg, "spill_skip_empty", FALSE);
-
-  load_rules (self, parser);
 
   self->monitors = g_ptr_array_new_with_free_func ((GDestroyNotify) lmonitor_free);
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
@@ -2669,6 +2775,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->workareas_id = g_signal_connect (self->display, "workareas-changed",
                                          G_CALLBACK (on_workareas_changed), self);
 
+  self->events_id = meta_plugin_events_connect (on_plugin_event, self);
   default_manager = self;
 
   script = g_getenv ("MUTTER_LAYOUT_SCRIPT");
@@ -2690,6 +2797,8 @@ meta_layout_manager_free (MetaLayoutManager *self)
     default_manager = NULL;
 
   grab_release (self);
+  if (self->events_id)
+    meta_plugin_events_disconnect (self->events_id);
   g_clear_signal_handler (&self->focus_id, self->display);
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);

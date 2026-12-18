@@ -96,6 +96,7 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-run.sh` | Nested devkit run (manual testing) |
 | `agents/test-layout*.sh` | Layout: base, `-tiling`, `-focus`, `-ops`, `-rules`, `-monitors`, `-wsmove` ([LAYOUT.md](LAYOUT.md)) |
 | `agents/test-ipc.sh`, `test-ipc-wayland.sh`, `test-ipc-i3.sh` | IPC D-Bus, Wayland protocol bridge, i3 socket ([IPC.md](IPC.md)) |
+| `agents/test-config-reload.sh` | Config reload: layout options, rules, bindings, all-or-nothing ([CONFIG.md](CONFIG.md#reloading)) |
 | `agents/test-output-power.sh` | `wlr-output-power-management` (global DPMS mapping, one-shot controls) ([DMS.md](DMS.md)) |
 | `agents/test-session-lock.sh` | `ext-session-lock-v1` ([SESSION-LOCK.md](SESSION-LOCK.md)) |
 | `agents/test-introspect.sh` | `org.gnome.Shell.Introspect` ([OBS.md](OBS.md)) |

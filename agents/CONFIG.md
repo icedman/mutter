@@ -7,9 +7,26 @@ Every config key, environment variable and command of Mutterland.
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
 - Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
-- Each feature reads the file independently, **once at plugin start** (autostart included), so restart the compositor to apply changes. The one exception is [background](#background), which is watched and hot-reloaded (about 200 ms after the file changes).
+- Each feature reads the file independently, **once at plugin start** (autostart included), so restart the compositor to apply changes, except for [reloading](#reloading) and [background](#background), which is also watched and hot-reloaded on file change (about 200 ms).
 - Precedence where an env var exists: defaults < config file < env var.
 - Colors are `#RRGGBB` or `#RRGGBBAA`.
+
+## Reloading
+
+`reloadConfig` (command, bindable) and the D-Bus method `ReloadConfig` re-read the file and apply, without a restart:
+
+| Part | Reloaded |
+|---|---|
+| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
+| `rules` | Replaced. Rules still only run when a window is first mapped, so open windows are not moved |
+| `bindings`, `vars` | Replaced (all old grabs released, new ones grabbed) |
+| `animations` | Re-read |
+| `background` | Re-read, and also hot-reloaded when the file changes |
+| `ipc.allow_exec` | Re-read |
+
+Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `window_behavior`, `protocols`, `autostart`, `session_lock`, and the other `ipc` keys.
+
+**All or nothing.** The file is checked before anything changes. If it is missing, is not valid JSON, has `layout` not an object, `rules` not an array, or any binding malformed or naming an unknown command, the reload is rejected, a message is logged and the current settings stay. An individual bad rule is skipped with a warning (as at startup). A key that cannot be grabbed (invalid or already taken) is skipped with a warning. Test: `agents/test-config-reload.sh`.
 
 Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
 
@@ -239,6 +256,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
+| Config | `reloadConfig` (see [Reloading](#reloading)) |
 | Layout mode | `layoutToggle`, `layoutSet <tiling\|floating>`, `setOption <name> <value>` |
 | Debug / internal | `layoutDump`, `slideBegin`, `slideUpdate <px>`, `slideEnd` |
 
