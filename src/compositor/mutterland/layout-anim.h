@@ -58,6 +58,11 @@ void layout_anim_actor_to (ClutterActor        *actor,
 /* Drop running transitions of @actor, leaving it at its current value. */
 void layout_anim_actor_stop (ClutterActor *actor);
 
+/* While TRUE, spring transitions started by this module are critically
+ * damped at least (no overshoot). For motion that must not leave its bounds,
+ * such as workspace slide panels. Reset it to FALSE afterwards. */
+void layout_anim_spring_no_overshoot (gboolean no_overshoot);
+
 /* Give an already started transition of @property the spring curve (no-op
  * when spring mode or animations are off). For callers that start their own
  * transitions. */

@@ -142,7 +142,7 @@ Touchpad swipes. Enabled by default; the object may be omitted entirely.
 | `workspace_max` | ms | `350` | `workspace_min`–2000; longest workspace slide |
 | `spring` | object | off | damped-spring motion, below |
 
-`spring` (off by default): `enabled` (bool, `false`), `damping` (damping ratio 0.1–2, default `0.6`: below 1 overshoots and rings, 0.4 bouncy, 0.7 gentle, 1 and above settles with no overshoot), `duration` (ms 50–3000, default `450`: settle time for window geometry and map). When on, window geometry changes (tiling, resize), window map (scale pop) and workspace slides use the spring curve instead of ease-out; the slide keeps its `workspace_min`/`workspace_max` timing. Destroy stays a plain fade. Applied by config reload.
+`spring` (off by default): `enabled` (bool, `false`), `damping` (damping ratio 0.1–2, default `0.6`: below 1 overshoots and rings, 0.4 bouncy, 0.7 gentle, 1 and above settles with no overshoot), `duration` (ms 50–3000, default `450`: settle time for window geometry and map). When on, window geometry changes (tiling, resize), window map (scale pop) use the spring curve instead of ease-out. Workspace slides stay a smooth slide (critically damped, so the panels never overshoot into a gap), then the arriving windows settle with a small spring scale. Destroy stays a plain fade. Applied by config reload.
 
 Map/destroy animations are fixed at 150 ms and have no switches.
 

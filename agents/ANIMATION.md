@@ -42,7 +42,7 @@ Gestures drive `grab_begin/update/end` on the layout manager (one `LGrab` at a t
 
 ## Config keys
 
-- `animations.spring` (`enabled`, `damping`, `duration`): damped-spring curve for geometry FLIP, map and workspace slide, off by default. The curve is the pure helper `layout-spring.c` (unit test `/layout/spring`); `layout-anim.c` attaches it as a Clutter progress function. `agents/test-spring.sh` checks final state is unchanged. Headless screenshot burst during a tile resize showed overshoot and ringing (edge passed the target by about 65 px at damping 0.4, then settled); feel on real hardware is still to judge.
+- `animations.spring` (`enabled`, `damping`, `duration`): damped-spring curve for geometry FLIP and map, plus a settle after workspace slides, off by default. The slide itself never overshoots (panels are edge to edge), it uses a critically damped spring; the arriving windows then scale 0.96 to 1 with the full spring. The curve is the pure helper `layout-spring.c` (unit test `/layout/spring`); `layout-anim.c` attaches it as a Clutter progress function. `agents/test-spring.sh` checks final state is unchanged. Headless screenshot burst during a tile resize showed overshoot and ringing (edge passed the target by about 65 px at damping 0.4, then settled); feel on real hardware is still to judge.
 - `animations` (`enabled`, `duration`, `workspace_min`, `workspace_max`): [CONFIG.md](CONFIG.md#animations). Map/destroy are fixed at 150 ms with no per-effect switches.
 - Gesture options (`fingers` 3-5 default 4, `threshold`, `threshold_percent`, `flick_velocity`): [CONFIG.md](CONFIG.md#gestures).
 - Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.

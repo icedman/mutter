@@ -97,13 +97,25 @@ layout_anim_spring_duration (void)
   return spring_duration;
 }
 
+/* Lowest damping ratio (x1000) for transitions started from now on; 0 = no
+ * floor. Slides set 1000 so panels never overshoot into their neighbours. */
+static int damping_floor = 0;
+
+void
+layout_anim_spring_no_overshoot (gboolean no_overshoot)
+{
+  damping_floor = no_overshoot ? 1000 : 0;
+}
+
 static gdouble
 spring_progress (ClutterTimeline *timeline,
                  gdouble          elapsed,
                  gdouble          total,
                  gpointer         user_data)
 {
-  return layout_spring_progress (total > 0 ? elapsed / total : 1, spring_damping);
+  double d = MAX (spring_damping, GPOINTER_TO_INT (user_data) / 1000.0);
+
+  return layout_spring_progress (total > 0 ? elapsed / total : 1, d);
 }
 
 gboolean
@@ -208,7 +220,7 @@ layout_anim_actor_to (ClutterActor        *actor,
 
           if (t)
             clutter_timeline_set_progress_func (CLUTTER_TIMELINE (t),
-                                                spring_progress, NULL, NULL);
+                                                spring_progress, GINT_TO_POINTER (damping_floor), NULL);
         }
     }
   g_ptr_array_free (names, TRUE);
@@ -246,7 +258,7 @@ layout_anim_apply_spring (ClutterActor *actor,
 
   t = clutter_actor_get_transition (actor, property);
   if (t)
-    clutter_timeline_set_progress_func (CLUTTER_TIMELINE (t), spring_progress, NULL, NULL);
+    clutter_timeline_set_progress_func (CLUTTER_TIMELINE (t), spring_progress, GINT_TO_POINTER (damping_floor), NULL);
 }
 
 void

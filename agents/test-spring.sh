@@ -22,7 +22,7 @@ run() { # $1 = spring enabled (true|false), $2 = log
   "animations": { "enabled": true, "spring": { "enabled": $1, "damping": 0.5, "duration": 400 } } }
 JSON
   XDG_CONFIG_HOME="$CFG" MUTTER_DEBUG_DISABLE_ANIMATIONS=0 \
-  MUTTER_LAYOUT_SCRIPT="6000:layoutDump;6500:layoutToggle;7500:workspace 2;9000:workspace 1;10500:layoutDump;11000:layoutToggle;12500:layoutDump" \
+  MUTTER_LAYOUT_SCRIPT="7000:layoutDump;7500:layoutToggle;8500:workspace 2;10000:workspace 1;11500:layoutDump;12000:layoutToggle;13500:layoutDump" \
   dbus-run-session -- sh -c '
     B="$1"; LOG="$2"
     "$B/src/mutter" --headless --wayland --virtual-monitor 1280x720 \
@@ -34,8 +34,9 @@ JSON
     foot -T S1 sleep 60 >/dev/null 2>&1 & P1=$!
     sleep 1
     foot -T S2 sleep 60 >/dev/null 2>&1 & P2=$!
+    sleep 1
     foot -T S3 sleep 60 >/dev/null 2>&1 & P3=$!
-    sleep 13
+    sleep 15
     kill $P1 $P2 $P3 $M 2>/dev/null
     wait 2>/dev/null
   ' sh "$B" "$2" >/dev/null 2>&1

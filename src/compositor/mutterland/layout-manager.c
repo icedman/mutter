@@ -1252,6 +1252,40 @@ grab_release (MetaLayoutManager *self)
     clutter_actor_destroy (clip);
 }
 
+/* Spring mode: once the slide has landed, the arriving windows settle in with
+ * a small spring scale. Cosmetic only; the real state is already switched. */
+static void
+slide_settle (MetaLayoutManager *self,
+              int                monitor,
+              int                workspace)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  LWorkspace *ws;
+  GList *l;
+
+  if (!mon || !layout_anim_spring_enabled () || !layout_anim_enabled ())
+    return;
+
+  ws = g_ptr_array_index (mon->workspaces, workspace);
+  for (l = ws->windows; l; l = l->next)
+    {
+      LWin *lw = l->data;
+      ClutterActor *actor;
+
+      if (lw->hidden_by_layout || window_is_minimized (lw->window))
+        continue;
+      actor = CLUTTER_ACTOR (meta_window_get_compositor_private (lw->window));
+      if (!actor)
+        continue;
+
+      clutter_actor_set_pivot_point (actor, 0.5, 0.5);
+      clutter_actor_set_scale (actor, 0.96, 0.96);
+      layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD,
+                            layout_anim_spring_duration (), NULL, NULL,
+                            "scale-x", 1.0, "scale-y", 1.0, NULL);
+    }
+}
+
 static void     activate_lwin    (MetaLayoutManager *self, LWin *lw);
 static LWin    *workspace_entry  (MetaLayoutManager *self, int monitor,
                                   LWorkspace *ws, LayoutDirection dir, int cross_pos);
@@ -1264,21 +1298,28 @@ grab_finish (MetaLayoutManager *self)
   LGrab *g = &self->grab;
   int monitor = g->monitor, target = g->target;
   int focus_dir = g->focus_dir, focus_cross = g->focus_cross;
+  gboolean settled = FALSE;
 
   if (!g->active)
     return;
 
-  if (target >= 0 && switch_workspace (self, monitor, target) && focus_dir >= 0)
+  if (target >= 0 && switch_workspace (self, monitor, target))
     {
-      LMonitor *mon = get_monitor (self, monitor);
-      LWin *entry = workspace_entry (self, monitor,
-                                     g_ptr_array_index (mon->workspaces, target),
-                                     focus_dir, focus_cross);
+      if (focus_dir >= 0)
+        {
+          LMonitor *mon = get_monitor (self, monitor);
+          LWin *entry = workspace_entry (self, monitor,
+                                         g_ptr_array_index (mon->workspaces, target),
+                                         focus_dir, focus_cross);
 
-      if (entry)
-        activate_lwin (self, entry);
+          if (entry)
+            activate_lwin (self, entry);
+        }
+      settled = TRUE;
     }
   grab_release (self);
+  if (settled)
+    slide_settle (self, monitor, target);
 }
 
 static void
@@ -1339,6 +1380,7 @@ slide_run (MetaLayoutManager *self,
   /* Panels 0 and 2 just follow; the middle one reports completion and goes
    * last: with animations disabled the helper finishes synchronously and the
    * callback releases (destroys) the panels. */
+  layout_anim_spring_no_overshoot (TRUE);
   for (i = 0; i < GRAB_PANELS; i++)
     {
       int p = (i + 2) % GRAB_PANELS; /* 2, 0, 1 */
@@ -1350,6 +1392,7 @@ slide_run (MetaLayoutManager *self,
                             "translation-x", (p - 1) * width + final_offset,
                             NULL);
     }
+  layout_anim_spring_no_overshoot (FALSE);
 }
 
 static gboolean
