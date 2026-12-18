@@ -35,6 +35,7 @@
 #define SKIP_ANIMATION_KEY "mutterland-layout-skip-animation"
 
 typedef struct _LWin LWin;
+static gboolean lwin_is_hidden (LWin *lw);
 
 /* One entry of the top-level "rules" array. */
 typedef struct
@@ -70,6 +71,7 @@ struct _LWin
   /* Minimize bookkeeping, see on_minimized_changed(). */
   gboolean expected_minimized;   /* what we believe Mutter's state to be */
   gboolean hidden_by_layout;     /* on an inactive virtual workspace */
+  gboolean hidden_by_stack;      /* inactive tab of a stack, see STACKS.md */
   gboolean user_minimized;       /* minimized by the user, stays hidden */
 
   MtkRectangle float_rect;
@@ -386,7 +388,7 @@ lwin_apply_rect (MetaLayoutManager  *self,
 
   animate = actor && lw->placed && layout_anim_enabled () &&
             self->anim_suppress == 0 && !self->grab.active &&
-            !lw->hidden_by_layout && clutter_actor_is_mapped (actor) &&
+            !lwin_is_hidden (lw) && clutter_actor_is_mapped (actor) &&
             !clutter_actor_get_transition (actor, "opacity") && /* map/destroy running */
             !meta_display_is_grabbed (self->display) &&
             r->width > 0 && r->height > 0;
@@ -439,6 +441,13 @@ restore_float_rect (LWin *lw)
 
   if (lw->has_float_rect && !meta_window_is_fullscreen (lw->window))
     lwin_apply_rect (lw->manager, lw, &lw->float_rect);
+}
+
+/* Not on screen for a reason of ours (inactive workspace or inactive tab). */
+static gboolean
+lwin_is_hidden (LWin *lw)
+{
+  return lw->hidden_by_layout || lw->hidden_by_stack;
 }
 
 static gboolean
@@ -510,6 +519,7 @@ lwin_tree_add (MetaLayoutManager *self,
 }
 
 static void watchdog_kick (MetaLayoutManager *self);
+static void ws_sync_stacks (LWorkspace *ws, gboolean show_only, gboolean hide_only);
 
 static int arranging; /* >0 while we change maximize state ourselves */
 
@@ -531,17 +541,25 @@ arrange_workspace (MetaLayoutManager *self,
 
   ws = g_ptr_array_index (mon->workspaces, index);
   if (ws->mode != META_LAYOUT_MODE_TILING)
-    return;
+    {
+      ws_sync_stacks (ws, FALSE, FALSE);
+      return;
+    }
 
   ws_prepare_tree (self, monitor, ws);
   leaves = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
   layout_tree_arrange (ws->tree, leaves);
 
+  /* A stack's members share one rect; only the active tab is placed. A tab
+   * that becomes active is shown after it has its geometry. */
   for (i = 0; i < leaves->len; i++)
     {
       LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
       LWin *lw = leaf->window;
       MtkRectangle cur;
+
+      if (leaf->hidden)
+        continue;
 
       if (meta_window_is_fullscreen (lw->window))
         continue;
@@ -566,6 +584,9 @@ arrange_workspace (MetaLayoutManager *self,
         lwin_apply_rect (self, lw, &target);
       }
     }
+
+  ws_sync_stacks (ws, TRUE, FALSE);
+  ws_sync_stacks (ws, FALSE, TRUE);
 }
 
 /* --- watchdog ----------------------------------------------------------
@@ -653,7 +674,7 @@ workspace_misplaced (MetaLayoutManager *self,
       MtkRectangle cur;
 
       /* Maximized is the user's choice; leave it alone. */
-      if (lw->hidden_by_layout || meta_window_is_fullscreen (lw->window) ||
+      if (lw->hidden_by_layout || leaf->hidden || meta_window_is_fullscreen (lw->window) ||
           meta_window_is_maximized (lw->window))
         continue;
 
@@ -769,10 +790,60 @@ lwin_show (LWin *lw)
 {
   lw->hidden_by_layout = FALSE;
 
-  if (lw->expected_minimized && !lw->user_minimized)
+  if (lw->expected_minimized && !lw->user_minimized && !lw->hidden_by_stack)
     {
       lw->expected_minimized = FALSE;
       meta_window_unminimize (lw->window);
+    }
+}
+
+static void
+lwin_stack_hide (LWin *lw)
+{
+  lw->hidden_by_stack = TRUE;
+
+  if (!lw->expected_minimized)
+    {
+      lw->expected_minimized = TRUE;
+      mark_skip_animation (lw->window);
+      meta_window_minimize (lw->window);
+    }
+}
+
+static void
+lwin_stack_show (LWin *lw)
+{
+  lw->hidden_by_stack = FALSE;
+
+  if (!lw->hidden_by_layout && lw->expected_minimized && !lw->user_minimized)
+    {
+      lw->expected_minimized = FALSE;
+      meta_window_unminimize (lw->window);
+    }
+}
+
+/* Brings the stack-hidden state of the windows of @ws in line with its tree:
+ * in a tiling workspace the inactive tabs are hidden, otherwise (floating
+ * mode, or not in the tree) every window is shown. @show_only / @hide_only
+ * split the work around the geometry step so a tab is resized while it is
+ * still minimized and only then shown, and the old tab goes last. */
+static void
+ws_sync_stacks (LWorkspace *ws,
+                gboolean    show_only,
+                gboolean    hide_only)
+{
+  GList *l;
+
+  for (l = ws->windows; l; l = l->next)
+    {
+      LWin *lw = l->data;
+      gboolean want = ws->mode == META_LAYOUT_MODE_TILING &&
+                      layout_tree_is_hidden (ws->tree, lw);
+
+      if (want && !lw->hidden_by_stack && !show_only)
+        lwin_stack_hide (lw);
+      else if (!want && lw->hidden_by_stack && !hide_only)
+        lwin_stack_show (lw);
     }
 }
 
@@ -789,7 +860,7 @@ focus_workspace_window (MetaLayoutManager *self,
     {
       LWin *lw = l->data;
 
-      if (!lw->user_minimized)
+      if (!lw->user_minimized && !lw->hidden_by_stack)
         {
           meta_window_activate (lw->window,
                                 meta_display_get_current_time_roundtrip (self->display));
@@ -866,10 +937,38 @@ lwin_detach (MetaLayoutManager *self,
 {
   LWorkspace *ws = lwin_workspace (self, lw);
   int monitor = lw->monitor, workspace = lw->workspace;
+  gboolean was_active_tab = layout_tree_is_stacked (ws->tree, lw) &&
+                            !layout_tree_is_hidden (ws->tree, lw);
+  GList *peers = was_active_tab ? layout_tree_get_stack (ws->tree, lw) : NULL;
+
+  /* Leaving the tree also leaves the stack. The caller decides about
+   * visibility again (lwin_assign) or the window goes away. */
+  lw->hidden_by_stack = FALSE;
 
   ws->windows = g_list_remove (ws->windows, lw);
   if (layout_tree_remove (ws->tree, lw))
     arrange_workspace (self, monitor, workspace);
+
+  /* The previous tab took over: give it the focus the window had. */
+  if (peers && focused_lwin (self) != NULL)
+    {
+      GList *l;
+
+      for (l = peers; l; l = l->next)
+        {
+          LWin *peer = l->data;
+
+          if (peer != lw && layout_tree_contains (ws->tree, peer) &&
+              !layout_tree_is_hidden (ws->tree, peer) &&
+              !lwin_is_hidden (peer) && !peer->user_minimized)
+            {
+              meta_window_activate (peer->window,
+                                    meta_display_get_current_time_roundtrip (self->display));
+              break;
+            }
+        }
+    }
+  g_list_free (peers);
 }
 
 /* Puts @lw on @workspace of @monitor (its current monitor's active one if
@@ -923,6 +1022,16 @@ on_minimized_changed (MetaWindow *window,
 
   lw->expected_minimized = minimized;
 
+  if (!minimized && lw->hidden_by_stack && !lw->hidden_by_layout)
+    {
+      /* Alt-tab or a client activated an inactive tab: it becomes the tab. */
+      LWorkspace *ws = lwin_workspace (self, lw);
+
+      layout_tree_stack_activate (ws->tree, lw);
+      arrange_workspace (self, lw->monitor, lw->workspace);
+      return;
+    }
+
   if (minimized)
     {
       LWorkspace *ws = lwin_workspace (self, lw);
@@ -952,7 +1061,7 @@ record_float_rect (MetaWindow *window,
    * client acks the configure, so this has to depend on state, not timing. */
   if (meta_window_is_fullscreen (window) ||
       meta_window_is_maximized (window) ||
-      lw->hidden_by_layout || window_is_minimized (window) ||
+      lwin_is_hidden (lw) || window_is_minimized (window) ||
       lwin_tiled (lw->manager, lw))
     return;
 
@@ -975,7 +1084,7 @@ on_window_state_changed (MetaWindow *window,
                          GParamSpec *pspec,
                          LWin       *lw)
 {
-  if (arranging > 0 || lw->hidden_by_layout ||
+  if (arranging > 0 || lwin_is_hidden (lw) ||
       meta_window_is_fullscreen (window) || meta_window_is_maximized (window))
     return;
 
@@ -1099,7 +1208,7 @@ meta_layout_manager_window_awaiting_placement (MetaLayoutManager *self,
 {
   LWin *lw = g_hash_table_lookup (self->windows, window);
 
-  return lw && !lw->hidden_by_layout && lwin_tiled (self, lw);
+  return lw && !lwin_is_hidden (lw) && lwin_tiled (self, lw);
 }
 
 /* --- display / monitor signals ----------------------------------------- */
@@ -1242,7 +1351,7 @@ grab_release (MetaLayoutManager *self)
 
       lw = g_hash_table_lookup (self->windows,
                                 meta_window_actor_get_meta_window (actor));
-      if (lw && !lw->hidden_by_layout && !window_is_minimized (lw->window))
+      if (lw && !lwin_is_hidden (lw) && !window_is_minimized (lw->window))
         clutter_actor_show (CLUTTER_ACTOR (actor));
       g_object_remove_weak_pointer (G_OBJECT (actor), (gpointer *) &l->data);
     }
@@ -1272,7 +1381,7 @@ slide_settle (MetaLayoutManager *self,
       LWin *lw = l->data;
       ClutterActor *actor;
 
-      if (lw->hidden_by_layout || window_is_minimized (lw->window))
+      if (lwin_is_hidden (lw) || window_is_minimized (lw->window))
         continue;
       actor = CLUTTER_ACTOR (meta_window_get_compositor_private (lw->window));
       if (!actor)
@@ -1476,7 +1585,8 @@ grab_begin_internal (MetaLayoutManager *self,
                                       meta_window_actor_get_meta_window (actor));
       float x, y;
 
-      if (!lw || lw->monitor != monitor || lw->user_minimized)
+      if (!lw || lw->monitor != monitor || lw->user_minimized ||
+          lw->hidden_by_stack)
         continue;
 
       for (i = 0; i < GRAB_PANELS; i++)
@@ -1748,6 +1858,8 @@ meta_layout_manager_set_mode (MetaLayoutManager *self,
     }
   else
     {
+      /* Every tab is a window of its own again. */
+      ws_sync_stacks (ws, FALSE, FALSE);
       for (l = ws->windows; l; l = l->next)
         {
           LWin *lw = l->data;
@@ -1884,7 +1996,7 @@ meta_layout_manager_move_window_to (MetaLayoutManager *self,
 static gboolean
 lwin_focusable (LWin *lw)
 {
-  return !lw->user_minimized;
+  return !lw->user_minimized && !lw->hidden_by_stack;
 }
 
 /* Frame rects of the focusable windows of @ws. */
@@ -2463,6 +2575,108 @@ meta_layout_manager_toggle_orientation (MetaLayoutManager *self)
 }
 
 
+/* --- stacks -------------------------------------------------------------- */
+
+/* Re-arranges after a tab change and focuses @focus (may be NULL). */
+static gboolean
+stack_changed (MetaLayoutManager *self,
+               LWin              *lw,
+               LWin              *focus)
+{
+  arrange_workspace (self, lw->monitor, lw->workspace);
+  if (focus && !lwin_is_hidden (focus))
+    activate_lwin (self, focus);
+  return TRUE;
+}
+
+gboolean
+meta_layout_manager_toggle_stack (MetaLayoutManager *self)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (!lw || !layout_tree_toggle_stack (ws->tree, lw))
+    return FALSE;
+
+  return stack_changed (self, lw, lw);
+}
+
+gboolean
+meta_layout_manager_stack_window (MetaLayoutManager *self,
+                                  int                dir)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  LWin *other;
+
+  if (!lw)
+    return FALSE;
+
+  other = layout_tree_neighbor (ws->tree, lw, dir);
+  if (!other || !layout_tree_stack (ws->tree, lw, other))
+    return FALSE;
+
+  return stack_changed (self, lw, lw);
+}
+
+gboolean
+meta_layout_manager_unstack_window (MetaLayoutManager *self)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (!lw || !layout_tree_unstack (ws->tree, lw, LAYOUT_ORIENT_HORIZONTAL))
+    return FALSE;
+
+  return stack_changed (self, lw, lw);
+}
+
+/* @index < 0: relative by @step; otherwise the @index'th tab (0-based). */
+gboolean
+meta_layout_manager_focus_tab (MetaLayoutManager *self,
+                               int                step,
+                               int                index)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  LWin *target = NULL;
+
+  if (!lw || !layout_tree_is_stacked (ws->tree, lw))
+    return FALSE;
+
+  if (index >= 0)
+    {
+      GList *tabs = layout_tree_get_stack (ws->tree, lw);
+
+      target = g_list_nth_data (tabs, index);
+      g_list_free (tabs);
+      if (!target || !layout_tree_stack_activate (ws->tree, target))
+        return target != NULL;
+    }
+  else
+    {
+      target = layout_tree_stack_cycle (ws->tree, lw, step);
+      if (!target)
+        return FALSE;
+    }
+
+  return stack_changed (self, lw, target);
+}
+
+gboolean
+meta_layout_manager_move_tab (MetaLayoutManager *self,
+                              int                step)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+
+  if (!lw || !layout_tree_move_tab (ws->tree, lw, step))
+    return FALSE;
+
+  return stack_changed (self, lw, NULL);
+}
+
+
 MetaLayoutMode
 meta_layout_manager_get_mode (MetaLayoutManager *self,
                               int                monitor,
@@ -2560,9 +2774,10 @@ meta_layout_manager_dump (MetaLayoutManager *self)
               MtkRectangle r;
 
               meta_window_get_frame_rect (lw->window, &r);
-              g_string_append_printf (s, " %s%s%s{%d,%d %dx%d}",
+              g_string_append_printf (s, " %s%s%s%s{%d,%d %dx%d}",
                                       meta_window_get_title (lw->window),
                                       lw->hidden_by_layout ? "(hidden)" : "",
+                                      lw->hidden_by_stack ? "(tab)" : "",
                                       lw->floating ? "(float)" : "",
                                       r.x, r.y, r.width, r.height);
             }
@@ -2861,7 +3076,7 @@ meta_layout_manager_free (MetaLayoutManager *self)
         {
           LWin *lw = value;
 
-          if (lw->hidden_by_layout && !lw->user_minimized)
+          if (lwin_is_hidden (lw) && !lw->user_minimized)
             meta_window_unminimize (lw->window);
         }
     }

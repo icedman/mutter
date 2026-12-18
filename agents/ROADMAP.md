@@ -63,7 +63,7 @@ Baseline (2026-12-18): `meson test layout-tests` and all `agents/test-*.sh` scri
 
 Principle: **one tree engine, several arrangement policies**, chosen per workspace. Do not build separate engines. The tree, focus, spill, rules and hiding logic are the expensive, well-tested parts; new layouts reuse them.
 
-### 1a. Stacks (already designed)
+### 1a. Stacks (tree and manager done; focus integration, tab bar, rule remaining)
 
 Implement [STACKS.md](STACKS.md) in its own order: tree node and unit tests, then manager and the three hiding reasons, then focus, then tab bar, then rules. Do this before anything else in this phase: the hiding machinery it needs (a third reason a window can be minimized) is also what a scrolling layout needs for off-screen columns.
 

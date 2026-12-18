@@ -257,6 +257,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
 | Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
 | Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
+| Stacks | `toggleStack`, `stackWindow{Left,Right,Top,Bottom}`, `unstackWindow`, `focusTab next\|previous\|N`, `moveTab left\|right` ([STACKS.md](STACKS.md)) |
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
 | Config | `reloadConfig` (see [Reloading](#reloading)) |

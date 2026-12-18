@@ -43,6 +43,7 @@ Window rules (top-level `rules`, evaluated once when a window is first mapped; p
 | `toggleFloating` | Per-window; removes/reinserts the leaf in the tree |
 | `toggleOrientation` | Flip the parent split |
 | `rotateGroup [reverse]` | Cycle the children of the focused window's split; slot sizes stay |
+| `toggleStack`, `stackWindow<Dir>`, `unstackWindow`, `focusTab`, `moveTab` | Tabbed tiles, see [STACKS.md](STACKS.md) |
 | `workspace N`, `workspaceNext`, `workspacePrevious` | Honour `wrap_workspaces` |
 | `workspaceBackAndForth` | Focused monitor returns to the workspace it showed before its last switch (per-monitor memory, no-op before the first switch). Verified headless |
 | `moveWindowToWorkspace N\|next\|previous [follow]` | |

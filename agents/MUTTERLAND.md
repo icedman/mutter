@@ -97,6 +97,7 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-run.sh` | Nested devkit run (manual testing) |
 | `agents/test-layout*.sh` | Layout: base, `-tiling`, `-focus`, `-ops`, `-rules`, `-monitors`, `-wsmove` ([LAYOUT.md](LAYOUT.md)) |
 | `agents/test-ipc.sh`, `test-ipc-wayland.sh`, `test-ipc-i3.sh` | IPC D-Bus, Wayland protocol bridge, i3 socket ([IPC.md](IPC.md)) |
+| `agents/test-layout-stacks.sh` | Stacks: one visible tab per stack through tab switch, workspace round trip, mode toggle, dissolve ([STACKS.md](STACKS.md)) |
 | `agents/test-spring.sh` | Spring animations on vs off: identical final layout state, no warnings ([ANIMATION.md](ANIMATION.md)) |
 | `agents/test-visual.sh` | Headless pixel checks of border colour, thickness, radius, focus swap via grim ([VISUAL-CHECKS.md](VISUAL-CHECKS.md)) |
 | `agents/test-config-reload.sh` | Config reload: layout options, rules, bindings, all-or-nothing ([CONFIG.md](CONFIG.md#reloading)) |

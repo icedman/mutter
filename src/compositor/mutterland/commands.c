@@ -416,6 +416,8 @@ MONITOR_COMMANDS (previous, "previous")
 #define DIR_COMMANDS(Name, D) \
   static gboolean cmd_swap_##Name (MetaPlugin *p, char **a) \
   { MetaLayoutManager *l = meta_layout_manager_get (); return l && meta_layout_manager_swap (l, D); } \
+  static gboolean cmd_stack_##Name (MetaPlugin *p, char **a) \
+  { MetaLayoutManager *l = meta_layout_manager_get (); return l && meta_layout_manager_stack_window (l, D); } \
   static gboolean cmd_move_##Name (MetaPlugin *p, char **a) \
   { MetaLayoutManager *l = meta_layout_manager_get (); return l && meta_layout_manager_move (l, D); } \
   static gboolean cmd_resize_##Name (MetaPlugin *p, char **a) \
@@ -471,6 +473,55 @@ cmd_slide_end (MetaPlugin *plugin, char **argv)
 }
 
 static gboolean
+cmd_toggle_stack (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  return l && meta_layout_manager_toggle_stack (l);
+}
+
+static gboolean
+cmd_unstack (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  return l && meta_layout_manager_unstack_window (l);
+}
+
+/* focusTab next|previous|<1-based number> */
+static gboolean
+cmd_focus_tab (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  const char *arg = argv[1];
+
+  if (!l || !arg)
+    return FALSE;
+  if (g_str_equal (arg, "next"))
+    return meta_layout_manager_focus_tab (l, 1, -1);
+  if (g_str_equal (arg, "previous"))
+    return meta_layout_manager_focus_tab (l, -1, -1);
+  if (atoi (arg) >= 1)
+    return meta_layout_manager_focus_tab (l, 0, atoi (arg) - 1);
+  return FALSE;
+}
+
+/* moveTab left|right */
+static gboolean
+cmd_move_tab (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  if (!l || !argv[1])
+    return FALSE;
+  if (g_str_equal (argv[1], "left"))
+    return meta_layout_manager_move_tab (l, -1);
+  if (g_str_equal (argv[1], "right"))
+    return meta_layout_manager_move_tab (l, 1);
+  return FALSE;
+}
+
+static gboolean
 cmd_rotate_group (MetaPlugin *plugin, char **argv)
 {
   MetaLayoutManager *l = meta_layout_manager_get ();
@@ -519,6 +570,14 @@ static const Command commands[] = {
   { "resizeWindowBottom", cmd_resize_bottom },
   { "toggleOrientation", cmd_toggle_orientation },
   { "rotateGroup", cmd_rotate_group },
+  { "toggleStack", cmd_toggle_stack },
+  { "stackWindowLeft", cmd_stack_left },
+  { "stackWindowRight", cmd_stack_right },
+  { "stackWindowTop", cmd_stack_top },
+  { "stackWindowBottom", cmd_stack_bottom },
+  { "unstackWindow", cmd_unstack },
+  { "focusTab", cmd_focus_tab },
+  { "moveTab", cmd_move_tab },
   { "slideBegin", cmd_slide_begin },
   { "slideUpdate", cmd_slide_update },
   { "slideEnd", cmd_slide_end },

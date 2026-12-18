@@ -125,6 +125,11 @@ gboolean meta_layout_manager_swap               (MetaLayoutManager *manager, int
 gboolean meta_layout_manager_move               (MetaLayoutManager *manager, int dir);
 gboolean meta_layout_manager_resize             (MetaLayoutManager *manager, int dir, int pixels);
 gboolean meta_layout_manager_rotate_group        (MetaLayoutManager *manager, gboolean reverse);
+gboolean meta_layout_manager_toggle_stack        (MetaLayoutManager *manager);
+gboolean meta_layout_manager_stack_window         (MetaLayoutManager *manager, int dir);
+gboolean meta_layout_manager_unstack_window       (MetaLayoutManager *manager);
+gboolean meta_layout_manager_focus_tab            (MetaLayoutManager *manager, int step, int index);
+gboolean meta_layout_manager_move_tab             (MetaLayoutManager *manager, int step);
 gboolean meta_layout_manager_toggle_orientation (MetaLayoutManager *manager);
 
 /* Swaps the active workspace of the focused monitor with that of the target

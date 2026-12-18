@@ -2,9 +2,11 @@
 
 Design for tabbed groups in the tiling tree, so stacks can be added without re-deriving it.
 
-**Status:** planned, not implemented. Verified by grep: no `STACK` node kind, `hidden_by_stack`, or `toggleStack`/`stackWindow`/`focusTab` command exists in `src/compositor/mutterland/`, and no `stack_header`/`tab_height`/`stack_new_windows` config is read. The rest of the layout system is implemented ([LAYOUT.md](LAYOUT.md)).
+**Status:** tree layer and manager integration are implemented (commands, hiding, tests). Not yet: focus integration with directional focus, tab bar UI, rule `stack`, config keys below. Implementation differs from the node sketch in section 2: a stack is a **leaf node with a `tabs` array** (the active tab is the leaf's window), so splits, resize, neighbour, rotate and focus work unchanged.
 
-## Config keys (when implemented)
+Commands: `toggleStack` (dissolve the focused stack, or fold the parent split's windows into one), `stackWindow{Left,Right,Top,Bottom}` (join the neighbour's tile as a tab), `unstackWindow`, `focusTab next|previous|N` (1-based), `moveTab left|right`. Hiding uses `LWin.hidden_by_stack` beside `hidden_by_layout` and `user_minimized`; `ws_sync_stacks` runs after every arrange (show first, hide last). External unminimize of an inactive tab activates it. Layout dump marks hidden tabs `(tab)` and the tree dump `(S a [b] c)`.
+
+## Config keys (not yet implemented)
 
 Under `"layout"`: `stack_header` (`"horizontal"`|`"vertical"`|`"none"`, default `horizontal`), `tab_height` (28), `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it). Not yet in [CONFIG.md](CONFIG.md#layout).
 
@@ -14,7 +16,7 @@ Under `"layout"`: `stack_header` (`"horizontal"`|`"vertical"`|`"none"`, default 
 
 ## How to test (planned)
 
-Unit tests in `tests/layout-tests.c` first; headless `agents/test-layout-stacks.sh` (not yet written) checking via `layoutDump` that exactly one tab per stack is visible after creation, workspace switch away and back, slide, mode toggle, alt-tab (external unminimize) and closing the active tab.
+Unit tests in `tests/layout-tests.c` first; headless `agents/test-layout-stacks.sh` (written: creation, tab switch, workspace round trip, floating toggle, dissolve; alt-tab and closing the active tab are not yet covered) checking via `layoutDump` that exactly one tab per stack is visible after creation, workspace switch away and back, slide, mode toggle, alt-tab (external unminimize) and closing the active tab.
 
 ## 1. Goal
 
