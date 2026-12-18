@@ -25,7 +25,10 @@
 #include "backends/meta-backend-private.h"
 #include "backends/meta-logical-monitor-private.h"
 #include "backends/meta-settings-private.h"
+#include "compositor/meta-surface-actor.h"
+#include "core/window-private.h"
 #include "wayland/meta-wayland-private.h"
+#include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-versions.h"
 
 #include "idle-inhibit-unstable-v1-server-protocol.h"
@@ -60,6 +63,24 @@ typedef struct _MetaWaylandIdleInhibitor MetaWaylandIdleInhibitor;
 
 static void update_inhibition (MetaWaylandIdleInhibitor *inhibitor);
 
+static char *
+describe_inhibitor (MetaWaylandIdleInhibitor *inhibitor)
+{
+  MetaWindow *window = NULL;
+
+  if (inhibitor->surface)
+    window = meta_wayland_surface_get_toplevel_window (inhibitor->surface);
+
+  if (!window)
+    return g_strdup ("no window");
+
+  return g_strdup_printf ("window '%s' (app_id %s)",
+                          meta_window_get_title (window)
+                          ? meta_window_get_title (window) : "?",
+                          meta_window_get_wm_class (window)
+                          ? meta_window_get_wm_class (window) : "?");
+}
+
 static void
 meta_wayland_inhibitor_free (MetaWaylandIdleInhibitor *inhibitor)
 {
@@ -72,6 +93,7 @@ meta_wayland_inhibitor_free (MetaWaylandIdleInhibitor *inhibitor)
   g_clear_signal_handler (&inhibitor->surface_destroy_handler_id,
                           inhibitor->surface);
 
+  g_clear_object (&inhibitor->session_proxy);
   g_free (inhibitor);
 }
 
@@ -87,8 +109,10 @@ inhibit_completed (GObject      *source,
   ret = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), res, &error);
   if (!ret)
     {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        g_warning ("Failed to inhibit: %s", error->message);
+      g_warning ("Failed to inhibit: %s", error->message);
+      /* Nothing is held; do not stay stuck in INHIBITING. */
+      inhibitor->state = IDLE_STATE_UNINHIBITED;
+      update_inhibition (inhibitor);
       return;
     }
 
@@ -96,6 +120,10 @@ inhibit_completed (GObject      *source,
 
   g_variant_get (ret, "(u)", &inhibitor->cookie);
   inhibitor->state = IDLE_STATE_INHIBITED;
+  {
+    g_autofree char *desc = describe_inhibitor (inhibitor);
+    g_message ("Idle inhibited by %s, cookie %u", desc, inhibitor->cookie);
+  }
 
   update_inhibition (inhibitor);
 }
@@ -112,13 +140,13 @@ uninhibit_completed (GObject      *source,
   ret = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), res, &error);
   if (!ret)
     {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        g_warning ("Failed to uninhibit: %s", error->message);
-      return;
+      g_warning ("Failed to uninhibit cookie %u: %s",
+                 inhibitor->cookie, error->message);
     }
-
-  if (!inhibitor)
-    return;
+  else
+    {
+      g_message ("Idle uninhibited, cookie %u", inhibitor->cookie);
+    }
 
   g_warn_if_fail (inhibitor->state == IDLE_STATE_UNINHIBITING);
   inhibitor->state = IDLE_STATE_UNINHIBITED;
@@ -151,6 +179,8 @@ update_inhibition (MetaWaylandIdleInhibitor *inhibitor)
   switch (inhibitor->state)
     {
     case IDLE_STATE_INITIALIZING:
+      /* The proxy callback still holds the inhibitor; it re-runs us. */
+      return;
     case IDLE_STATE_UNINHIBITED:
       if (!inhibitor->resource)
         {
@@ -223,6 +253,9 @@ inhibitor_proxy_completed (GObject      *source,
           g_warning ("Failed to obtain org.freedesktop.ScreenSaver proxy: %s",
                      error->message);
         }
+      inhibitor->state = IDLE_STATE_UNINHIBITED;
+      if (!inhibitor->resource)
+        meta_wayland_inhibitor_free (inhibitor);
       return;
     }
 
@@ -274,6 +307,8 @@ on_surface_destroyed (MetaWaylandSurface       *surface,
   g_clear_signal_handler (&inhibitor->surface_destroy_handler_id,
                           inhibitor->surface);
   inhibitor->surface = NULL;
+
+  update_inhibition (inhibitor);
 }
 
 static void
@@ -285,6 +320,8 @@ on_actor_destroyed (MetaSurfaceActor         *actor,
   g_clear_signal_handler (&inhibitor->is_obscured_changed_handler, actor);
   g_clear_signal_handler (&inhibitor->actor_destroyed_handler_id, actor);
   inhibitor->actor = NULL;
+
+  update_inhibition (inhibitor);
 }
 
 static void
