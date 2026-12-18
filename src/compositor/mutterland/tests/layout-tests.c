@@ -976,6 +976,189 @@ test_stack_random (void)
   layout_tree_free (t);
 }
 
+/* --- scrolling --------------------------------------------------------- */
+
+static LayoutTree *
+four_columns (void)
+{
+  LayoutTree *t = new_tree (1280, 720, 8, 8);
+  int i;
+
+  layout_tree_set_scrolling (t, TRUE, 0.5);
+  for (i = 1; i <= 4; i++)
+    layout_tree_insert_column (t, W (i), i > 1 ? W (i - 1) : NULL);
+  return t;
+}
+
+static void
+test_scroll_offset_pure (void)
+{
+  /* strip 2536, view 1264: keep when visible, align edges, centre, clamp */
+  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 0, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (636, 628, 2536, 1264, 0, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (1272, 628, 2536, 1264, 0, FALSE), ==, 636);
+  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 900, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (1908, 628, 2536, 1264, 0, FALSE), ==, 1272);
+  g_assert_cmpint (layout_scroll_offset (636, 628, 2536, 1264, 0, TRUE), ==, 318);
+  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 0, TRUE), ==, 0);
+  /* strip shorter than the view: never scrolls */
+  g_assert_cmpint (layout_scroll_offset (0, 600, 600, 1264, 50, FALSE), ==, 0);
+}
+
+static void
+test_scroll_arrange (void)
+{
+  LayoutTree *t = four_columns ();
+  g_autoptr (GArray) out = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+  LayoutLeafRect *l;
+
+  assert_dump (t, "(H 1 2 3 4)");
+  assert_rect (t, 1, 8, 8, 628, 704);
+  assert_rect (t, 2, 644, 8, 628, 704);
+  assert_rect (t, 3, 1280, 8, 628, 704);
+
+  layout_tree_arrange (t, out);
+  l = (LayoutLeafRect *) out->data;
+  g_assert_false (l[0].offscreen);
+  g_assert_false (l[1].offscreen);
+  g_assert_true (l[2].offscreen);
+  g_assert_true (l[3].offscreen);
+  g_assert_false (layout_tree_is_offscreen (t, W (2)));
+  g_assert_true (layout_tree_is_offscreen (t, W (3)));
+
+  /* Pan to 3: columns 2 and 3 are in view. */
+  g_assert_true (layout_tree_scroll_to (t, W (3), FALSE));
+  assert_rect (t, 2, 8, 8, 628, 704);
+  assert_rect (t, 3, 644, 8, 628, 704);
+  g_assert_true (layout_tree_is_offscreen (t, W (1)));
+  g_assert_false (layout_tree_is_offscreen (t, W (3)));
+  g_assert_true (layout_tree_is_offscreen (t, W (4)));
+  /* Already in view: no change. */
+  g_assert_false (layout_tree_scroll_to (t, W (2), FALSE));
+
+  /* Pan to the end, then back. */
+  layout_tree_scroll_to (t, W (4), FALSE);
+  assert_rect (t, 4, 644, 8, 628, 704);
+  layout_tree_scroll_to (t, W (1), FALSE);
+  assert_rect (t, 1, 8, 8, 628, 704);
+
+  /* Tiling again ignores the strip. */
+  layout_tree_set_scrolling (t, FALSE, 0.5);
+  assert_rect (t, 4, 962, 8, 310, 704);
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_columns (void)
+{
+  LayoutTree *t = four_columns ();
+  int n;
+
+  g_assert_cmpint (layout_tree_get_column (t, W (3), &n), ==, 2);
+  g_assert_cmpint (n, ==, 4);
+
+  /* New column goes after the column of near. */
+  layout_tree_insert_column (t, W (5), W (2));
+  assert_dump (t, "(H 1 2 5 3 4)");
+
+  /* Width of one column only. */
+  g_assert_true (layout_tree_set_column_width (t, W (1), 1.0));
+  assert_rect (t, 1, 8, 8, 1264, 704);
+  assert_rect (t, 2, 1280, 8, 628, 704);
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (2)), ==, 0.5);
+  layout_tree_free (t);
+
+  /* One column only: root is the window itself. */
+  t = new_tree (1280, 720, 8, 8);
+  layout_tree_set_scrolling (t, TRUE, 0.5);
+  layout_tree_insert_column (t, W (1), NULL);
+  assert_dump (t, "1");
+  assert_rect (t, 1, 8, 8, 628, 704);
+  layout_tree_insert_column (t, W (2), W (1));
+  assert_dump (t, "(H 1 2)");
+  layout_tree_remove (t, W (2));
+  assert_dump (t, "1");
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_consume_expel (void)
+{
+  LayoutTree *t = four_columns ();
+
+  /* 2 pulls 3 into its column. */
+  g_assert_true (layout_tree_consume (t, W (2)));
+  assert_dump (t, "(H 1 (V 2 3) 4)");
+  assert_rect (t, 2, 644, 8, 628, 348);
+  assert_rect (t, 3, 644, 364, 628, 348);
+
+  /* Expelling 2 makes it a column of its own after the old one. */
+  g_assert_true (layout_tree_expel (t, W (2)));
+  assert_dump (t, "(H 1 3 2 4)");
+  /* A lone window has nothing to expel; the last column nothing to consume. */
+  g_assert_false (layout_tree_expel (t, W (1)));
+  g_assert_false (layout_tree_consume (t, W (4)));
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_random (void)
+{
+  GRand *rnd = g_rand_new_with_seed (7);
+  int iter;
+
+  for (iter = 0; iter < 300; iter++)
+    {
+      LayoutTree *t = new_tree (1280, 720, 8, 8);
+      int next = 1, i;
+
+      layout_tree_set_scrolling (t, TRUE, 0.5);
+      for (i = 0; i < 60; i++)
+        {
+          int n = (int) layout_tree_get_n_windows (t);
+          int op = g_rand_int_range (rnd, 0, 7);
+          gpointer w = W (g_rand_int_range (rnd, 1, next + 1));
+
+          if (op < 2 || n == 0)
+            layout_tree_insert_column (t, W (next++), n ? w : NULL);
+          else if (op == 2 && layout_tree_contains (t, w))
+            layout_tree_remove (t, w);
+          else if (op == 3 && layout_tree_contains (t, w))
+            layout_tree_consume (t, w);
+          else if (op == 4 && layout_tree_contains (t, w))
+            layout_tree_expel (t, w);
+          else if (op == 5 && layout_tree_contains (t, w))
+            layout_tree_scroll_to (t, w, g_rand_boolean (rnd));
+          else if (op == 6 && layout_tree_contains (t, w))
+            layout_tree_set_column_width (t, w, 0.2 + g_rand_double (rnd) * 0.8);
+
+          /* Every visible-flagged column lies inside the view; the focused
+           * (scrolled-to) one always does. */
+          {
+            g_autoptr (GArray) out = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+            guint k;
+
+            layout_tree_arrange (t, out);
+            g_assert_cmpuint (out->len, ==, layout_tree_get_n_windows (t));
+            for (k = 0; k < out->len; k++)
+              {
+                LayoutLeafRect *l = &g_array_index (out, LayoutLeafRect, k);
+
+                g_assert_cmpint (l->rect.width, >, 0);
+                g_assert_cmpint (l->rect.height, >, 0);
+                if (!l->offscreen)
+                  {
+                    g_assert_cmpint (l->rect.x, >=, 8);
+                    g_assert_cmpint (l->rect.x + l->rect.width, <=, 1272);
+                  }
+              }
+          }
+        }
+      layout_tree_free (t);
+    }
+  g_rand_free (rnd);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -998,6 +1181,11 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/stack/basic", test_stack_basic);
   g_test_add_func ("/layout/stack/remove", test_stack_remove);
   g_test_add_func ("/layout/stack/toggle", test_stack_toggle);
+  g_test_add_func ("/layout/scroll/offset", test_scroll_offset_pure);
+  g_test_add_func ("/layout/scroll/arrange", test_scroll_arrange);
+  g_test_add_func ("/layout/scroll/columns", test_scroll_columns);
+  g_test_add_func ("/layout/scroll/consume-expel", test_scroll_consume_expel);
+  g_test_add_func ("/layout/scroll/random", test_scroll_random);
   g_test_add_func ("/layout/stack/insert-tab", test_stack_insert_tab);
   g_test_add_func ("/layout/stack/neighbors", test_stack_neighbors);
   g_test_add_func ("/layout/stack/move", test_stack_move);

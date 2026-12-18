@@ -27,6 +27,8 @@ struct _Node
 
   /* leaf */
   gpointer window;    /* the window; for a stack, the active tab */
+  double col_frac;    /* scrolling: width of this column as a share of the view,
+                       * 0 = the tree's default (only read on column nodes) */
   GPtrArray *tabs;    /* NULL for a plain leaf; for a stack all members in tab
                        * order (>= 2, includes the active one) */
 };
@@ -41,6 +43,11 @@ struct _LayoutTree
   double min_ratio;
   int min_size;
   gboolean dirty;
+
+  /* scrolling mode: the root's children are columns on a strip */
+  gboolean scrolling;
+  double default_frac;
+  int scroll_x;       /* strip coordinate shown at the left of the view */
 };
 
 static Node *
@@ -172,6 +179,7 @@ layout_tree_new (void)
   tree->leaves = g_hash_table_new (NULL, NULL);
   tree->min_ratio = 0.1;
   tree->min_size = 1;
+  tree->default_frac = 0.5;
   tree->dirty = TRUE;
   return tree;
 }
@@ -301,6 +309,135 @@ arrange_node (LayoutTree *tree,
     }
 }
 
+/* --- scrolling --------------------------------------------------------- */
+
+/* Columns of a scrolling tree: the children of an H root, else the root. */
+static guint
+n_columns (LayoutTree *tree)
+{
+  if (tree->root && tree->root->is_split &&
+      tree->root->orient == LAYOUT_ORIENT_HORIZONTAL)
+    return tree->root->children->len;
+  return tree->root ? 1 : 0;
+}
+
+static Node *
+column_at (LayoutTree *tree,
+           guint       i)
+{
+  if (tree->root->is_split && tree->root->orient == LAYOUT_ORIENT_HORIZONTAL)
+    return g_ptr_array_index (tree->root->children, i);
+  return tree->root;
+}
+
+static Node *
+column_of (LayoutTree *tree,
+           Node       *node)
+{
+  if (!(tree->root->is_split && tree->root->orient == LAYOUT_ORIENT_HORIZONTAL))
+    return tree->root;
+  while (node->parent != tree->root)
+    node = node->parent;
+  return node;
+}
+
+static int
+column_index (LayoutTree *tree,
+              Node       *col)
+{
+  guint i;
+
+  for (i = 0; i < n_columns (tree); i++)
+    if (column_at (tree, i) == col)
+      return (int) i;
+  return -1;
+}
+
+static int
+column_width (LayoutTree *tree,
+              Node       *col,
+              int         view_w)
+{
+  double f = col->col_frac > 0 ? col->col_frac : tree->default_frac;
+
+  /* Shares are of the view plus one gap, so two halves tile it exactly. */
+  return MAX ((int) ((CLAMP (f, 0.1, 1.0)) * (view_w + tree->gap) + 0.5) - tree->gap, 1);
+}
+
+int
+layout_scroll_offset (int      col_x,
+                      int      col_w,
+                      int      total,
+                      int      view_w,
+                      int      old_offset,
+                      gboolean centre)
+{
+  int off;
+
+  if (centre)
+    off = col_x + col_w / 2 - view_w / 2;
+  else if (col_x < old_offset)
+    off = col_x;
+  else if (col_x + col_w > old_offset + view_w)
+    off = col_x + col_w - view_w;
+  else
+    off = old_offset;
+
+  return CLAMP (off, 0, MAX (total - view_w, 0));
+}
+
+/* x of each column on the strip (without offset) and the strip's length. */
+static int
+strip_metrics (LayoutTree *tree,
+               int         view_w,
+               int        *xs,
+               int        *ws)
+{
+  guint i, n = n_columns (tree);
+  int x = 0;
+
+  for (i = 0; i < n; i++)
+    {
+      int w = column_width (tree, column_at (tree, i), view_w);
+
+      if (xs)
+        xs[i] = x;
+      if (ws)
+        ws[i] = w;
+      x += w + (i + 1 < n ? tree->gap : 0);
+    }
+  return x;
+}
+
+static void
+arrange_scrolling (LayoutTree *tree,
+                   LayoutRect  r,
+                   GArray     *out)
+{
+  guint i, n = n_columns (tree);
+  g_autofree int *xs = g_new (int, n);
+  g_autofree int *ws = g_new (int, n);
+  int total = strip_metrics (tree, r.width, xs, ws);
+  LayoutRect strip = r;
+
+  tree->scroll_x = CLAMP (tree->scroll_x, 0, MAX (total - r.width, 0));
+  strip.x = r.x - tree->scroll_x;
+  strip.width = total;
+  tree->root->rect = strip;
+
+  for (i = 0; i < n; i++)
+    {
+      Node *col = column_at (tree, i);
+      LayoutRect cr = { r.x + xs[i] - tree->scroll_x, r.y, ws[i], r.height };
+      gboolean off = cr.x < r.x || cr.x + cr.width > r.x + r.width;
+      guint first = out ? out->len : 0, j;
+
+      arrange_node (tree, col, cr, out);
+      for (j = first; out && j < out->len; j++)
+        g_array_index (out, LayoutLeafRect, j).offscreen = off;
+    }
+}
+
 static void
 do_arrange (LayoutTree *tree,
             GArray     *out)
@@ -318,7 +455,10 @@ do_arrange (LayoutTree *tree,
   r.width = MAX (r.width - 2 * tree->outer_gap, 0);
   r.height = MAX (r.height - 2 * tree->outer_gap, 0);
 
-  arrange_node (tree, tree->root, r, out);
+  if (tree->scrolling)
+    arrange_scrolling (tree, r, out);
+  else
+    arrange_node (tree, tree->root, r, out);
   tree->dirty = FALSE;
 }
 
@@ -1354,4 +1494,225 @@ layout_tree_get_stack (LayoutTree *tree,
   for (i = n->tabs->len; i > 0; i--)
     list = g_list_prepend (list, g_ptr_array_index (n->tabs, i - 1));
   return list;
+}
+
+/* --- scrolling API ------------------------------------------------------ */
+
+void
+layout_tree_set_scrolling (LayoutTree *tree,
+                           gboolean    scrolling,
+                           double      default_frac)
+{
+  default_frac = CLAMP (default_frac, 0.1, 1.0);
+  if (tree->scrolling != scrolling || tree->default_frac != default_frac)
+    tree->dirty = TRUE;
+  tree->scrolling = scrolling;
+  tree->default_frac = default_frac;
+  if (!scrolling)
+    tree->scroll_x = 0;
+}
+
+gboolean
+layout_tree_scroll_to (LayoutTree *tree,
+                       gpointer    window,
+                       gboolean    centre)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  guint n;
+  int view_w, total, idx, old = tree->scroll_x;
+  g_autofree int *xs = NULL;
+  g_autofree int *ws = NULL;
+
+  if (!tree->scrolling || !leaf)
+    return FALSE;
+
+  n = n_columns (tree);
+  xs = g_new (int, n);
+  ws = g_new (int, n);
+  view_w = MAX (tree->area.width - 2 * tree->outer_gap, 0);
+  total = strip_metrics (tree, view_w, xs, ws);
+  idx = column_index (tree, column_of (tree, leaf));
+  if (idx < 0)
+    return FALSE;
+
+  tree->scroll_x = layout_scroll_offset (xs[idx], ws[idx], total, view_w,
+                                         tree->scroll_x, centre);
+  if (tree->scroll_x != old)
+    tree->dirty = TRUE;
+  return tree->scroll_x != old;
+}
+
+gboolean
+layout_tree_is_offscreen (LayoutTree *tree,
+                          gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  LayoutRect view;
+
+  if (!tree->scrolling || !leaf)
+    return FALSE;
+
+  ensure_arranged (tree);
+  view = tree->area;
+  view.x += tree->outer_gap;
+  view.width = MAX (view.width - 2 * tree->outer_gap, 0);
+  return leaf->rect.x < view.x || leaf->rect.x + leaf->rect.width > view.x + view.width;
+}
+
+gboolean
+layout_tree_insert_column (LayoutTree *tree,
+                           gpointer    window,
+                           gpointer    near)
+{
+  Node *leaf, *target, *col, *root;
+  int idx;
+  guint n, i;
+
+  if (g_hash_table_contains (tree->leaves, window))
+    return FALSE;
+
+  leaf = node_new_leaf (window);
+  g_hash_table_insert (tree->leaves, window, leaf);
+  tree->dirty = TRUE;
+
+  if (!tree->root)
+    {
+      tree->root = leaf;
+      return TRUE;
+    }
+
+  if (!(tree->root->is_split && tree->root->orient == LAYOUT_ORIENT_HORIZONTAL))
+    {
+      /* The whole tree was one column: put it under a new H root. */
+      Node *old = tree->root;
+
+      root = node_new_split (LAYOUT_ORIENT_HORIZONTAL);
+      old->parent = root;
+      old->weight = 1.0;
+      g_ptr_array_add (root->children, old);
+      tree->root = root;
+    }
+  root = tree->root;
+
+  target = near ? g_hash_table_lookup (tree->leaves, near) : NULL;
+  col = target && target != leaf ? column_of (tree, target) : NULL;
+  idx = col ? child_index (root, col) : (int) root->children->len - 1;
+
+  n = root->children->len;
+  for (i = 0; i < n; i++)
+    ((Node *) g_ptr_array_index (root->children, i))->weight *= (double) n / (n + 1);
+  leaf->weight = 1.0 / (n + 1);
+  leaf->parent = root;
+  g_ptr_array_insert (root->children, idx + 1, leaf);
+  return TRUE;
+}
+
+gboolean
+layout_tree_set_column_width (LayoutTree *tree,
+                              gpointer    window,
+                              double      frac)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  column_of (tree, leaf)->col_frac = CLAMP (frac, 0.1, 1.0);
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+double
+layout_tree_get_column_width (LayoutTree *tree,
+                              gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col;
+
+  if (!leaf)
+    return 0;
+
+  col = column_of (tree, leaf);
+  return col->col_frac > 0 ? col->col_frac : tree->default_frac;
+}
+
+/* First window of the column after the one holding @window. */
+static gpointer
+next_column_window (LayoutTree *tree,
+                    Node       *leaf)
+{
+  int idx = column_index (tree, column_of (tree, leaf));
+  Node *next;
+
+  if (idx < 0 || idx + 1 >= (int) n_columns (tree))
+    return NULL;
+  next = column_at (tree, idx + 1);
+  while (next->is_split)
+    next = g_ptr_array_index (next->children, 0);
+  return next->window;
+}
+
+gboolean
+layout_tree_consume (LayoutTree *tree,
+                     gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  gpointer other;
+
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  other = next_column_window (tree, leaf);
+  if (!other)
+    return FALSE;
+
+  layout_tree_remove (tree, other);
+  if (!layout_tree_insert (tree, other, window, LAYOUT_ORIENT_VERTICAL))
+    {
+      /* Column too short for another window: put it back as a column. */
+      layout_tree_insert_column (tree, other, window);
+      return FALSE;
+    }
+  return TRUE;
+}
+
+gboolean
+layout_tree_expel (LayoutTree *tree,
+                   gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col, *other;
+
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  col = column_of (tree, leaf);
+  if (!col->is_split)
+    return FALSE; /* alone in its column (a stack counts as one tile) */
+
+  other = col;
+  while (other->is_split)
+    other = g_ptr_array_index (other->children, other->children->len - 1);
+  if (other == leaf)
+    {
+      other = col;
+      while (other->is_split)
+        other = g_ptr_array_index (other->children, 0);
+    }
+
+  layout_tree_remove (tree, window);
+  layout_tree_insert_column (tree, window, other->window);
+  return TRUE;
+}
+
+int
+layout_tree_get_column (LayoutTree *tree,
+                        gpointer    window,
+                        int        *n_cols)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+
+  if (n_cols)
+    *n_cols = tree->root ? (int) n_columns (tree) : 0;
+  return leaf ? column_index (tree, column_of (tree, leaf)) : -1;
 }

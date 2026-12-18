@@ -49,6 +49,7 @@ typedef struct
   gpointer   window;
   LayoutRect rect;
   gboolean   hidden; /* inactive tab of a stack: shares the stack's rect */
+  gboolean   offscreen; /* scrolling: its column is not fully in the view */
 } LayoutLeafRect;
 
 LayoutTree *layout_tree_new  (void);
@@ -193,3 +194,43 @@ gpointer layout_tree_neighbor    (LayoutTree      *tree,
 gpointer layout_tree_entry_leaf  (LayoutTree      *tree,
                                   LayoutDirection  moving,
                                   int              cross_pos);
+
+/* --- scrolling mode (agents/SCROLLING.md) -------------------------------
+ *
+ * In a scrolling tree the columns are the children of the root when it is an
+ * H split (otherwise the root is the single column). A column is as wide as a
+ * share of the view (default @default_frac, per column via set_column_width()),
+ * the strip is as long as the columns need, and scroll_x says which part of
+ * it is in view. arrange() puts rects at their on-screen position, so a
+ * column outside the view has an x beyond the area; leaves of columns that
+ * are not fully in view carry LayoutLeafRect.offscreen. */
+
+void layout_tree_set_scrolling (LayoutTree *tree, gboolean scrolling, double default_frac);
+
+/* Pure: the new scroll offset that shows the column [col_x, col_x + col_w) of
+ * a strip of length @total in a view of @view_w. Keeps @old_offset when the
+ * column is already fully in view (unless @centre), always clamped to the
+ * strip. */
+int layout_scroll_offset (int col_x, int col_w, int total, int view_w,
+                          int old_offset, gboolean centre);
+
+/* Pans so the column of @window is fully in view (or centred). TRUE if the
+ * offset changed. */
+gboolean layout_tree_scroll_to (LayoutTree *tree, gpointer window, gboolean centre);
+
+gboolean layout_tree_is_offscreen (LayoutTree *tree, gpointer window);
+
+/* Adds @window as a new column after the column of @near (at the end if NULL
+ * or unknown). Needs no room. */
+gboolean layout_tree_insert_column (LayoutTree *tree, gpointer window, gpointer near);
+
+gboolean layout_tree_set_column_width (LayoutTree *tree, gpointer window, double frac);
+double   layout_tree_get_column_width (LayoutTree *tree, gpointer window);
+
+/* niri's consume/expel: pull the first window of the next column into
+ * @window's column; or push @window out into a new column after its own. */
+gboolean layout_tree_consume (LayoutTree *tree, gpointer window);
+gboolean layout_tree_expel   (LayoutTree *tree, gpointer window);
+
+/* Column index of @window (-1 unknown); @n_cols gets the column count. */
+int layout_tree_get_column (LayoutTree *tree, gpointer window, int *n_cols);
