@@ -2,7 +2,7 @@
 
 `zxdg_decoration_manager_v1` server policy plus a shader-drawn window border (with resize handles and a drag strip) for Wayland toplevels. No titlebar, buttons or shadow.
 
-**Status:** implemented. Protocol negotiation verified headless with `foot`. Rendering (colour, thickness, radius, corner clipping, HiDPI, focus swap), the `off` policy, protocol-error paths, teardown ordering, resize handles and the drag strip have not been run-tested visually or systematically.
+**Status:** implemented. Protocol negotiation verified headless with `foot`. Rendering of colour, thickness, radius, corner clipping, edge continuity and focus swap is verified headless at scale 1 by `agents/test-visual.sh` ([VISUAL-CHECKS.md](VISUAL-CHECKS.md)). HiDPI, the `off` policy, protocol-error paths, teardown ordering, resize handles and the drag strip have not been run-tested visually or systematically.
 
 ## Features
 

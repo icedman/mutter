@@ -74,6 +74,7 @@ Each document starts with a status line and ends with an **Agent notes** section
 |---|---|---|
 | [CONFIG.md](CONFIG.md) | Reference | Every config key, environment variable and command |
 | [LAYOUT.md](LAYOUT.md) | Reference | Layout model, commands, focus and workspace behavior |
+| [VISUAL-CHECKS.md](VISUAL-CHECKS.md) | Verification | Headless pixel checks and the hardware checklist |
 | [ROADMAP.md](ROADMAP.md) | Plan | What exists, what is planned, proposed layout and visual work, compositor comparison |
 | [STACKS.md](STACKS.md) | Design (planned) | Tabbed groups, not implemented |
 | [ANIMATION.md](ANIMATION.md) | Reference | Animation system and config |
@@ -96,6 +97,7 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-run.sh` | Nested devkit run (manual testing) |
 | `agents/test-layout*.sh` | Layout: base, `-tiling`, `-focus`, `-ops`, `-rules`, `-monitors`, `-wsmove` ([LAYOUT.md](LAYOUT.md)) |
 | `agents/test-ipc.sh`, `test-ipc-wayland.sh`, `test-ipc-i3.sh` | IPC D-Bus, Wayland protocol bridge, i3 socket ([IPC.md](IPC.md)) |
+| `agents/test-visual.sh` | Headless pixel checks of border colour, thickness, radius, focus swap via grim ([VISUAL-CHECKS.md](VISUAL-CHECKS.md)) |
 | `agents/test-config-reload.sh` | Config reload: layout options, rules, bindings, all-or-nothing ([CONFIG.md](CONFIG.md#reloading)) |
 | `agents/test-output-power.sh` | `wlr-output-power-management` (global DPMS mapping, one-shot controls) ([DMS.md](DMS.md)) |
 | `agents/test-session-lock.sh` | `ext-session-lock-v1` ([SESSION-LOCK.md](SESSION-LOCK.md)) |

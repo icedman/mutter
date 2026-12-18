@@ -2,7 +2,7 @@
 
 Small, predictable animations for window geometry changes, map/destroy and the gesture-driven workspace slide, in the layout manager ([LAYOUT.md](LAYOUT.md)).
 
-**Status:** implemented (geometry FLIP, map/destroy, workspace slide with gesture drag, slide for `workspace N` and focus spill). Not verified on screen or with a real touchpad: the headless scripts check end states only. Xwayland untested.
+**Status:** implemented (geometry FLIP, map/destroy, workspace slide with gesture drag, slide for `workspace N` and focus spill). Not verified on screen or with a real touchpad: the headless scripts check end states only. Xwayland untested. Hardware checklist: [VISUAL-CHECKS.md](VISUAL-CHECKS.md).
 
 ## Principles
 

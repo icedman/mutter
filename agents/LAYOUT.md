@@ -150,12 +150,12 @@ Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it 
 
 - Stacks / tabbed groups: [STACKS.md](STACKS.md).
 - Interactive swap mode (only `swapWindow*` commands).
-- Xwayland untested.
+- Xwayland untested. **Deferred** (Phase 0 decision, [ROADMAP.md](ROADMAP.md)): to close it, run the `test-layout*.sh` scripts with an X11 client (`xterm`/`xeyes`) against a headless mutter with Xwayland, and check mapping, tiling, hiding by minimize, FLIP and the border. Expect risks in synchronous X11 resizes (FLIP flash) and initial placement.
 - Dragging a tiled window snaps it back on the next arrange. Decision (Phase 0, [ROADMAP.md](ROADMAP.md)): intentional for now; use `moveWindow*`/`swapWindow*` or `toggleFloating` to rearrange. Re-inserting on drop is a possible later feature.
 - Slide previews of workspaces changed while hidden can be stale; neighbour-workspace thumbnails are not exposed to clients.
 - Designed but **not read by the code**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`), and per-workspace pinned names/layouts. New windows always go to the focused monitor.
 - Virtual workspaces are not exposed to external clients as `ext-workspace-v1` by this layer; see [IPC.md](IPC.md) for what the IPC bridge offers.
-- Workspace layout/tree is not persisted across restarts.
+- Workspace layout/tree is not persisted across restarts. **Deferred** (Phase 0 decision, [ROADMAP.md](ROADMAP.md)): the largest Phase 0 item. Open questions before building it: window identity across restarts (app id plus title matching is fragile; clients reconnect in arbitrary order), what to store (per-workspace mode, tree shape and weights, floating rects, never window contents), a versioned file under `$XDG_STATE_HOME/mutterland/`, and discarding stale state safely. A cheaper first step is persisting only per-workspace mode.
 - X11 clients reading `_NET_NUMBER_OF_DESKTOPS` see a single desktop (Mutter stays at one workspace).
 
 ## Agent notes

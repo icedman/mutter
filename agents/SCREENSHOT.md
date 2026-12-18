@@ -2,7 +2,7 @@
 
 `zwlr_screencopy_manager_v1` v3 in the Mutterland plugin, so `grim` and `dms screenshot` work.
 
-**Status:** implemented in `src/compositor/mutterland/screencopy.c` (wl_shm only, off by default via `protocols.screencopy`); not yet run-tested, no test script.
+**Status:** implemented in `src/compositor/mutterland/screencopy.c` (wl_shm only, off by default via `protocols.screencopy`); `grim` capture verified against the headless compositor (used by [test-visual.sh](VISUAL-CHECKS.md)); no dedicated screencopy test yet.
 
 ## What it does
 

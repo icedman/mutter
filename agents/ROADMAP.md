@@ -38,9 +38,9 @@ The best "bling" investment is making the current visuals trustworthy before sta
 - **Visual verification** of the border (colour, radius, HiDPI, focus swap) and of FLIP, slide and map/destroy on a real touchpad and real output. Today the scripts check end states only ([ANIMATION.md](ANIMATION.md), [XDG-DECORATION.md](XDG-DECORATION.md)). Record results in those documents.
 - **Border and animation interplay:** shadows and borders ride on the actor transform; confirm FLIP plus border looks right.
 - **Tiled-window drag snaps back** on the next arrange ([LAYOUT.md](LAYOUT.md) known gaps). Decide: interactive move that re-inserts into the tree, or an explicit no-op with feedback.
-- **Xwayland** is untested for layout and animation; run the layout scripts with an X11 client.
+- **Xwayland** is untested for layout and animation; run the layout scripts with an X11 client. *Deferred.*
 - **Close the designed-but-unread config keys** or delete them from the docs, so documentation and code agree.
-- **Persist** per-workspace mode and tree across restarts (open question in [LAYOUT.md](LAYOUT.md)). Useful beyond restarts: it enables crash recovery.
+- **Persist** per-workspace mode and tree across restarts (open question in [LAYOUT.md](LAYOUT.md)). Useful beyond restarts: it enables crash recovery. *Deferred.*
 - **`wlr-output-power-management`** so `dms dpms` works ([DMS.md](DMS.md)).
 - **Config validation and reload:** extend `ReloadConfig` to bindings, layout options and rules, with all-or-nothing apply: parse into a new object, swap only if it is valid, otherwise keep the old values and report. A typo in the config must never leave a half-applied state.
 
@@ -53,7 +53,11 @@ Baseline (2026-12-18): `meson test layout-tests` and all `agents/test-*.sh` scri
 | Tiled-window drag | Decided: keep snap-back, documented in [LAYOUT.md](LAYOUT.md) |
 | Designed-but-unread keys | `workspaceBackAndForth` implemented; `dynamic_workspaces`, `new_window_monitor`, `monitors[]` stay documented as not read |
 | xdg-shell `configure_sent` warning in `test-layout-rules.sh` | Found. Flaky (2 of 5 runs), logged at teardown when the script kills the clients, with a window hidden on workspace 3. Stock `meta-wayland-xdg-shell.c:1050` check, not yet fixed or reproduced outside the test |
-| Xwayland, `wlr-output-power-management`, visual verification, config reload, persistence | Not started |
+| `wlr-output-power-management` | Done ([DMS.md](DMS.md)): global DPMS mapping, `agents/test-output-power.sh`. Not yet tried with `dms dpms` on real hardware |
+| Config reload | Done ([CONFIG.md](CONFIG.md#reloading)): layout options, rules, bindings, animations; all or nothing; `reloadConfig` command; `agents/test-config-reload.sh`. Gestures, border, window behavior and protocols still need a restart |
+| Xwayland | **Deferred**, documented in [LAYOUT.md](LAYOUT.md) known gaps with the steps to close it |
+| Tree persistence | **Deferred**, documented in [LAYOUT.md](LAYOUT.md) known gaps with the open questions |
+| Visual verification | Border verified headless at scale 1 (`test-visual.sh`); HiDPI, motion and touchpad need hardware, see [VISUAL-CHECKS.md](VISUAL-CHECKS.md) |
 
 ## Phase 1: layout flexibility
 
