@@ -1175,6 +1175,20 @@ layout_tree_stack (LayoutTree *tree,
 }
 
 gboolean
+layout_tree_insert_tab (LayoutTree *tree,
+                        gpointer    window,
+                        gpointer    target)
+{
+  Node *nt = g_hash_table_lookup (tree->leaves, target);
+
+  if (!nt || g_hash_table_contains (tree->leaves, window))
+    return FALSE;
+
+  attach_tab (tree, nt, window);
+  return TRUE;
+}
+
+gboolean
 layout_tree_unstack (LayoutTree        *tree,
                      gpointer           window,
                      LayoutOrientation  orientation)

@@ -17,7 +17,7 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 
 | Part | Reloaded |
 |---|---|
-| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
+| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`, `stack_new_windows`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
 | `rules` | Replaced. Rules still only run when a window is first mapped, so open windows are not moved |
 | `bindings`, `vars` | Replaced (all old grabs released, new ones grabbed) |
 | `animations` | Re-read |
@@ -79,6 +79,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `min_ratio` | float | `0.1` | 0.01–0.5, smallest split share |
 | `stack_header` | string | `"horizontal"` | `"horizontal"` shows a tab bar on stacks, `"none"` hides it ([STACKS.md](STACKS.md)) |
 | `tab_height` | int | `28` | Tab bar height, 16 to 100 |
+| `stack_new_windows` | bool | `false` | A new window joins the stack of the window it would otherwise split (reloadable) |
 | `new_split` | string | `"auto"` | `"auto"` (wide→horizontal, tall→vertical), `"horizontal"`, `"vertical"` |
 
 Runtime changes (not persisted): `setOption <name> <value>` for `wrap_workspaces`, `spill_skip_empty` (`on|off`), `workspace_axis` (`horizontal|vertical|both`), `new_split` (`auto|horizontal|vertical`), `gap`, `outer_gap`, `step` (integer).
@@ -96,8 +97,9 @@ Array `rules[]`, applied to windows when the layout manager first places them. R
 | `match.title` | string | regular expression (GRegex) |
 | `floating` | bool | force floating (`true`) or tiled (`false`) |
 | `workspace` | int | 1-based workspace index |
+| `stack` | string | windows matching rules with the same id share one stack (tabs) on their workspace; the first one lays out normally ([STACKS.md](STACKS.md)) |
 
-Each rule needs `floating` and/or `workspace`, otherwise it is dropped with a warning.
+Each rule needs `floating`, `workspace` and/or `stack`, otherwise it is dropped with a warning.
 
 ## bindings / vars
 

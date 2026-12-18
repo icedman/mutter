@@ -2,7 +2,7 @@
 
 Design for tabbed groups in the tiling tree, so stacks can be added without re-deriving it.
 
-**Status:** tree, manager, directional focus and a tab bar are implemented. Not yet: vertical header, tab bar styling from config colours, tab drag-reorder, the rule `"stack"` and `stack_new_windows`. Implementation differs from the node sketch in section 2: a stack is a **leaf node with a `tabs` array** (the active tab is the leaf's window), so splits, resize, neighbour, rotate and focus work unchanged.
+**Status:** tree, manager, directional focus and a tab bar are implemented. Rule `"stack": "<id>"` and `layout.stack_new_windows` are implemented (a new tab needs no room, via `layout_tree_insert_tab`; test `agents/test-layout-stack-rules.sh`). Not yet: vertical header, tab bar styling from config colours, tab drag-reorder. Implementation differs from the node sketch in section 2: a stack is a **leaf node with a `tabs` array** (the active tab is the leaf's window), so splits, resize, neighbour, rotate and focus work unchanged.
 
 Focus: `focusWindowLeft/Right` inside a stack walks the tabs; at either end it falls through to the neighbour search and workspace spill. Entering a stack from a neighbour lands on its active tab. Up/Down ignore tabs.
 
@@ -12,7 +12,7 @@ Commands: `toggleStack` (dissolve the focused stack, or fold the parent split's 
 
 ## Config keys (not yet implemented)
 
-Implemented under `"layout"`: `stack_header` (`"horizontal"` default, or `"none"` for no bar; `"vertical"` is not supported and logs a message), `tab_height` (28, 16 to 100). Not yet: `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it). 
+Implemented under `"layout"`: `stack_header` (`"horizontal"` default, or `"none"` for no bar; `"vertical"` is not supported and logs a message), `tab_height` (28, 16 to 100). `stack_new_windows` (default `false`) (`false`; when true, a new window joins the focused window's stack instead of splitting it). 
 
 ## Source files (to be touched)
 

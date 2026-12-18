@@ -150,6 +150,10 @@ gboolean layout_tree_move (LayoutTree      *tree,
  * unknown or they already share a tile. */
 gboolean layout_tree_stack          (LayoutTree *tree, gpointer window, gpointer target);
 
+/* Adds @window, which is not in the tree yet, as the active tab of @target's
+ * tile. Needs no room. FALSE if @target is unknown or @window is in the tree. */
+gboolean layout_tree_insert_tab     (LayoutTree *tree, gpointer window, gpointer target);
+
 /* Takes @window out of its stack into a tile next to it (after it). FALSE
  * if it is not in a stack or there is no room. */
 gboolean layout_tree_unstack        (LayoutTree *tree, gpointer window,

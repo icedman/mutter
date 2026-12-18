@@ -725,6 +725,23 @@ test_stack_basic (void)
 }
 
 static void
+test_stack_insert_tab (void)
+{
+  LayoutTree *t = three ();
+
+  /* A new window joins an existing tile as the active tab, no room needed. */
+  g_assert_true (layout_tree_insert_tab (t, W (4), W (2)));
+  assert_dump (t, "(H 1 (S 2 [4]) 3)");
+  g_assert_true (layout_tree_insert_tab (t, W (5), W (4)));
+  assert_dump (t, "(H 1 (S 2 4 [5]) 3)");
+
+  /* Refused: unknown target, or window already in the tree. */
+  g_assert_false (layout_tree_insert_tab (t, W (6), W (9)));
+  g_assert_false (layout_tree_insert_tab (t, W (1), W (2)));
+  layout_tree_free (t);
+}
+
+static void
 test_stack_remove (void)
 {
   LayoutTree *t = three ();
@@ -981,6 +998,7 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/stack/basic", test_stack_basic);
   g_test_add_func ("/layout/stack/remove", test_stack_remove);
   g_test_add_func ("/layout/stack/toggle", test_stack_toggle);
+  g_test_add_func ("/layout/stack/insert-tab", test_stack_insert_tab);
   g_test_add_func ("/layout/stack/neighbors", test_stack_neighbors);
   g_test_add_func ("/layout/stack/move", test_stack_move);
   g_test_add_func ("/layout/stack/unstack-swap", test_stack_unstack_swap);

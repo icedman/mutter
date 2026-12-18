@@ -45,6 +45,7 @@ typedef struct
   GRegex *title;        /* regex on the title, or NULL */
   int floating;         /* -1 unset, 0, 1 */
   int workspace;        /* 0-based, -1 unset */
+  char *stack;          /* windows with the same id share one stack, or NULL */
 } LRule;
 
 typedef struct
@@ -79,6 +80,7 @@ struct _LWin
   gboolean has_float_rect;
 
   gboolean rule_floating_set;
+  char *stack_id;           /* from a "stack" rule, or NULL */
   gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
   gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
   gboolean placed;     /* has been laid out once; later changes may animate */
@@ -135,6 +137,7 @@ struct _MetaLayoutManager
   int step;                  /* px for floating nudge / resize */
   int new_split;             /* -1 auto, else LayoutOrientation */
   int tab_height;            /* stack tab bar height in px, 0: no tab bars */
+  gboolean stack_new_windows; /* new windows join the focused window's stack */
   GPtrArray *tabbars;        /* ClutterActor*, "monitor" data = LMonitor index */
 
   GPtrArray *rules;          /* LRule* */
@@ -162,6 +165,7 @@ static void
 lrule_free (LRule *r)
 {
   g_free (r->app_id);
+  g_free (r->stack);
   g_clear_pointer (&r->title, g_regex_unref);
   g_free (r);
 }
@@ -241,9 +245,19 @@ parse_rules (JsonParser *parser,
       if (json_object_has_member (o, "workspace"))
         r->workspace = (int) json_object_get_int_member_with_default (o, "workspace", 0) - 1;
 
-      if (r->floating < 0 && r->workspace < 0)
+      if (json_object_has_member (o, "stack"))
         {
-          g_warning ("rules[%u]: needs 'floating' and/or 'workspace'", i);
+          const char *id = json_object_get_string_member_with_default (o, "stack", NULL);
+
+          if (id && *id)
+            r->stack = g_strdup (id);
+          else
+            g_warning ("rules[%u]: 'stack' must be a non-empty string", i);
+        }
+
+      if (r->floating < 0 && r->workspace < 0 && !r->stack)
+        {
+          g_warning ("rules[%u]: needs 'floating', 'workspace' and/or 'stack'", i);
           lrule_free (r);
           continue;
         }
@@ -512,6 +526,31 @@ lwin_tree_add (MetaLayoutManager *self,
           break;
         }
     }
+
+  /* A "stack" rule joins the stack of an earlier window with the same id;
+   * stack_new_windows joins the stack of the window it would split. Both
+   * need no room. */
+  {
+    LWin *target = NULL;
+
+    if (lw->stack_id)
+      for (l = ws->windows; l; l = l->next)
+        {
+          LWin *o = l->data;
+
+          if (o != lw && o->stack_id && g_str_equal (o->stack_id, lw->stack_id) &&
+              layout_tree_contains (ws->tree, o))
+            {
+              target = o;
+              break;
+            }
+        }
+    if (!target && self->stack_new_windows)
+      target = near;
+
+    if (target && layout_tree_insert_tab (ws->tree, lw, target))
+      return;
+  }
 
   ws_prepare_tree (self, lw->monitor, ws);
   orientation = self->new_split >= 0 ? (LayoutOrientation) self->new_split
@@ -1237,6 +1276,7 @@ lwin_free (LWin *lw)
     g_signal_handler_disconnect (lw->window, lw->max_v_id);
   if (lw->full_id)
     g_signal_handler_disconnect (lw->window, lw->full_id);
+  g_free (lw->stack_id);
   g_free (lw);
 }
 
@@ -1306,6 +1346,8 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
           }
         if (r->workspace >= 0 && rule_ws < 0)
           rule_ws = r->workspace;
+        if (r->stack && !lw->stack_id)
+          lw->stack_id = g_strdup (r->stack);
       }
 
     if (rule_ws >= (int) get_monitor (self, monitor)->workspaces->len)
@@ -3014,6 +3056,7 @@ parse_options (MetaLayoutManager *self,
   self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
   self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
+  self->stack_new_windows = json_object_get_boolean_member_with_default (cfg, "stack_new_windows", FALSE);
   {
     const char *header = json_object_get_string_member_with_default (cfg, "stack_header", "horizontal");
 
@@ -3109,6 +3152,7 @@ layout_reload_config (MetaLayoutManager *self)
   self->min_ratio = scratch.min_ratio;
   self->new_split = scratch.new_split;
   self->tab_height = scratch.tab_height;
+  self->stack_new_windows = scratch.stack_new_windows;
   self->ws_axis = scratch.ws_axis;
   self->spill_skip_empty = scratch.spill_skip_empty;
 
