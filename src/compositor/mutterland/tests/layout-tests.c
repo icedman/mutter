@@ -665,6 +665,300 @@ test_spring (void)
   g_assert_cmpfloat (fabs (layout_spring_peak (0.5) - 1.163), <, 0.01);
 }
 
+static LayoutTree *
+three (void)
+{
+  LayoutTree *t = new_tree (900, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  return t;
+}
+
+static void
+test_stack_basic (void)
+{
+  LayoutTree *t = three ();
+  GArray *out = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+  GList *l;
+
+  /* Stack 3 onto 2: becomes the active tab, 2 keeps its tile. */
+  g_assert_true (layout_tree_stack (t, W (3), W (2)));
+  assert_dump (t, "(H 1 (S 2 [3]))");
+  g_assert_false (layout_tree_stack (t, W (3), W (2))); /* same tile */
+  g_assert_cmpuint (layout_tree_get_n_windows (t), ==, 3);
+  assert_rect (t, 2, 600, 0, 300, 600);
+  assert_rect (t, 3, 600, 0, 300, 600); /* shares the tile */
+
+  g_assert_true (layout_tree_is_hidden (t, W (2)));
+  g_assert_false (layout_tree_is_hidden (t, W (3)));
+  g_assert_false (layout_tree_is_stacked (t, W (1)));
+
+  /* arrange reports every member, inactive ones flagged. */
+  layout_tree_arrange (t, out);
+  g_assert_cmpuint (out->len, ==, 3);
+  g_assert_false (g_array_index (out, LayoutLeafRect, 0).hidden);
+  g_assert_true (g_array_index (out, LayoutLeafRect, 1).hidden);   /* 2 */
+  g_assert_false (g_array_index (out, LayoutLeafRect, 2).hidden);  /* 3 */
+  g_array_free (out, TRUE);
+
+  /* Activate / cycle. */
+  g_assert_true (layout_tree_stack_activate (t, W (2)));
+  assert_dump (t, "(H 1 (S [2] 3))");
+  g_assert_false (layout_tree_stack_activate (t, W (2)));
+  g_assert_true (layout_tree_stack_cycle (t, W (2), 1) == W (3));
+  g_assert_true (layout_tree_stack_cycle (t, W (3), 1) == W (2)); /* wraps */
+  g_assert_true (layout_tree_stack_cycle (t, W (2), -1) == W (3));
+  g_assert_null (layout_tree_stack_cycle (t, W (1), 1));
+
+  l = layout_tree_get_stack (t, W (3));
+  g_assert_cmpuint (g_list_length (l), ==, 2);
+  g_list_free (l);
+
+  /* Reorder. */
+  g_assert_true (layout_tree_move_tab (t, W (3), -1));
+  assert_dump (t, "(H 1 (S [3] 2))");
+  g_assert_false (layout_tree_move_tab (t, W (3), -1));
+
+  layout_tree_free (t);
+}
+
+static void
+test_stack_remove (void)
+{
+  LayoutTree *t = three ();
+
+  layout_tree_stack (t, W (3), W (2));
+  layout_tree_stack (t, W (1), W (2));
+  assert_dump (t, "(S 2 3 [1])");
+
+  /* Removing the active tab activates the previous one. */
+  layout_tree_remove (t, W (1));
+  assert_dump (t, "(S 2 [3])");
+
+  /* Down to one member: plain leaf again. */
+  layout_tree_remove (t, W (2));
+  assert_dump (t, "3");
+  g_assert_false (layout_tree_is_stacked (t, W (3)));
+
+  /* First active removed: next one takes over. */
+  layout_tree_free (t);
+  t = three ();
+  layout_tree_toggle_stack (t, W (1));
+  assert_dump (t, "(S [1] 2 3)");
+  layout_tree_stack_activate (t, W (1));
+  layout_tree_remove (t, W (1));
+  assert_dump (t, "(S [2] 3)");
+  layout_tree_free (t);
+}
+
+static void
+test_stack_toggle (void)
+{
+  LayoutTree *t = three ();
+
+  /* Fold the parent split into one stack. */
+  g_assert_true (layout_tree_toggle_stack (t, W (2)));
+  assert_dump (t, "(S 1 [2] 3)");
+  assert_rect (t, 1, 0, 0, 900, 600);
+  assert_rect (t, 3, 0, 0, 900, 600);
+
+  /* Dissolve along the long side. */
+  g_assert_true (layout_tree_toggle_stack (t, W (2)));
+  assert_dump (t, "(H 1 2 3)");
+
+  /* A lone window has nothing to fold. */
+  layout_tree_remove (t, W (2));
+  layout_tree_remove (t, W (3));
+  g_assert_false (layout_tree_toggle_stack (t, W (1)));
+  layout_tree_free (t);
+}
+
+static void
+test_stack_neighbors (void)
+{
+  LayoutTree *t = three ();
+
+  layout_tree_stack (t, W (3), W (2));
+  assert_dump (t, "(H 1 (S 2 [3]))");
+
+  /* The stack is one tile and resolves to its active tab. */
+  g_assert_true (layout_tree_neighbor (t, W (1), LAYOUT_DIR_RIGHT) == W (3));
+  g_assert_true (layout_tree_neighbor (t, W (2), LAYOUT_DIR_LEFT) == W (1));
+  g_assert_null (layout_tree_neighbor (t, W (3), LAYOUT_DIR_RIGHT));
+  g_assert_true (layout_tree_entry_leaf (t, LAYOUT_DIR_LEFT, 100) == W (3));
+
+  /* Resize acts on the tile. */
+  g_assert_true (layout_tree_resize (t, W (3), LAYOUT_DIR_LEFT, 90));
+  assert_rect (t, 2, 510, 0, 390, 600);
+  layout_tree_free (t);
+}
+
+static void
+test_stack_move (void)
+{
+  LayoutTree *t = three ();
+
+  /* A plain window moving onto a stack joins it. */
+  layout_tree_stack (t, W (3), W (2));
+  g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_RIGHT));
+  assert_dump (t, "(S 2 3 [1])");
+  layout_tree_free (t);
+
+  /* A tab moving out becomes its own tile next to the stack. */
+  t = three ();
+  layout_tree_stack (t, W (1), W (2));
+  assert_dump (t, "(H (S 2 [1]) 3)");
+  g_assert_true (layout_tree_move (t, W (1), LAYOUT_DIR_RIGHT)); /* neighbour 3 is plain */
+  assert_dump (t, "(H 2 1 3)");
+  layout_tree_free (t);
+
+  /* Between two stacks: change stacks. */
+  t = new_tree (900, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (4), W (3), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_stack (t, W (2), W (1));
+  layout_tree_stack (t, W (4), W (3));
+  assert_dump (t, "(H (S 1 [2]) (S 3 [4]))");
+  g_assert_true (layout_tree_move (t, W (2), LAYOUT_DIR_RIGHT));
+  assert_dump (t, "(H 1 (S 3 4 [2]))");
+  g_assert_false (layout_tree_move (t, W (2), LAYOUT_DIR_RIGHT));
+  layout_tree_free (t);
+}
+
+static void
+test_stack_unstack_swap (void)
+{
+  LayoutTree *t = three ();
+
+  layout_tree_stack (t, W (3), W (2));
+  g_assert_true (layout_tree_unstack (t, W (3), LAYOUT_ORIENT_HORIZONTAL));
+  assert_dump (t, "(H 1 2 3)");
+  g_assert_false (layout_tree_unstack (t, W (3), LAYOUT_ORIENT_HORIZONTAL));
+
+  /* Swap within and across stacks keeps both stacks intact. */
+  layout_tree_stack (t, W (3), W (2));
+  layout_tree_stack (t, W (1), W (2));
+  assert_dump (t, "(S 2 3 [1])");
+  g_assert_true (layout_tree_swap (t, W (2), W (1)));
+  assert_dump (t, "(S [1] 3 2)");
+  layout_tree_free (t);
+
+  t = new_tree (900, 600, 0, 0);
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (3), W (2), LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_stack (t, W (3), W (2));
+  g_assert_true (layout_tree_swap (t, W (1), W (3)));
+  assert_dump (t, "(H 3 (S 2 [1]))");
+  layout_tree_free (t);
+}
+
+/* Randomized: tiles never overlap, every window is in exactly one tile, a
+ * stack always has >= 2 members and exactly one active tab. */
+static void
+test_stack_random (void)
+{
+  LayoutRect area = { 0, 0, 1920, 1080 };
+  LayoutTree *t = layout_tree_new ();
+  GList *present = NULL;
+  int next = 1, step;
+
+  layout_tree_set_geometry (t, &area, 0, 0);
+  layout_tree_set_min_size (t, 40);
+
+  for (step = 0; step < 4000; step++)
+    {
+      guint n = g_list_length (present);
+      int op = g_test_rand_int_range (0, 12);
+      gpointer w = n ? g_list_nth_data (present, g_test_rand_int_range (0, n)) : NULL;
+      gpointer o = n ? g_list_nth_data (present, g_test_rand_int_range (0, n)) : NULL;
+
+      if (op < 3 || n == 0)
+        {
+          if (n < 12 && layout_tree_insert (t, W (next), w,
+                                            g_test_rand_int_range (0, 2)))
+            present = g_list_append (present, W (next++));
+        }
+      else if (op < 5)
+        {
+          layout_tree_remove (t, w);
+          present = g_list_remove (present, w);
+        }
+      else if (op == 5)
+        layout_tree_stack (t, w, o);
+      else if (op == 6)
+        layout_tree_unstack (t, w, g_test_rand_int_range (0, 2));
+      else if (op == 7)
+        layout_tree_toggle_stack (t, w);
+      else if (op == 8)
+        layout_tree_stack_cycle (t, w, g_test_rand_int_range (-1, 2));
+      else if (op == 9)
+        layout_tree_move (t, w, g_test_rand_int_range (0, 4));
+      else if (op == 10)
+        layout_tree_swap (t, w, o);
+      else
+        layout_tree_move_tab (t, w, g_test_rand_int_range (-1, 2));
+
+      {
+        GArray *out = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
+        guint i, j, visible = 0;
+
+        layout_tree_arrange (t, out);
+        g_assert_cmpuint (out->len, ==, g_list_length (present));
+        g_assert_cmpuint (layout_tree_get_n_windows (t), ==, g_list_length (present));
+
+        for (i = 0; i < out->len; i++)
+          {
+            LayoutLeafRect *a = &g_array_index (out, LayoutLeafRect, i);
+            GList *st = layout_tree_get_stack (t, a->window);
+
+            g_assert_true (layout_tree_contains (t, a->window));
+            g_assert_cmpint (a->hidden, ==, layout_tree_is_hidden (t, a->window));
+            g_assert_true (st == NULL || g_list_length (st) >= 2);
+            g_list_free (st);
+            if (a->hidden)
+              continue;
+            visible++;
+
+            for (j = i + 1; j < out->len; j++)
+              {
+                LayoutLeafRect *b = &g_array_index (out, LayoutLeafRect, j);
+
+                if (b->hidden)
+                  continue;
+                g_assert_false (a->rect.x < b->rect.x + b->rect.width &&
+                                b->rect.x < a->rect.x + a->rect.width &&
+                                a->rect.y < b->rect.y + b->rect.height &&
+                                b->rect.y < a->rect.y + a->rect.height);
+              }
+          }
+
+        /* Exactly one active tab per tile: the shown tiles tile the area. */
+        {
+          long total = 0;
+
+          for (i = 0; i < out->len; i++)
+            {
+              LayoutLeafRect *a = &g_array_index (out, LayoutLeafRect, i);
+
+              if (!a->hidden)
+                total += (long) a->rect.width * a->rect.height;
+            }
+          if (visible)
+            g_assert_cmpint (total, ==, (long) area.width * area.height);
+        }
+        g_array_free (out, TRUE);
+      }
+    }
+
+  g_list_free (present);
+  layout_tree_free (t);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -684,6 +978,13 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/tree/min-size", test_min_size);
   g_test_add_func ("/layout/spring", test_spring);
   g_test_add_func ("/layout/tree/random-invariants", test_random_invariants);
+  g_test_add_func ("/layout/stack/basic", test_stack_basic);
+  g_test_add_func ("/layout/stack/remove", test_stack_remove);
+  g_test_add_func ("/layout/stack/toggle", test_stack_toggle);
+  g_test_add_func ("/layout/stack/neighbors", test_stack_neighbors);
+  g_test_add_func ("/layout/stack/move", test_stack_move);
+  g_test_add_func ("/layout/stack/unstack-swap", test_stack_unstack_swap);
+  g_test_add_func ("/layout/stack/random", test_stack_random);
   g_test_add_func ("/layout/focus/floating", test_floating_focus);
   g_test_add_func ("/layout/focus/spill", test_spill);
 

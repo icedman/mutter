@@ -26,7 +26,9 @@ struct _Node
   GPtrArray *children;
 
   /* leaf */
-  gpointer window;
+  gpointer window;    /* the window; for a stack, the active tab */
+  GPtrArray *tabs;    /* NULL for a plain leaf; for a stack all members in tab
+                       * order (>= 2, includes the active one) */
 };
 
 struct _LayoutTree
@@ -77,6 +79,8 @@ node_free (Node *n)
         node_free (g_ptr_array_index (n->children, i));
       g_ptr_array_free (n->children, TRUE);
     }
+  if (n->tabs)
+    g_ptr_array_free (n->tabs, TRUE);
   g_free (n);
 }
 
@@ -240,9 +244,22 @@ arrange_node (LayoutTree *tree,
     {
       if (out)
         {
-          LayoutLeafRect leaf = { node->window, rect };
+          if (node->tabs)
+            {
+              for (i = 0; i < node->tabs->len; i++)
+                {
+                  gpointer w = g_ptr_array_index (node->tabs, i);
+                  LayoutLeafRect leaf = { w, rect, w != node->window };
 
-          g_array_append_val (out, leaf);
+                  g_array_append_val (out, leaf);
+                }
+            }
+          else
+            {
+              LayoutLeafRect leaf = { node->window, rect, FALSE };
+
+              g_array_append_val (out, leaf);
+            }
         }
       return;
     }
@@ -433,6 +450,25 @@ layout_tree_remove (LayoutTree *tree,
 
   g_hash_table_remove (tree->leaves, window);
   tree->dirty = TRUE;
+
+  if (leaf->tabs)
+    {
+      /* Leaving a stack: the tile stays, the previous tab takes over. */
+      guint idx = 0;
+
+      g_ptr_array_find (leaf->tabs, window, &idx);
+      g_ptr_array_remove_index (leaf->tabs, idx);
+      if (leaf->window == window)
+        leaf->window = g_ptr_array_index (leaf->tabs, idx > 0 ? idx - 1 : 0);
+      if (leaf->tabs->len == 1)
+        {
+          leaf->window = g_ptr_array_index (leaf->tabs, 0);
+          g_ptr_array_free (leaf->tabs, TRUE);
+          leaf->tabs = NULL;
+        }
+      return TRUE;
+    }
+
   parent = leaf->parent;
 
   if (!parent)
@@ -472,7 +508,15 @@ collect_windows (Node  *n,
 
   if (!n->is_split)
     {
-      *list = g_list_prepend (*list, n->window);
+      if (n->tabs)
+        {
+          for (i = 0; i < n->tabs->len; i++)
+            *list = g_list_prepend (*list, g_ptr_array_index (n->tabs, i));
+        }
+      else
+        {
+          *list = g_list_prepend (*list, n->window);
+        }
       return;
     }
 
@@ -500,7 +544,25 @@ dump_node (Node        *n,
 
   if (!n->is_split)
     {
-      if (name)
+      if (n->tabs)
+        {
+          g_string_append (s, "(S");
+          for (i = 0; i < n->tabs->len; i++)
+            {
+              gpointer w = g_ptr_array_index (n->tabs, i);
+              gboolean active = w == n->window;
+
+              g_string_append (s, active ? " [" : " ");
+              if (name)
+                g_string_append (s, name (w));
+              else
+                g_string_append_printf (s, "%p", w);
+              if (active)
+                g_string_append_c (s, ']');
+            }
+          g_string_append_c (s, ')');
+        }
+      else if (name)
         g_string_append (s, name (n->window));
       else
         g_string_append_printf (s, "%p", n->window);
@@ -530,6 +592,23 @@ layout_tree_dump (LayoutTree *tree,
 
 /* --- modifications ----------------------------------------------------- */
 
+/* Puts @repl where @old is in the leaf (active marker and tab slot). */
+static void
+node_replace_window (Node     *n,
+                     gpointer  old,
+                     gpointer  repl)
+{
+  if (n->tabs)
+    {
+      guint idx = 0;
+
+      if (g_ptr_array_find (n->tabs, old, &idx))
+        g_ptr_array_index (n->tabs, idx) = repl;
+    }
+  if (n->window == old)
+    n->window = repl;
+}
+
 gboolean
 layout_tree_swap (LayoutTree *tree,
                   gpointer    a,
@@ -542,10 +621,22 @@ layout_tree_swap (LayoutTree *tree,
     return FALSE;
 
   if (na == nb)
-    return TRUE;
+    {
+      if (na->tabs)
+        {
+          guint ia = 0, ib = 0;
 
-  na->window = b;
-  nb->window = a;
+          g_ptr_array_find (na->tabs, a, &ia);
+          g_ptr_array_find (na->tabs, b, &ib);
+          g_ptr_array_index (na->tabs, ia) = b;
+          g_ptr_array_index (na->tabs, ib) = a;
+          tree->dirty = TRUE;
+        }
+      return TRUE;
+    }
+
+  node_replace_window (na, a, b);
+  node_replace_window (nb, b, a);
   g_hash_table_insert (tree->leaves, a, nb);
   g_hash_table_insert (tree->leaves, b, na);
   tree->dirty = TRUE;
@@ -826,6 +917,10 @@ layout_tree_rotate (LayoutTree *tree,
   return TRUE;
 }
 
+static void attach_tab (LayoutTree *tree, Node *stack, gpointer window);
+static gboolean move_tab_out (LayoutTree *tree, Node *leaf, gpointer window,
+                              LayoutDirection dir, Node *s);
+
 gboolean
 layout_tree_move (LayoutTree      *tree,
                   gpointer         window,
@@ -861,6 +956,17 @@ layout_tree_move (LayoutTree      *tree,
 
   if (!a)
     return FALSE;
+
+  if (leaf->tabs)
+    return move_tab_out (tree, leaf, window, dir, s);
+
+  if (!s->is_split && s->tabs)
+    {
+      /* Onto a stack: become one of its tabs. s outlives the removal. */
+      layout_tree_remove (tree, window);
+      attach_tab (tree, s, window);
+      return TRUE;
+    }
 
   if (!s->is_split && c == leaf && a->children->len > 2)
     {
@@ -954,4 +1060,284 @@ layout_tree_move (LayoutTree      *tree,
 
   normalize_tree (tree);
   return TRUE;
+}
+
+/* --- stacks ------------------------------------------------------------ */
+
+/* Adds @window (already out of the tree) as the active tab after the active
+ * one, turning a plain leaf into a stack. */
+static void
+attach_tab (LayoutTree *tree,
+            Node       *stack,
+            gpointer    window)
+{
+  guint idx = 0;
+
+  if (!stack->tabs)
+    {
+      stack->tabs = g_ptr_array_new ();
+      g_ptr_array_add (stack->tabs, stack->window);
+    }
+
+  g_ptr_array_find (stack->tabs, stack->window, &idx);
+  g_ptr_array_insert (stack->tabs, idx + 1, window);
+  stack->window = window;
+  g_hash_table_insert (tree->leaves, window, stack);
+  tree->dirty = TRUE;
+}
+
+/* Room for one more tile next to @node along @orientation? */
+static gboolean
+has_room (LayoutTree        *tree,
+          Node              *node,
+          LayoutOrientation  orientation)
+{
+  int extent;
+
+  ensure_arranged (tree);
+  extent = orientation == LAYOUT_ORIENT_HORIZONTAL ? node->rect.width : node->rect.height;
+  return extent >= 2 * tree->min_size + tree->gap;
+}
+
+/* Takes @window out of its stack tile and makes it a new tile next to it
+ * (after it, or before when @before). */
+static gboolean
+tab_to_tile (LayoutTree        *tree,
+             Node              *stack,
+             gpointer           window,
+             LayoutOrientation  orientation,
+             gboolean           before)
+{
+  gpointer anchor;
+  Node *nl, *p;
+  int i, j;
+
+  if (!has_room (tree, stack, orientation))
+    return FALSE;
+
+  layout_tree_remove (tree, window);
+  anchor = stack->window;
+  if (!layout_tree_insert (tree, window, anchor, orientation))
+    {
+      attach_tab (tree, stack, window);
+      return FALSE;
+    }
+
+  if (before)
+    {
+      nl = g_hash_table_lookup (tree->leaves, window);
+      p = nl->parent;
+      i = child_index (p, nl);
+      j = child_index (p, stack);
+      g_ptr_array_index (p->children, i) = stack;
+      g_ptr_array_index (p->children, j) = nl;
+    }
+
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+static gboolean
+move_tab_out (LayoutTree      *tree,
+              Node            *leaf,
+              gpointer         window,
+              LayoutDirection  dir,
+              Node            *s)
+{
+  LayoutOrientation axis = dir_is_horizontal (dir) ?
+                           LAYOUT_ORIENT_HORIZONTAL : LAYOUT_ORIENT_VERTICAL;
+
+  if (!s->is_split && s->tabs)
+    {
+      /* Neighbouring stack: change stacks. */
+      layout_tree_remove (tree, window);
+      attach_tab (tree, s, window);
+      return TRUE;
+    }
+
+  return tab_to_tile (tree, leaf, window, axis, !dir_is_positive (dir));
+}
+
+gboolean
+layout_tree_stack (LayoutTree *tree,
+                   gpointer    window,
+                   gpointer    target)
+{
+  Node *nw = g_hash_table_lookup (tree->leaves, window);
+  Node *nt = g_hash_table_lookup (tree->leaves, target);
+
+  if (!nw || !nt || nw == nt)
+    return FALSE;
+
+  layout_tree_remove (tree, window);
+  attach_tab (tree, nt, window);
+  return TRUE;
+}
+
+gboolean
+layout_tree_unstack (LayoutTree        *tree,
+                     gpointer           window,
+                     LayoutOrientation  orientation)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+
+  if (!n || !n->tabs)
+    return FALSE;
+
+  return tab_to_tile (tree, n, window, orientation, FALSE);
+}
+
+gboolean
+layout_tree_toggle_stack (LayoutTree *tree,
+                          gpointer    window)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+
+  if (!n)
+    return FALSE;
+
+  if (n->tabs)
+    {
+      /* Dissolve into a split along the stack's long side. */
+      LayoutOrientation o;
+      Node *split;
+      guint i;
+
+      ensure_arranged (tree);
+      o = n->rect.width >= n->rect.height ? LAYOUT_ORIENT_HORIZONTAL
+                                          : LAYOUT_ORIENT_VERTICAL;
+      if ((o == LAYOUT_ORIENT_HORIZONTAL ? n->rect.width : n->rect.height) <
+          (int) n->tabs->len * tree->min_size + (int) (n->tabs->len - 1) * tree->gap)
+        return FALSE;
+
+      split = node_new_split (o);
+      for (i = 0; i < n->tabs->len; i++)
+        {
+          gpointer w = g_ptr_array_index (n->tabs, i);
+          Node *l = node_new_leaf (w);
+
+          l->weight = 1.0 / n->tabs->len;
+          l->parent = split;
+          g_ptr_array_add (split->children, l);
+          g_hash_table_insert (tree->leaves, w, l);
+        }
+      replace_node (tree, n, split);
+      node_free (n);
+      normalize_tree (tree);
+      return TRUE;
+    }
+  else
+    {
+      /* Fold the parent split's windows into one stack tile. */
+      Node *p = n->parent, *stack;
+      GList *members, *l;
+
+      if (!p)
+        return FALSE;
+
+      members = NULL;
+      collect_windows (p, &members);
+      members = g_list_reverse (members);
+
+      stack = node_new_leaf (window);
+      stack->tabs = g_ptr_array_new ();
+      for (l = members; l; l = l->next)
+        {
+          g_ptr_array_add (stack->tabs, l->data);
+          g_hash_table_insert (tree->leaves, l->data, stack);
+        }
+      g_list_free (members);
+
+      replace_node (tree, p, stack);
+      node_free (p);
+      normalize_tree (tree);
+      return TRUE;
+    }
+}
+
+gboolean
+layout_tree_stack_activate (LayoutTree *tree,
+                            gpointer    window)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+
+  if (!n || !n->tabs || n->window == window)
+    return FALSE;
+
+  n->window = window;
+  return TRUE;
+}
+
+gpointer
+layout_tree_stack_cycle (LayoutTree *tree,
+                         gpointer    window,
+                         int         step)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+  guint idx = 0, len;
+
+  if (!n || !n->tabs)
+    return NULL;
+
+  len = n->tabs->len;
+  g_ptr_array_find (n->tabs, n->window, &idx);
+  idx = (guint) ((((int) idx + step) % (int) len + (int) len) % (int) len);
+  n->window = g_ptr_array_index (n->tabs, idx);
+  return n->window;
+}
+
+gboolean
+layout_tree_move_tab (LayoutTree *tree,
+                      gpointer    window,
+                      int         step)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+  guint idx = 0;
+  int to;
+
+  if (!n || !n->tabs)
+    return FALSE;
+
+  g_ptr_array_find (n->tabs, window, &idx);
+  to = (int) idx + step;
+  if (to < 0 || to >= (int) n->tabs->len || step == 0)
+    return FALSE;
+
+  g_ptr_array_index (n->tabs, idx) = g_ptr_array_index (n->tabs, to);
+  g_ptr_array_index (n->tabs, to) = window;
+  return TRUE;
+}
+
+gboolean
+layout_tree_is_stacked (LayoutTree *tree,
+                        gpointer    window)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+
+  return n && n->tabs;
+}
+
+gboolean
+layout_tree_is_hidden (LayoutTree *tree,
+                       gpointer    window)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+
+  return n && n->tabs && n->window != window;
+}
+
+GList *
+layout_tree_get_stack (LayoutTree *tree,
+                       gpointer    window)
+{
+  Node *n = g_hash_table_lookup (tree->leaves, window);
+  GList *list = NULL;
+  guint i;
+
+  if (!n || !n->tabs)
+    return NULL;
+
+  for (i = n->tabs->len; i > 0; i--)
+    list = g_list_prepend (list, g_ptr_array_index (n->tabs, i - 1));
+  return list;
 }

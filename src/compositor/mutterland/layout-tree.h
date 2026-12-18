@@ -48,6 +48,7 @@ typedef struct
 {
   gpointer   window;
   LayoutRect rect;
+  gboolean   hidden; /* inactive tab of a stack: shares the stack's rect */
 } LayoutLeafRect;
 
 LayoutTree *layout_tree_new  (void);
@@ -138,7 +139,43 @@ gboolean layout_tree_move (LayoutTree      *tree,
                            gpointer         window,
                            LayoutDirection  dir);
 
-/* Debug/test helper: s-expression of the tree, e.g. "(H a (V b c))". @name
+/* --- Stacks (tabbed tiles) --------------------------------------------- *
+ *
+ * A stack is a leaf tile holding several windows; one is the active tab and
+ * the others are hidden behind it. Splits, resize, neighbour search and
+ * rotate treat the stack as one tile (agents/STACKS.md). A stack always has
+ * >= 2 members: removing one down to a single window gives a plain leaf. */
+
+/* Moves @window into @target's tile as a new active tab. FALSE if either is
+ * unknown or they already share a tile. */
+gboolean layout_tree_stack          (LayoutTree *tree, gpointer window, gpointer target);
+
+/* Takes @window out of its stack into a tile next to it (after it). FALSE
+ * if it is not in a stack or there is no room. */
+gboolean layout_tree_unstack        (LayoutTree *tree, gpointer window,
+                                     LayoutOrientation orientation);
+
+/* In a stack: dissolve it into a split (along its long side). Otherwise fold
+ * the windows of the parent split into one stack with @window active. */
+gboolean layout_tree_toggle_stack   (LayoutTree *tree, gpointer window);
+
+/* Makes @window the active tab; TRUE if that changed anything. */
+gboolean layout_tree_stack_activate (LayoutTree *tree, gpointer window);
+
+/* Activates the next (step 1) / previous (-1) tab, wrapping; returns the new
+ * active window, NULL if @window is not stacked. */
+gpointer layout_tree_stack_cycle    (LayoutTree *tree, gpointer window, int step);
+
+/* Moves @window's tab one place; FALSE at the end. */
+gboolean layout_tree_move_tab       (LayoutTree *tree, gpointer window, int step);
+
+gboolean layout_tree_is_stacked     (LayoutTree *tree, gpointer window);
+/* Inactive member of a stack. */
+gboolean layout_tree_is_hidden      (LayoutTree *tree, gpointer window);
+/* Members of @window's stack in tab order (NULL if not stacked); free the list. */
+GList   *layout_tree_get_stack      (LayoutTree *tree, gpointer window);
+
+/* Debug/test helper: s-expression of the tree, e.g. "(H a (V b c))"; a stack is "(S a [b] c)" with the active tab bracketed. @name
  * maps a window to a label; NULL => "%p". Caller frees. */
 char *layout_tree_dump (LayoutTree *tree,
                         const char *(*name) (gpointer window));
