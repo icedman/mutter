@@ -56,6 +56,42 @@ typedef struct
                      * applied to windows while mode is TILING */
 } LWorkspace;
 
+/* TRUE when the workspace's tree decides window geometry (tiling and
+ * scrolling); FALSE for floating. */
+#define ws_uses_tree(ws) ((ws)->mode != META_LAYOUT_MODE_FLOATING)
+
+const char *
+meta_layout_mode_name (MetaLayoutMode mode)
+{
+  switch (mode)
+    {
+    case META_LAYOUT_MODE_TILING:
+      return "tiling";
+    case META_LAYOUT_MODE_SCROLLING:
+      return "scrolling";
+    case META_LAYOUT_MODE_FLOATING:
+    default:
+      return "floating";
+    }
+}
+
+gboolean
+meta_layout_mode_from_name (const char     *name,
+                            MetaLayoutMode *out)
+{
+  if (!name)
+    return FALSE;
+  if (g_str_equal (name, "floating"))
+    *out = META_LAYOUT_MODE_FLOATING;
+  else if (g_str_equal (name, "tiling"))
+    *out = META_LAYOUT_MODE_TILING;
+  else if (g_str_equal (name, "scrolling"))
+    *out = META_LAYOUT_MODE_SCROLLING;
+  else
+    return FALSE;
+  return TRUE;
+}
+
 typedef struct
 {
   GPtrArray *workspaces; /* LWorkspace* */
@@ -478,7 +514,7 @@ lwin_tiled (MetaLayoutManager *self,
     return FALSE;
 
   ws = g_ptr_array_index (mon->workspaces, lw->workspace);
-  return ws->mode == META_LAYOUT_MODE_TILING &&
+  return ws_uses_tree (ws) &&
          layout_tree_contains (ws->tree, lw);
 }
 
@@ -692,7 +728,7 @@ arrange_workspace (MetaLayoutManager *self,
   tabbars_clear (self, monitor);
 
   ws = g_ptr_array_index (mon->workspaces, index);
-  if (ws->mode != META_LAYOUT_MODE_TILING)
+  if (!ws_uses_tree (ws))
     {
       ws_sync_stacks (ws, FALSE, FALSE);
       return;
@@ -815,7 +851,7 @@ workspace_misplaced (MetaLayoutManager *self,
     return FALSE;
 
   ws = g_ptr_array_index (mon->workspaces, mon->active);
-  if (ws->mode != META_LAYOUT_MODE_TILING)
+  if (!ws_uses_tree (ws))
     return FALSE;
 
   ws_prepare_tree (self, monitor, ws);
@@ -993,7 +1029,7 @@ ws_sync_stacks (LWorkspace *ws,
   for (l = ws->windows; l; l = l->next)
     {
       LWin *lw = l->data;
-      gboolean want = ws->mode == META_LAYOUT_MODE_TILING &&
+      gboolean want = ws_uses_tree (ws) &&
                       layout_tree_is_hidden (ws->tree, lw);
 
       if (want && !lw->hidden_by_stack && !show_only)
@@ -1158,7 +1194,7 @@ lwin_assign (MetaLayoutManager *self,
 
   lwin_tree_add (self, lw);
 
-  if (ws->mode == META_LAYOUT_MODE_TILING)
+  if (ws_uses_tree (ws))
     arrange_workspace (self, monitor, workspace);
   else if (lw->was_tiled)
     restore_float_rect (lw);
@@ -2013,7 +2049,7 @@ meta_layout_manager_set_mode (MetaLayoutManager *self,
   ws->mode = mode;
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
 
-  if (mode == META_LAYOUT_MODE_TILING)
+  if (mode != META_LAYOUT_MODE_FLOATING)
     {
       /* Windows opened or un-floated meanwhile are already in the tree. */
       arrange_workspace (self, monitor, mon->active);
@@ -2046,7 +2082,7 @@ meta_layout_manager_toggle_mode (MetaLayoutManager *self)
 
   ws = g_ptr_array_index (mon->workspaces, mon->active);
   return meta_layout_manager_set_mode (self,
-                                       ws->mode == META_LAYOUT_MODE_TILING ?
+                                       ws_uses_tree (ws) ?
                                        META_LAYOUT_MODE_FLOATING :
                                        META_LAYOUT_MODE_TILING);
 }
@@ -2205,7 +2241,7 @@ workspace_entry (MetaLayoutManager *self,
 {
   LWin *lw = NULL;
 
-  if (ws->mode == META_LAYOUT_MODE_TILING &&
+  if (ws_uses_tree (ws) &&
       layout_tree_get_n_windows (ws->tree) > 0)
     {
       ws_prepare_tree (self, monitor, ws);
@@ -2256,7 +2292,7 @@ meta_layout_manager_focus_direction (MetaLayoutManager *self,
   /* 1. Within the workspace. */
   if (!lw)
     target = NULL;
-  else if (ws->mode == META_LAYOUT_MODE_TILING && layout_tree_contains (ws->tree, lw))
+  else if (ws_uses_tree (ws) && layout_tree_contains (ws->tree, lw))
     {
       ws_prepare_tree (self, lw->monitor, ws);
 
@@ -2967,7 +3003,7 @@ meta_layout_manager_dump (MetaLayoutManager *self)
 
             g_message ("LAYOUT mon%u ws%d%s [%s] tree=%s:%s", m, w + 1,
                        (int) mon->active == w ? "*" : "",
-                       ws->mode == META_LAYOUT_MODE_TILING ? "tiling" : "floating",
+                       meta_layout_mode_name (ws->mode),
                        tree, s->str);
           }
           g_string_free (s, TRUE);
@@ -3205,9 +3241,9 @@ meta_layout_manager_new (MetaPlugin *plugin)
 
   self->n_workspaces = CLAMP ((int) json_object_get_int_member_with_default (cfg, "workspaces", 4),
                               1, 32);
-  self->default_mode =
-    g_str_equal (json_object_get_string_member_with_default (cfg, "default", "floating"),
-                 "tiling") ? META_LAYOUT_MODE_TILING : META_LAYOUT_MODE_FLOATING;
+  self->default_mode = META_LAYOUT_MODE_FLOATING; /* anything unknown */
+  meta_layout_mode_from_name (json_object_get_string_member_with_default (cfg, "default", "floating"),
+                              &self->default_mode);
 
   parse_options (self, cfg);
 

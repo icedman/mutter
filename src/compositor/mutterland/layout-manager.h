@@ -32,7 +32,13 @@ typedef enum
 {
   META_LAYOUT_MODE_FLOATING,
   META_LAYOUT_MODE_TILING,
+  META_LAYOUT_MODE_SCROLLING, /* tiling tree, columns on a strip wider than the monitor */
 } MetaLayoutMode;
+
+/* "floating", "tiling" or "scrolling". */
+const char     *meta_layout_mode_name   (MetaLayoutMode mode);
+/* FALSE (leaving @out alone) for an unknown name. */
+gboolean        meta_layout_mode_from_name (const char *name, MetaLayoutMode *out);
 
 /* Returns NULL (and installs nothing) unless the config enables layout. */
 MetaLayoutManager * meta_layout_manager_new  (MetaPlugin *plugin);

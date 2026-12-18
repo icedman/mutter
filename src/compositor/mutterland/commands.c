@@ -353,11 +353,12 @@ cmd_layout_set (MetaPlugin *plugin, char **argv)
   if (!layout || !argv[1])
     return FALSE;
 
-  if (g_str_equal (argv[1], "tiling"))
-    return meta_layout_manager_set_mode (layout, META_LAYOUT_MODE_TILING);
-  if (g_str_equal (argv[1], "floating"))
-    return meta_layout_manager_set_mode (layout, META_LAYOUT_MODE_FLOATING);
-  return FALSE;
+  {
+    MetaLayoutMode mode;
+
+    return meta_layout_mode_from_name (argv[1], &mode) &&
+           meta_layout_manager_set_mode (layout, mode);
+  }
 }
 
 static gboolean

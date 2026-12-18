@@ -344,7 +344,7 @@ snapshot_take (MetaIpc  *self,
               MetaLayoutMode mode = meta_layout_manager_get_mode (layout, m, i);
               GVariant *dict =
                 build_workspace (output, i + 1, is_active,
-                                 mode == META_LAYOUT_MODE_TILING ? "tiling" : "floating",
+                                 meta_layout_mode_name (mode),
                                  is_active && m == focused_monitor);
 
               g_hash_table_insert (s->workspaces, g_steal_pointer (&key),
