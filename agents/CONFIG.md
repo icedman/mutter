@@ -236,7 +236,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
 | Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
 | Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
-| Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
+| Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
 | Layout mode | `layoutToggle`, `layoutSet <tiling\|floating>`, `setOption <name> <value>` |
 | Debug / internal | `layoutDump`, `slideBegin`, `slideUpdate <px>`, `slideEnd` |

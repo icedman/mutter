@@ -270,6 +270,14 @@ cmd_workspace_previous (MetaPlugin *plugin, char **argv)
   return activate_workspace_relative (plugin, -1);
 }
 
+static gboolean
+cmd_workspace_back_and_forth (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *layout = meta_layout_manager_get ();
+
+  return layout && meta_layout_manager_workspace_back_and_forth (layout);
+}
+
 /* "workspace N" — N is 1-based. */
 static gboolean
 cmd_workspace (MetaPlugin *plugin, char **argv)
@@ -484,6 +492,7 @@ static const Command commands[] = {
   { "workspaceNext", cmd_workspace_next },
   { "workspacePrevious", cmd_workspace_previous },
   { "workspace", cmd_workspace },
+  { "workspaceBackAndForth", cmd_workspace_back_and_forth },
   { "moveWindowToWorkspace", cmd_move_window_to_workspace },
   { "layoutDump", cmd_layout_dump },
   { "layoutSet", cmd_layout_set },

@@ -56,6 +56,7 @@ gboolean meta_layout_manager_workspace      (MetaLayoutManager *manager,
                                              int                index);
 gboolean meta_layout_manager_workspace_step (MetaLayoutManager *manager,
                                              int                step);
+gboolean meta_layout_manager_workspace_back_and_forth (MetaLayoutManager *manager);
 gboolean meta_layout_manager_move_window_to_workspace (MetaLayoutManager *manager,
                                                        int                index,
                                                        gboolean           follow);

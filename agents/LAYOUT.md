@@ -44,6 +44,7 @@ Window rules (top-level `rules`, evaluated once when a window is first mapped; p
 | `toggleOrientation` | Flip the parent split |
 | `rotateGroup [reverse]` | Cycle the children of the focused window's split; slot sizes stay |
 | `workspace N`, `workspaceNext`, `workspacePrevious` | Honour `wrap_workspaces` |
+| `workspaceBackAndForth` | Focused monitor returns to the workspace it showed before its last switch (per-monitor memory, no-op before the first switch). Verified headless |
 | `moveWindowToWorkspace N\|next\|previous [follow]` | |
 | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor N` | Geometric neighbour via logical-monitor layout; focuses that monitor's remembered window |
 | `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous} [follow]`, `moveWindowToMonitor <spec> [follow]` | Window joins the destination's active workspace, using its mode |
@@ -150,9 +151,9 @@ Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it 
 - Stacks / tabbed groups: [STACKS.md](STACKS.md).
 - Interactive swap mode (only `swapWindow*` commands).
 - Xwayland untested.
-- Dragging a tiled window snaps it back on the next arrange.
+- Dragging a tiled window snaps it back on the next arrange. Decision (Phase 0, [ROADMAP.md](ROADMAP.md)): intentional for now; use `moveWindow*`/`swapWindow*` or `toggleFloating` to rearrange. Re-inserting on drop is a possible later feature.
 - Slide previews of workspaces changed while hidden can be stale; neighbour-workspace thumbnails are not exposed to clients.
-- Designed but **not read by the code**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`), per-workspace pinned names/layouts, and the `workspaceBackAndForth` command (grep of `commands.c`/`layout-manager.c` finds none). New windows always go to the focused monitor.
+- Designed but **not read by the code**: `dynamic_workspaces`, `new_window_monitor`, `monitors[]` (per-monitor `default`/`workspaces`), and per-workspace pinned names/layouts. New windows always go to the focused monitor.
 - Virtual workspaces are not exposed to external clients as `ext-workspace-v1` by this layer; see [IPC.md](IPC.md) for what the IPC bridge offers.
 - Workspace layout/tree is not persisted across restarts.
 - X11 clients reading `_NET_NUMBER_OF_DESKTOPS` see a single desktop (Mutter stays at one workspace).

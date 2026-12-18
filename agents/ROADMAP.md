@@ -23,7 +23,7 @@ Where Mutterland goes next: what already exists, what is already planned, and wh
 
 | Area | Done | Planned or designed | Not planned yet |
 |---|---|---|---|
-| Layout | Tree tiling, floating, per-monitor virtual workspaces, directional focus and spill, swap/move/resize/rotate, rules (`floating`, `workspace`), watchdog ([LAYOUT.md](LAYOUT.md)) | Stacks / tabbed groups ([STACKS.md](STACKS.md)); interactive swap mode; designed-but-unread keys (`dynamic_workspaces`, `new_window_monitor`, per-monitor `monitors[]`, `workspaceBackAndForth`) | Scrolling column layout, other built-in layouts, per-workspace layout persistence |
+| Layout | Tree tiling, floating, per-monitor virtual workspaces, directional focus and spill, swap/move/resize/rotate, rules (`floating`, `workspace`), watchdog ([LAYOUT.md](LAYOUT.md)) | Stacks / tabbed groups ([STACKS.md](STACKS.md)); interactive swap mode; designed-but-unread keys (`dynamic_workspaces`, `new_window_monitor`, per-monitor `monitors[]`; `workspaceBackAndForth` is done) | Scrolling column layout, other built-in layouts, per-workspace layout persistence |
 | Animation | FLIP geometry, map/destroy, gesture-driven workspace slide with velocity ([ANIMATION.md](ANIMATION.md)) | Multi-panel slide for jumps over one workspace | Configurable curves, spring physics, per-effect switches |
 | Decoration | Shader border with radius, focus colour, resize handles, drag strip ([XDG-DECORATION.md](XDG-DECORATION.md)) | Visual verification of what exists | Compositor drop shadow, gradient border, inactive dimming, window opacity |
 | Blur | `ext-background-effect` blur for clients that ask ([DMS.md](DMS.md)) | | Compositor-side blur for chosen windows or layers |
@@ -43,6 +43,17 @@ The best "bling" investment is making the current visuals trustworthy before sta
 - **Persist** per-workspace mode and tree across restarts (open question in [LAYOUT.md](LAYOUT.md)). Useful beyond restarts: it enables crash recovery.
 - **`wlr-output-power-management`** so `dms dpms` works ([DMS.md](DMS.md)).
 - **Config validation and reload:** extend `ReloadConfig` to bindings, layout options and rules, with all-or-nothing apply: parse into a new object, swap only if it is valid, otherwise keep the old values and report. A typo in the config must never leave a half-applied state.
+
+### Phase 0 progress
+
+Baseline (2026-12-18): `meson test layout-tests` and all `agents/test-*.sh` scripts exit 0. Expected warnings only: headless logind lookup, the deliberate bad regex and unknown command in the rules and IPC scripts.
+
+| Item | State |
+|---|---|
+| Tiled-window drag | Decided: keep snap-back, documented in [LAYOUT.md](LAYOUT.md) |
+| Designed-but-unread keys | `workspaceBackAndForth` implemented; `dynamic_workspaces`, `new_window_monitor`, `monitors[]` stay documented as not read |
+| xdg-shell `configure_sent` warning in `test-layout-rules.sh` | Found. Flaky (2 of 5 runs), logged at teardown when the script kills the clients, with a window hidden on workspace 3. Stock `meta-wayland-xdg-shell.c:1050` check, not yet fixed or reproduced outside the test |
+| Xwayland, `wlr-output-power-management`, visual verification, config reload, persistence | Not started |
 
 ## Phase 1: layout flexibility
 

@@ -57,6 +57,7 @@ typedef struct
 {
   GPtrArray *workspaces; /* LWorkspace* */
   int active;
+  int previous;          /* workspace active before the last switch, -1 none */
 } LMonitor;
 
 struct _LWin
@@ -292,6 +293,7 @@ lmonitor_new (int n_workspaces,
   LMonitor *m = g_new0 (LMonitor, 1);
   int i;
 
+  m->previous = -1;
   m->workspaces = g_ptr_array_new_with_free_func ((GDestroyNotify) lworkspace_free);
   for (i = 0; i < n_workspaces; i++)
     g_ptr_array_add (m->workspaces, lworkspace_new (mode));
@@ -809,6 +811,7 @@ switch_workspace (MetaLayoutManager *self,
   for (l = old_ws->windows; l; l = l->next)
     lwin_hide (l->data);
 
+  mon->previous = mon->active;
   mon->active = index;
 
   for (l = new_ws->windows; l; l = l->next)
@@ -1533,6 +1536,21 @@ meta_layout_manager_workspace (MetaLayoutManager *self,
     return TRUE;
 
   return switch_workspace (self, monitor, index);
+}
+
+/* Switch the focused monitor back to the workspace it showed before its
+ * last switch. FALSE if there is none yet. */
+gboolean
+meta_layout_manager_workspace_back_and_forth (MetaLayoutManager *self)
+{
+  LMonitor *mon = get_monitor (self, focused_monitor (self));
+
+  if (!mon || mon->previous < 0 ||
+      mon->previous >= (int) mon->workspaces->len ||
+      mon->previous == mon->active)
+    return FALSE;
+
+  return meta_layout_manager_workspace (self, mon->previous);
 }
 
 gboolean
