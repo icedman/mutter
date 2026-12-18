@@ -1161,17 +1161,6 @@ test_scroll_random (void)
 
 /* --- more scrolling tests ---------------------------------------------- */
 
-/* Marks the test as a known failure (TAP "TODO") and leaves it, instead of
- * failing the run, when behaviour differs from what the API documents. */
-#define KNOWN_BUG(cond, what) \
-  G_STMT_START { \
-    if (!(cond)) \
-      { \
-        g_test_incomplete (what); \
-        return; \
-      } \
-  } G_STMT_END
-
 static void
 test_scroll_offset_edges (void)
 {
@@ -1689,8 +1678,7 @@ dump_owned (LayoutTree *t)
   return d;
 }
 
-/* Documented behaviour that the implementation does not (yet) have. They
- * report as TODO until fixed. */
+/* Regressions: behaviour the API documents (and niri has). */
 
 static void
 test_scroll_resize_left_sign (void)
@@ -1700,8 +1688,7 @@ test_scroll_resize_left_sign (void)
 
   /* "Moves the edge in @dir outwards by @pixels": +px on Left grows. */
   layout_tree_resize (t, W (2), LAYOUT_DIR_LEFT, 127);
-  KNOWN_BUG (layout_tree_get_column_width (t, W (2)) > before,
-             "resize Left +px shrinks the column in scrolling mode");
+  g_assert_true (layout_tree_get_column_width (t, W (2)) > before);
   layout_tree_resize (t, W (2), LAYOUT_DIR_LEFT, -127);
   g_assert_cmpfloat_with_epsilon (layout_tree_get_column_width (t, W (2)),
                                   before, 0.001);
@@ -1716,8 +1703,7 @@ test_scroll_column_keeps_width (void)
   layout_tree_set_column_width (t, W (1), 1.0);
   layout_tree_consume (t, W (1));
   assert_dump (t, "(H (V 1 2) 3 4)");
-  KNOWN_BUG (layout_tree_get_column_width (t, W (1)) == 1.0,
-             "consume resets the column width (col_frac stays on the old leaf)");
+  g_assert_true (layout_tree_get_column_width (t, W (1)) == 1.0);
   layout_tree_expel (t, W (2));
   g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 1.0);
   layout_tree_free (t);
@@ -1727,8 +1713,7 @@ test_scroll_column_keeps_width (void)
   layout_tree_set_column_width (t, W (2), 0.25);
   layout_tree_expel (t, W (3));
   assert_dump (t, "(H 1 2 3 4)");
-  KNOWN_BUG (layout_tree_get_column_width (t, W (2)) == 0.25,
-             "a column collapsing back to one window loses its width");
+  g_assert_true (layout_tree_get_column_width (t, W (2)) == 0.25);
   layout_tree_free (t);
 }
 
@@ -1740,8 +1725,7 @@ test_scroll_consume_appends (void)
   layout_tree_consume (t, W (1));
   layout_tree_consume (t, W (1));
   /* niri appends the pulled window at the bottom of the column. */
-  KNOWN_BUG (g_strcmp0 (dump_owned (t), "(H (V 1 2 3) 4)") == 0,
-             "consume inserts after the focused window, not at the column's bottom");
+  g_assert_true (g_strcmp0 (dump_owned (t), "(H (V 1 2 3) 4)") == 0);
   layout_tree_free (t);
 }
 
@@ -1899,9 +1883,9 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/scroll/move-column", test_scroll_move_column);
   g_test_add_func ("/layout/scroll/resize", test_scroll_resize);
   g_test_add_func ("/layout/scroll/interactions", test_scroll_interactions);
-  g_test_add_func ("/layout/scroll/known/resize-left-sign", test_scroll_resize_left_sign);
-  g_test_add_func ("/layout/scroll/known/keeps-width", test_scroll_column_keeps_width);
-  g_test_add_func ("/layout/scroll/known/consume-appends", test_scroll_consume_appends);
+  g_test_add_func ("/layout/scroll/resize-left-sign", test_scroll_resize_left_sign);
+  g_test_add_func ("/layout/scroll/keeps-width", test_scroll_column_keeps_width);
+  g_test_add_func ("/layout/scroll/consume-appends", test_scroll_consume_appends);
   g_test_add_func ("/layout/scroll/random-invariants", test_scroll_random_invariants);
   g_test_add_func ("/layout/stack/insert-tab", test_stack_insert_tab);
   g_test_add_func ("/layout/stack/neighbors", test_stack_neighbors);

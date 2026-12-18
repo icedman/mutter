@@ -131,6 +131,12 @@ replace_node (LayoutTree *tree,
   replacement->weight = old->weight;
   replacement->parent = old->parent;
 
+  /* A scrolling column keeps its width when its top node changes (a window
+   * joins the column, or the column shrinks back to one window). */
+  if (old->col_frac > 0 && replacement->col_frac <= 0)
+    replacement->col_frac = old->col_frac;
+  old->col_frac = 0;
+
   if (old->parent)
     {
       int idx = child_index (old->parent, old);
@@ -837,8 +843,9 @@ layout_tree_resize (LayoutTree      *tree,
       Node *col = column_of (tree, node);
       int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 1);
       double frac = col->col_frac > 0 ? col->col_frac : tree->default_frac;
-      double nf = CLAMP (frac + (dir_is_positive (dir) ? 1 : -1) * (double) pixels /
-                         (view_w + tree->gap), 0.1, 1.0);
+      /* @pixels moves the edge outward whichever side it is on: positive
+       * widens the column. */
+      double nf = CLAMP (frac + (double) pixels / (view_w + tree->gap), 0.1, 1.0);
 
       if (nf == frac)
         return FALSE;
@@ -1008,6 +1015,8 @@ normalize_node (Node *n)
     {
       Node *only = g_ptr_array_index (n->children, 0);
 
+      if (n->col_frac > 0 && only->col_frac <= 0)
+        only->col_frac = n->col_frac;
       only->weight = n->weight;
       only->parent = n->parent;
       g_ptr_array_set_size (n->children, 0);
@@ -1688,6 +1697,15 @@ layout_tree_consume (LayoutTree *tree,
   other = next_column_window (tree, leaf);
   if (!other)
     return FALSE;
+
+  /* Like niri, the pulled window goes to the bottom of the column. */
+  {
+    Node *bottom = column_of (tree, leaf);
+
+    while (bottom->is_split)
+      bottom = g_ptr_array_index (bottom->children, bottom->children->len - 1);
+    window = bottom->window;
+  }
 
   layout_tree_remove (tree, other);
   if (!layout_tree_insert (tree, other, window, LAYOUT_ORIENT_VERTICAL))
