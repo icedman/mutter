@@ -2,7 +2,7 @@
 
 Per-monitor virtual workspaces with tiling (split tree) and floating modes, directional focus with workspace spill, window rules, and the commands that drive them.
 
-**Status:** implemented (workspaces, floating, tiling tree, directional focus and spill, monitor commands, swap/move/resize/rotate, rules, animations). Disabled unless `layout.enabled` is `true`. Xwayland is untested. Stacks (tabbed groups) are not implemented, see [STACKS.md](STACKS.md). Interactive swap mode and `ext-workspace` exposure of virtual workspaces: see Known gaps.
+**Status:** implemented (workspaces, floating, tiling tree, directional focus and spill, monitor commands, swap/move/resize/rotate, rules, animations). Disabled unless `layout.enabled` is `true`. Xwayland is untested. Stacks (tabbed groups) are implemented, see [STACKS.md](STACKS.md); so is a scrolling mode, see [SCROLLING.md](SCROLLING.md). Interactive swap mode and `ext-workspace` exposure of virtual workspaces: see Known gaps.
 
 ## Features
 
@@ -39,7 +39,8 @@ Window rules (top-level `rules`, evaluated once when a window is first mapped; p
 | `swapWindow{Left,Right,Top,Bottom}` | Swap leaves (tiling) |
 | `moveWindow{Left,Right,Top,Bottom}` | Tiling: `layout_tree_move`, see below; at the edge goes to the adjacent workspace. Floating: nudge by `step` |
 | `resizeWindow{Left,Right,Top,Bottom} [px]` | Adjust sibling weights / floating rect; negative px shrinks |
-| `layoutSet tiling\|floating`, `layoutToggle` | Mode of the current workspace |
+| `layoutSet tiling\|floating\|scrolling`, `layoutToggle` | Mode of the current workspace; `layoutToggle` flips floating and tiling (scrolling goes to floating) |
+| `setColumnWidth`, `centerColumn`, `consumeIntoColumn`, `expelFromColumn`, `moveColumn{Left,Right}` | Scrolling workspaces only, see [SCROLLING.md](SCROLLING.md) |
 | `toggleFloating` | Per-window; removes/reinserts the leaf in the tree |
 | `toggleOrientation` | Flip the parent split |
 | `rotateGroup [reverse]` | Cycle the children of the focused window's split; slot sizes stay |
@@ -150,6 +151,7 @@ Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it 
 ## Known gaps
 
 - Stacks / tabbed groups: [STACKS.md](STACKS.md).
+- Scrolling workspace mode: [SCROLLING.md](SCROLLING.md).
 - Interactive swap mode (only `swapWindow*` commands).
 - Xwayland untested. **Deferred** (Phase 0 decision, [ROADMAP.md](ROADMAP.md)): to close it, run the `test-layout*.sh` scripts with an X11 client (`xterm`/`xeyes`) against a headless mutter with Xwayland, and check mapping, tiling, hiding by minimize, FLIP and the border. Expect risks in synchronous X11 resizes (FLIP flash) and initial placement.
 - Dragging a tiled window snaps it back on the next arrange. Decision (Phase 0, [ROADMAP.md](ROADMAP.md)): intentional for now; use `moveWindow*`/`swapWindow*` or `toggleFloating` to rearrange. Re-inserting on drop is a possible later feature.

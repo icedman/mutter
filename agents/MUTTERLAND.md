@@ -9,7 +9,8 @@ Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on M
 | Area | What you get | Document |
 |---|---|---|
 | Tiling layout | Tree-based tiling and floating layouts per workspace, directional focus/move/swap/resize, workspace spill, per-monitor workspaces, window rules | [LAYOUT.md](LAYOUT.md) |
-| Stacks (tabbed groups) | Planned, not implemented | [STACKS.md](STACKS.md) |
+| Stacks (tabbed groups) | Implemented | [STACKS.md](STACKS.md) |
+| Scrolling workspaces | Niri-style columns on a strip, view follows focus | [SCROLLING.md](SCROLLING.md) |
 | Keybindings and commands | Config-driven bindings with variables, `exec` and layout commands | [CONFIG.md](CONFIG.md) |
 | Gestures | Touchpad swipe workspace switching | [CONFIG.md](CONFIG.md#gestures) |
 | Animations | Window map/move/resize and workspace-switch animations | [ANIMATION.md](ANIMATION.md) |
@@ -76,7 +77,8 @@ Each document starts with a status line and ends with an **Agent notes** section
 | [LAYOUT.md](LAYOUT.md) | Reference | Layout model, commands, focus and workspace behavior |
 | [VISUAL-CHECKS.md](VISUAL-CHECKS.md) | Verification | Headless pixel checks and the hardware checklist |
 | [ROADMAP.md](ROADMAP.md) | Plan | What exists, what is planned, proposed layout and visual work, compositor comparison |
-| [STACKS.md](STACKS.md) | Design (planned) | Tabbed groups, not implemented |
+| [STACKS.md](STACKS.md) | Implemented | Tabbed groups |
+| [SCROLLING.md](SCROLLING.md) | Implemented (v1) | Scrolling workspace mode |
 | [ANIMATION.md](ANIMATION.md) | Reference | Animation system and config |
 | [XDG-DECORATION.md](XDG-DECORATION.md) | Reference | `xdg-decoration` and border decoration |
 | [LAYER_SHELL.md](LAYER_SHELL.md) | Reference and compliance tracker | `wlr-layer-shell` v5 |
@@ -98,6 +100,7 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-layout*.sh` | Layout: base, `-tiling`, `-focus`, `-ops`, `-rules`, `-monitors`, `-wsmove` ([LAYOUT.md](LAYOUT.md)) |
 | `agents/test-ipc.sh`, `test-ipc-wayland.sh`, `test-ipc-i3.sh` | IPC D-Bus, Wayland protocol bridge, i3 socket ([IPC.md](IPC.md)) |
 | `agents/test-layout-stacks.sh` | Stacks: one visible tab per stack through tab switch, workspace round trip, mode toggle, dissolve ([STACKS.md](STACKS.md)) |
+| `agents/test-layout-scroll.sh` | Scrolling: view panning with focus, workspace round trip, switch to tiling ([SCROLLING.md](SCROLLING.md)) |
 | `agents/test-layout-stack-rules.sh` | `stack` rule and `stack_new_windows` ([STACKS.md](STACKS.md)) |
 | `agents/test-spring.sh` | Spring animations on vs off: identical final layout state, no warnings ([ANIMATION.md](ANIMATION.md)) |
 | `agents/test-visual.sh` | Headless pixel checks of border colour, thickness, radius, focus swap via grim ([VISUAL-CHECKS.md](VISUAL-CHECKS.md)) |

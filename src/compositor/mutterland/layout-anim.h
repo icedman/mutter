@@ -42,6 +42,12 @@ unsigned int layout_anim_slide_max     (void);
 gboolean     layout_anim_spring_enabled  (void);
 unsigned int layout_anim_spring_duration (void);
 
+/* The spring is used only for window create, destroy, orientation change and
+ * resize. layout_anim_spring_enabled() is TRUE only while a caller has opened
+ * the gate with this; everything else (focus, workspace changes, slides) keeps
+ * the plain easing. Close it again right after starting the animations. */
+void         layout_anim_spring_allow    (gboolean allow);
+
 /* Animate properties of @actor from their *current* value to the given ones
  * (NULL-terminated name/value list, as for g_object_set()). A running
  * animation of the same first property is replaced; its callback then runs

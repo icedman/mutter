@@ -831,6 +831,22 @@ layout_tree_resize (LayoutTree      *tree,
   if (!node || pixels == 0)
     return FALSE;
 
+  /* Scrolling: left/right change the width of the column instead. */
+  if (tree->scrolling && axis == LAYOUT_ORIENT_HORIZONTAL)
+    {
+      Node *col = column_of (tree, node);
+      int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 1);
+      double frac = col->col_frac > 0 ? col->col_frac : tree->default_frac;
+      double nf = CLAMP (frac + (dir_is_positive (dir) ? 1 : -1) * (double) pixels /
+                         (view_w + tree->gap), 0.1, 1.0);
+
+      if (nf == frac)
+        return FALSE;
+      col->col_frac = nf;
+      tree->dirty = TRUE;
+      return TRUE;
+    }
+
   ensure_arranged (tree);
 
   for (; node->parent; node = node->parent)
@@ -1542,6 +1558,13 @@ layout_tree_scroll_to (LayoutTree *tree,
   return tree->scroll_x != old;
 }
 
+int
+layout_tree_get_scroll (LayoutTree *tree)
+{
+  ensure_arranged (tree);
+  return tree->scrolling ? tree->scroll_x : 0;
+}
+
 gboolean
 layout_tree_is_offscreen (LayoutTree *tree,
                           gpointer    window)
@@ -1715,4 +1738,31 @@ layout_tree_get_column (LayoutTree *tree,
   if (n_cols)
     *n_cols = tree->root ? (int) n_columns (tree) : 0;
   return leaf ? column_index (tree, column_of (tree, leaf)) : -1;
+}
+
+gboolean
+layout_tree_move_column (LayoutTree *tree,
+                         gpointer    window,
+                         int         step)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  int idx, to;
+
+  if (!leaf || !tree->scrolling || n_columns (tree) < 2)
+    return FALSE;
+
+  idx = column_index (tree, column_of (tree, leaf));
+  to = idx + step;
+  if (idx < 0 || to < 0 || to >= (int) n_columns (tree))
+    return FALSE;
+
+  {
+    GPtrArray *c = tree->root->children;
+    gpointer tmp = g_ptr_array_index (c, idx);
+
+    g_ptr_array_index (c, idx) = g_ptr_array_index (c, to);
+    g_ptr_array_index (c, to) = tmp;
+  }
+  tree->dirty = TRUE;
+  return TRUE;
 }

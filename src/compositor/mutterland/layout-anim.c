@@ -21,6 +21,7 @@ static unsigned int anim_duration = 200;
 static unsigned int slide_min = 100;
 static unsigned int slide_max = 350;
 static gboolean spring_on = FALSE;
+static gboolean spring_gate = FALSE; /* spring only where a caller opens it */
 static double spring_damping = 0.6;
 static unsigned int spring_duration = 450;
 
@@ -88,7 +89,13 @@ layout_anim_configure (JsonObject *root)
 gboolean
 layout_anim_spring_enabled (void)
 {
-  return spring_on;
+  return spring_on && spring_gate;
+}
+
+void
+layout_anim_spring_allow (gboolean allow)
+{
+  spring_gate = allow;
 }
 
 unsigned int
@@ -170,7 +177,7 @@ layout_anim_actor_to (ClutterActor        *actor,
 {
   ClutterTransition *transition;
   gboolean animate = layout_anim_enabled () && duration > 0;
-  gboolean spring = animate && spring_on && mode != CLUTTER_LINEAR;
+  gboolean spring = animate && spring_on && spring_gate && mode != CLUTTER_LINEAR;
   const char *name;
   GPtrArray *names = g_ptr_array_new ();
   va_list args;
@@ -253,7 +260,7 @@ layout_anim_apply_spring (ClutterActor *actor,
 {
   ClutterTransition *t;
 
-  if (!spring_on || !layout_anim_enabled ())
+  if (!spring_on || !spring_gate || !layout_anim_enabled ())
     return;
 
   t = clutter_actor_get_transition (actor, property);

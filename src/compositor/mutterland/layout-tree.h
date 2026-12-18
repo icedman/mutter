@@ -220,6 +220,9 @@ gboolean layout_tree_scroll_to (LayoutTree *tree, gpointer window, gboolean cent
 
 gboolean layout_tree_is_offscreen (LayoutTree *tree, gpointer window);
 
+/* Current scroll offset of the strip (0 when not scrolling). */
+int      layout_tree_get_scroll   (LayoutTree *tree);
+
 /* Adds @window as a new column after the column of @near (at the end if NULL
  * or unknown). Needs no room. */
 gboolean layout_tree_insert_column (LayoutTree *tree, gpointer window, gpointer near);
@@ -234,3 +237,6 @@ gboolean layout_tree_expel   (LayoutTree *tree, gpointer window);
 
 /* Column index of @window (-1 unknown); @n_cols gets the column count. */
 int layout_tree_get_column (LayoutTree *tree, gpointer window, int *n_cols);
+
+/* Swaps @window's column with the one @step (-1/+1) away; FALSE at the ends. */
+gboolean layout_tree_move_column (LayoutTree *tree, gpointer window, int step);

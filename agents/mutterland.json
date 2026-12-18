@@ -40,7 +40,11 @@
     "min_size": 120,
     "step": 40,
     "min_ratio": 0.1,
-    "new_split": "auto"
+    "new_split": "auto",
+    "stack_header": "horizontal",
+    "tab_height": 28,
+    "stack_new_windows": false,
+    "scroll_column_width": 0.5
   },
 
   "rules": [
@@ -61,7 +65,8 @@
     "enabled": true,
     "duration": 200,
     "workspace_min": 100,
-    "workspace_max": 350
+    "workspace_max": 350,
+    "spring": { "enabled": true, "damping": 0.5, "duration": 450 }
   },
 
   "gestures": {
@@ -168,6 +173,22 @@
     { "keys": "<Super><Ctrl><Shift>l", "dispatch": "resizeWindowRight -40" },
     { "keys": "<Super><Ctrl><Shift>k", "dispatch": "resizeWindowTop -40" },
     { "keys": "<Super><Ctrl><Shift>j", "dispatch": "resizeWindowBottom -40" },
+
+    { "keys": "<Super>s",          "dispatch": "toggleStack" },
+    { "keys": "<Super><Shift>s",   "dispatch": "unstackWindow" },
+    { "keys": "<Super>bracketright", "dispatch": "focusTab next" },
+    { "keys": "<Super>bracketleft",  "dispatch": "focusTab previous" },
+    { "keys": "<Super><Shift>bracketright", "dispatch": "moveTab right" },
+    { "keys": "<Super><Shift>bracketleft",  "dispatch": "moveTab left" },
+
+    { "keys": "<Super>w",          "dispatch": "setColumnWidth next" },
+    { "keys": "<Super>c",          "dispatch": "centerColumn" },
+    { "keys": "<Super>i",          "dispatch": "consumeIntoColumn" },
+    { "keys": "<Super>u",          "dispatch": "expelFromColumn" },
+    { "keys": "<Super><Alt><Shift>Left",  "dispatch": "moveColumnLeft" },
+    { "keys": "<Super><Alt><Shift>Right", "dispatch": "moveColumnRight" },
+    { "keys": "<Super><Shift>w",   "dispatch": "layoutSet tiling" },
+    { "keys": "<Super><Alt>w",   "dispatch": "layoutSet scrolling" },
 
     { "keys": "<Super>1", "dispatch": "workspace 1" },
     { "keys": "<Super>2", "dispatch": "workspace 2" },

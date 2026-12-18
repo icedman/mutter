@@ -17,7 +17,7 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 
 | Part | Reloaded |
 |---|---|
-| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`, `stack_new_windows`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
+| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`, `stack_new_windows`, `scroll_column_width`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
 | `rules` | Replaced. Rules still only run when a window is first mapped, so open windows are not moved |
 | `bindings`, `vars` | Replaced (all old grabs released, new ones grabbed) |
 | `animations` | Re-read |
@@ -66,7 +66,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | Key | Type | Default | Values / range |
 |---|---|---|---|
 | `enabled` | bool | `false` | `true`, `false` |
-| `default` | string | `"floating"` | `"floating"`, `"tiling"` (initial mode of each workspace; anything else = floating) |
+| `default` | string | `"floating"` | `"floating"`, `"tiling"`, `"scrolling"` (initial mode of each workspace; anything else = floating) |
 | `workspaces` | int | `4` | per-monitor workspace count (clamped by the manager) |
 | `wrap_workspaces` | bool | `false` | wrap at first/last workspace for next/previous and focus spill |
 | `workspace_axis` | string | `"horizontal"` | `"horizontal"`, `"vertical"`, `"both"` — which directions spill to a neighbouring workspace |
@@ -79,6 +79,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `min_ratio` | float | `0.1` | 0.01–0.5, smallest split share |
 | `stack_header` | string | `"horizontal"` | `"horizontal"` shows a tab bar on stacks, `"none"` hides it ([STACKS.md](STACKS.md)) |
 | `tab_height` | int | `28` | Tab bar height, 16 to 100 |
+| `scroll_column_width` | float | `0.5` | Default column width on scrolling workspaces, share of the view, 0.1 to 1 ([SCROLLING.md](SCROLLING.md)) |
 | `stack_new_windows` | bool | `false` | A new window joins the stack of the window it would otherwise split (reloadable) |
 | `new_split` | string | `"auto"` | `"auto"` (wide→horizontal, tall→vertical), `"horizontal"`, `"vertical"` |
 
@@ -146,7 +147,7 @@ Touchpad swipes. Enabled by default; the object may be omitted entirely.
 | `workspace_max` | ms | `350` | `workspace_min`–2000; longest workspace slide |
 | `spring` | object | off | damped-spring motion, below |
 
-`spring` (off by default): `enabled` (bool, `false`), `damping` (damping ratio 0.1–2, default `0.6`: below 1 overshoots and rings, 0.4 bouncy, 0.7 gentle, 1 and above settles with no overshoot), `duration` (ms 50–3000, default `450`: settle time for window geometry and map). When on, window geometry changes (tiling, resize), window map (scale pop) use the spring curve instead of ease-out. Workspace slides stay a smooth slide (critically damped, so the panels never overshoot into a gap), then the arriving windows settle with a small spring scale. Destroy stays a plain fade. Applied by config reload.
+`spring` (off by default): `enabled` (bool, `false`), `damping` (damping ratio 0.1–2, default `0.6`: below 1 overshoots and rings, 0.4 bouncy, 0.7 gentle, 1 and above settles with no overshoot), `duration` (ms 50–3000, default `450`: settle time for window geometry and map). When on, only window create (scale pop), destroy, orientation change and window resize (and the tile moves they cause) use the spring curve; everything else, including focus and workspace changes, keeps ease-out. Workspace slides stay a smooth slide (critically damped, so the panels never overshoot into a gap), with no bounce after landing. Destroy stays a plain fade. Applied by config reload.
 
 Map/destroy animations are fixed at 150 ms and have no switches.
 
@@ -261,6 +262,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
 | Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
 | Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
+| Scrolling | `setColumnWidth <0.1-1\|next>`, `centerColumn`, `consumeIntoColumn`, `expelFromColumn`, `moveColumn{Left,Right}` ([SCROLLING.md](SCROLLING.md)) |
 | Stacks | `toggleStack`, `stackWindow{Left,Right,Top,Bottom}`, `unstackWindow`, `focusTab next\|previous\|N`, `moveTab left\|right` ([STACKS.md](STACKS.md)) |
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |

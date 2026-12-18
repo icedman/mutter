@@ -1232,6 +1232,7 @@ map_effect_start (MetaPlugin      *plugin,
   EffectCompleteData *data = g_new0 (EffectCompleteData, 1);
   ActorPrivate *apriv = get_actor_private (window_actor);
 
+  layout_anim_spring_allow (TRUE);
   apriv->tml_map = actor_animate (actor,
                                   CLUTTER_EASE_OUT_QUAD,
                                   ANIMATION_MAP,
@@ -1241,6 +1242,7 @@ map_effect_start (MetaPlugin      *plugin,
                                   NULL);
   layout_anim_apply_spring (actor, "scale-x");
   layout_anim_apply_spring (actor, "scale-y");
+  layout_anim_spring_allow (FALSE);
   if (apriv->tml_map)
     {
       data->actor = actor;
@@ -1403,6 +1405,7 @@ destroy (MetaPlugin *plugin, MetaWindowActor *window_actor)
     {
       /* scale about the centre, whatever an earlier geometry animation left */
       clutter_actor_set_pivot_point (actor, 0.5, 0.5);
+      layout_anim_spring_allow (TRUE);
       timeline = actor_animate (actor,
                                 CLUTTER_EASE_OUT_QUAD,
                                 ANIMATION_DESTROY,
@@ -1410,6 +1413,9 @@ destroy (MetaPlugin *plugin, MetaWindowActor *window_actor)
                                 "scale-x", 0.9,
                                 "scale-y", 0.9,
                                 NULL);
+      layout_anim_apply_spring (actor, "scale-x");
+      layout_anim_apply_spring (actor, "scale-y");
+      layout_anim_spring_allow (FALSE);
     }
 
   if (timeline)

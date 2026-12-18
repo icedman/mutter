@@ -33,6 +33,10 @@
 #include "meta/meta-workspace-manager.h"
 #include "meta/workspace.h"
 
+#define QUIET_AFTER_SWITCH_US (800 * 1000)
+/* The spring is for window create, destroy, orientation change and resize
+ * only; those open this window of time for the rearrange they cause. */
+#define SPRING_WINDOW_US (500 * 1000)
 #define SKIP_ANIMATION_KEY "mutterland-layout-skip-animation"
 
 typedef struct _LWin LWin;
@@ -54,6 +58,7 @@ typedef struct
   GList *windows; /* LWin*, most recently focused first */
   LayoutTree *tree; /* LWin* leaves; kept current in every mode, only
                      * applied to windows while mode is TILING */
+  int last_scroll;  /* scrolling: scroll offset at the previous arrange */
 } LWorkspace;
 
 /* TRUE when the workspace's tree decides window geometry (tiling and
@@ -109,6 +114,7 @@ struct _LWin
   /* Minimize bookkeeping, see on_minimized_changed(). */
   gboolean expected_minimized;   /* what we believe Mutter's state to be */
   gboolean hidden_by_layout;     /* on an inactive virtual workspace */
+  gboolean hidden_by_view;       /* scrolling: column not fully in view, see SCROLLING.md */
   gboolean hidden_by_stack;      /* inactive tab of a stack, see STACKS.md */
   gboolean user_minimized;       /* minimized by the user, stays hidden */
 
@@ -161,6 +167,8 @@ struct _MetaLayoutManager
 
   int n_workspaces;
   gboolean wrap;
+  gint64 spring_until;       /* monotonic us: FLIP uses the spring before this */
+  gint64 quiet_until;        /* monotonic us: no FLIP before this (after a workspace switch) */
   int anim_suppress;         /* >0: geometry changes are applied without animation */
   MetaLayoutMode default_mode;
   int gap;
@@ -173,6 +181,7 @@ struct _MetaLayoutManager
   int step;                  /* px for floating nudge / resize */
   int new_split;             /* -1 auto, else LayoutOrientation */
   int tab_height;            /* stack tab bar height in px, 0: no tab bars */
+  double column_width;       /* scrolling: default column width as a share of the view */
   gboolean stack_new_windows; /* new windows join the focused window's stack */
   GPtrArray *tabbars;        /* ClutterActor*, "monitor" data = LMonitor index */
 
@@ -441,6 +450,7 @@ lwin_apply_rect (MetaLayoutManager  *self,
 
   animate = actor && lw->placed && layout_anim_enabled () &&
             self->anim_suppress == 0 && !self->grab.active &&
+            g_get_monotonic_time () >= self->quiet_until &&
             !lwin_is_hidden (lw) && clutter_actor_is_mapped (actor) &&
             !clutter_actor_get_transition (actor, "opacity") && /* map/destroy running */
             !meta_display_is_grabbed (self->display) &&
@@ -479,12 +489,14 @@ lwin_apply_rect (MetaLayoutManager  *self,
   clutter_actor_set_translation (actor, vx - r->x, vy - r->y, 0);
   clutter_actor_set_scale (actor, vw / r->width, vh / r->height);
 
+  layout_anim_spring_allow (g_get_monotonic_time () < self->spring_until);
   layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD,
                         layout_anim_spring_enabled () ? layout_anim_spring_duration ()
                                                       : layout_anim_duration (),
                         NULL, NULL,
                         "translation-x", 0.f, "translation-y", 0.f,
                         "scale-x", 1.0, "scale-y", 1.0, NULL);
+  layout_anim_spring_allow (FALSE);
 }
 
 static void
@@ -500,7 +512,7 @@ restore_float_rect (LWin *lw)
 static gboolean
 lwin_is_hidden (LWin *lw)
 {
-  return lw->hidden_by_layout || lw->hidden_by_stack;
+  return lw->hidden_by_layout || lw->hidden_by_stack || lw->hidden_by_view;
 }
 
 static gboolean
@@ -530,6 +542,8 @@ ws_prepare_tree (MetaLayoutManager *self,
   MtkRectangle area;
   LayoutRect r;
 
+  layout_tree_set_scrolling (ws->tree, ws->mode == META_LAYOUT_MODE_SCROLLING,
+                             self->column_width);
   layout_tree_set_min_ratio (ws->tree, self->min_ratio);
   layout_tree_set_min_size (ws->tree, self->min_size);
 
@@ -553,6 +567,24 @@ lwin_tree_add (MetaLayoutManager *self,
 
   if (lw->floating || lw->user_minimized || layout_tree_contains (ws->tree, lw))
     return;
+
+  if (ws->mode == META_LAYOUT_MODE_SCROLLING)
+    {
+      /* A new column after the one it is opened from; never lacks room. The
+       * view pans to it, it is about to get the focus. */
+      for (l = ws->windows; l; l = l->next)
+        {
+          if (l->data != lw && layout_tree_contains (ws->tree, l->data))
+            {
+              near = l->data;
+              break;
+            }
+        }
+      ws_prepare_tree (self, lw->monitor, ws);
+      layout_tree_insert_column (ws->tree, lw, near);
+      layout_tree_scroll_to (ws->tree, lw, FALSE);
+      return;
+    }
 
   for (l = ws->windows; l; l = l->next)
     {
@@ -709,6 +741,28 @@ tabbar_add (MetaLayoutManager *self,
   g_ptr_array_add (self->tabbars, bar);
 }
 
+/* Starts the slide of a window that has just come into the scrolling view:
+ * it is shown at its target and visually offset by @from_dx pixels. */
+static void
+lwin_slide_in (MetaLayoutManager *self,
+               LWin              *lw,
+               int                from_dx)
+{
+  MetaWindowActor *wa = META_WINDOW_ACTOR (meta_window_get_compositor_private (lw->window));
+  ClutterActor *actor = wa ? CLUTTER_ACTOR (wa) : NULL;
+
+  if (!actor || from_dx == 0 || !lw->placed || !layout_anim_enabled () ||
+      self->anim_suppress != 0 || self->grab.active ||
+      g_get_monotonic_time () < self->quiet_until ||
+      clutter_actor_get_transition (actor, "opacity"))
+    return;
+
+  clutter_actor_set_pivot_point (actor, 0, 0);
+  clutter_actor_set_translation (actor, from_dx, 0, 0);
+  layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD, layout_anim_duration (),
+                        NULL, NULL, "translation-x", 0.f, NULL);
+}
+
 static void
 arrange_workspace (MetaLayoutManager *self,
                    int                monitor,
@@ -716,7 +770,9 @@ arrange_workspace (MetaLayoutManager *self,
 {
   LMonitor *mon = get_monitor (self, monitor);
   g_autoptr (GArray) leaves = NULL;
+  GPtrArray *slide_in = NULL;
   LWorkspace *ws;
+  int scroll_delta;
   guint i;
 
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
@@ -746,7 +802,7 @@ arrange_workspace (MetaLayoutManager *self,
       LWin *lw = leaf->window;
       MtkRectangle cur, bar;
 
-      if (leaf->hidden)
+      if (leaf->hidden || leaf->offscreen)
         continue;
 
       if (meta_window_is_fullscreen (lw->window))
@@ -776,7 +832,32 @@ arrange_workspace (MetaLayoutManager *self,
       }
     }
 
+  /* Columns panning into view were hidden, so they were placed without an
+   * animation. Let them slide in from where the pan carried them from: the
+   * strip moved by (new - old) scroll, so they start that far to the side. */
+  scroll_delta = layout_tree_get_scroll (ws->tree) - ws->last_scroll;
+  ws->last_scroll = layout_tree_get_scroll (ws->tree);
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
+
+      if (((LWin *) leaf->window)->hidden_by_view && !leaf->offscreen && !leaf->hidden)
+        {
+          if (!slide_in)
+            slide_in = g_ptr_array_new ();
+          g_ptr_array_add (slide_in, leaf->window);
+        }
+    }
+
   ws_sync_stacks (ws, TRUE, FALSE);
+
+  if (slide_in)
+    {
+      for (i = 0; i < slide_in->len; i++)
+        lwin_slide_in (self, g_ptr_array_index (slide_in, i), scroll_delta);
+      g_ptr_array_free (slide_in, TRUE);
+    }
+
   ws_sync_stacks (ws, FALSE, TRUE);
 }
 
@@ -865,7 +946,8 @@ workspace_misplaced (MetaLayoutManager *self,
       MtkRectangle cur, bar;
 
       /* Maximized is the user's choice; leave it alone. */
-      if (lw->hidden_by_layout || leaf->hidden || meta_window_is_fullscreen (lw->window) ||
+      if (lw->hidden_by_layout || leaf->hidden || leaf->offscreen ||
+          meta_window_is_fullscreen (lw->window) ||
           meta_window_is_maximized (lw->window))
         continue;
 
@@ -982,17 +1064,23 @@ lwin_show (LWin *lw)
 {
   lw->hidden_by_layout = FALSE;
 
-  if (lw->expected_minimized && !lw->user_minimized && !lw->hidden_by_stack)
+  if (lw->expected_minimized && !lw->user_minimized &&
+      !lw->hidden_by_stack && !lw->hidden_by_view)
     {
       lw->expected_minimized = FALSE;
       meta_window_unminimize (lw->window);
     }
 }
 
+/* Hides @lw for the reason @flag (stack tab or out of the scrolling view)
+ * and shows it again once no reason is left. Both use the minimize path of
+ * workspace hiding, so on_minimized_changed keeps telling our own changes
+ * from the user's. */
 static void
-lwin_stack_hide (LWin *lw)
+lwin_flag_hide (LWin     *lw,
+                gboolean *flag)
 {
-  lw->hidden_by_stack = TRUE;
+  *flag = TRUE;
 
   if (!lw->expected_minimized)
     {
@@ -1003,22 +1091,23 @@ lwin_stack_hide (LWin *lw)
 }
 
 static void
-lwin_stack_show (LWin *lw)
+lwin_flag_show (LWin     *lw,
+                gboolean *flag)
 {
-  lw->hidden_by_stack = FALSE;
+  *flag = FALSE;
 
-  if (!lw->hidden_by_layout && lw->expected_minimized && !lw->user_minimized)
+  if (!lwin_is_hidden (lw) && lw->expected_minimized && !lw->user_minimized)
     {
       lw->expected_minimized = FALSE;
       meta_window_unminimize (lw->window);
     }
 }
 
-/* Brings the stack-hidden state of the windows of @ws in line with its tree:
- * in a tiling workspace the inactive tabs are hidden, otherwise (floating
- * mode, or not in the tree) every window is shown. @show_only / @hide_only
- * split the work around the geometry step so a tab is resized while it is
- * still minimized and only then shown, and the old tab goes last. */
+/* Brings the stack- and view-hidden state of the windows of @ws in line with
+ * its tree: inactive tabs and columns outside the scrolling view are hidden,
+ * everything else (also all of floating mode) is shown. @show_only /
+ * @hide_only split the work around the geometry step so a window is placed
+ * while still minimized and only then shown, and the old ones go last. */
 static void
 ws_sync_stacks (LWorkspace *ws,
                 gboolean    show_only,
@@ -1029,13 +1118,18 @@ ws_sync_stacks (LWorkspace *ws,
   for (l = ws->windows; l; l = l->next)
     {
       LWin *lw = l->data;
-      gboolean want = ws_uses_tree (ws) &&
-                      layout_tree_is_hidden (ws->tree, lw);
+      gboolean tab = ws_uses_tree (ws) && layout_tree_is_hidden (ws->tree, lw);
+      gboolean off = ws_uses_tree (ws) && layout_tree_is_offscreen (ws->tree, lw);
 
-      if (want && !lw->hidden_by_stack && !show_only)
-        lwin_stack_hide (lw);
-      else if (!want && lw->hidden_by_stack && !hide_only)
-        lwin_stack_show (lw);
+      if (tab && !lw->hidden_by_stack && !show_only)
+        lwin_flag_hide (lw, &lw->hidden_by_stack);
+      else if (!tab && lw->hidden_by_stack && !hide_only)
+        lwin_flag_show (lw, &lw->hidden_by_stack);
+
+      if (off && !lw->hidden_by_view && !show_only)
+        lwin_flag_hide (lw, &lw->hidden_by_view);
+      else if (!off && lw->hidden_by_view && !hide_only)
+        lwin_flag_show (lw, &lw->hidden_by_view);
     }
 }
 
@@ -1052,7 +1146,7 @@ focus_workspace_window (MetaLayoutManager *self,
     {
       LWin *lw = l->data;
 
-      if (!lw->user_minimized && !lw->hidden_by_stack)
+      if (!lw->user_minimized && !lw->hidden_by_stack && !lw->hidden_by_view)
         {
           meta_window_activate (lw->window,
                                 meta_display_get_current_time_roundtrip (self->display));
@@ -1090,6 +1184,10 @@ switch_workspace (MetaLayoutManager *self,
   for (l = new_ws->windows; l; l = l->next)
     lwin_show (l->data);
 
+  /* No window motion while the workspace changes (the slide is the only
+   * animation), including the late rearranges when clients take their size. */
+  self->quiet_until = g_get_monotonic_time () + QUIET_AFTER_SWITCH_US;
+  self->spring_until = 0;
   self->anim_suppress++;
   arrange_workspace (self, monitor, index);
   self->anim_suppress--;
@@ -1136,6 +1234,7 @@ lwin_detach (MetaLayoutManager *self,
   /* Leaving the tree also leaves the stack. The caller decides about
    * visibility again (lwin_assign) or the window goes away. */
   lw->hidden_by_stack = FALSE;
+  lw->hidden_by_view = FALSE;
 
   ws->windows = g_list_remove (ws->windows, lw);
   if (layout_tree_remove (ws->tree, lw))
@@ -1214,12 +1313,16 @@ on_minimized_changed (MetaWindow *window,
 
   lw->expected_minimized = minimized;
 
-  if (!minimized && lw->hidden_by_stack && !lw->hidden_by_layout)
+  if (!minimized && (lw->hidden_by_stack || lw->hidden_by_view) &&
+      !lw->hidden_by_layout)
     {
-      /* Alt-tab or a client activated an inactive tab: it becomes the tab. */
+      /* Alt-tab, focus movement or a client activated an inactive tab or a
+       * column outside the view: it becomes the tab / the view pans to it. */
       LWorkspace *ws = lwin_workspace (self, lw);
 
       layout_tree_stack_activate (ws->tree, lw);
+      ws_prepare_tree (self, lw->monitor, ws);
+      layout_tree_scroll_to (ws->tree, lw, FALSE);
       arrange_workspace (self, lw->monitor, lw->workspace);
       return;
     }
@@ -1290,6 +1393,7 @@ on_window_unmanaged (MetaWindow *window,
 {
   MetaLayoutManager *self = lw->manager;
 
+  self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
   lwin_detach (self, lw);
   watchdog_kick (self);
   g_hash_table_remove (self->windows, window);
@@ -1334,6 +1438,7 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
   lw->expected_minimized = window_is_minimized (window);
   lw->user_minimized = lw->expected_minimized;
   g_hash_table_insert (self->windows, window, lw);
+  self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
 
   /* Present on every Mutter workspace so Mutter's own workspace switching
    * can never hide it; visibility is ours to manage. */
@@ -1426,6 +1531,16 @@ on_focus_window_changed (MetaDisplay       *display,
   ws = lwin_workspace (self, lw);
   ws->windows = g_list_remove (ws->windows, lw);
   ws->windows = g_list_prepend (ws->windows, lw);
+
+  /* Scrolling: the view follows the focus. Only pan when the window is not
+   * already fully in view, so that focus changes in view are free. */
+  if (ws->mode == META_LAYOUT_MODE_SCROLLING &&
+      layout_tree_contains (ws->tree, lw) && !lw->hidden_by_layout)
+    {
+      ws_prepare_tree (self, lw->monitor, ws);
+      layout_tree_scroll_to (ws->tree, lw, FALSE);
+      arrange_workspace (self, lw->monitor, lw->workspace);
+    }
 }
 
 static void
@@ -1557,40 +1672,6 @@ grab_release (MetaLayoutManager *self)
     clutter_actor_destroy (clip);
 }
 
-/* Spring mode: once the slide has landed, the arriving windows settle in with
- * a small spring scale. Cosmetic only; the real state is already switched. */
-static void
-slide_settle (MetaLayoutManager *self,
-              int                monitor,
-              int                workspace)
-{
-  LMonitor *mon = get_monitor (self, monitor);
-  LWorkspace *ws;
-  GList *l;
-
-  if (!mon || !layout_anim_spring_enabled () || !layout_anim_enabled ())
-    return;
-
-  ws = g_ptr_array_index (mon->workspaces, workspace);
-  for (l = ws->windows; l; l = l->next)
-    {
-      LWin *lw = l->data;
-      ClutterActor *actor;
-
-      if (lwin_is_hidden (lw) || window_is_minimized (lw->window))
-        continue;
-      actor = CLUTTER_ACTOR (meta_window_get_compositor_private (lw->window));
-      if (!actor)
-        continue;
-
-      clutter_actor_set_pivot_point (actor, 0.5, 0.5);
-      clutter_actor_set_scale (actor, 0.96, 0.96);
-      layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD,
-                            layout_anim_spring_duration (), NULL, NULL,
-                            "scale-x", 1.0, "scale-y", 1.0, NULL);
-    }
-}
-
 static LWin    *workspace_entry  (MetaLayoutManager *self, int monitor,
                                   LWorkspace *ws, LayoutDirection dir, int cross_pos);
 
@@ -1602,8 +1683,6 @@ grab_finish (MetaLayoutManager *self)
   LGrab *g = &self->grab;
   int monitor = g->monitor, target = g->target;
   int focus_dir = g->focus_dir, focus_cross = g->focus_cross;
-  gboolean settled = FALSE;
-
   if (!g->active)
     return;
 
@@ -1619,11 +1698,8 @@ grab_finish (MetaLayoutManager *self)
           if (entry)
             activate_lwin (self, entry);
         }
-      settled = TRUE;
     }
   grab_release (self);
-  if (settled)
-    slide_settle (self, monitor, target);
 }
 
 static void
@@ -1784,7 +1860,7 @@ grab_begin_internal (MetaLayoutManager *self,
       float x, y;
 
       if (!lw || lw->monitor != monitor || lw->user_minimized ||
-          lw->hidden_by_stack)
+          lw->hidden_by_stack || lw->hidden_by_view)
         continue;
 
       for (i = 0; i < GRAB_PANELS; i++)
@@ -2195,7 +2271,7 @@ meta_layout_manager_move_window_to (MetaLayoutManager *self,
 static gboolean
 lwin_focusable (LWin *lw)
 {
-  return !lw->user_minimized && !lw->hidden_by_stack;
+  return !lw->user_minimized && !lw->hidden_by_stack && !lw->hidden_by_view;
 }
 
 /* Frame rects of the focusable windows of @ws. */
@@ -2733,10 +2809,8 @@ meta_layout_manager_resize (MetaLayoutManager *self,
     {
       if (!layout_tree_resize (ws->tree, lw, dir, pixels))
         return FALSE;
-      /* Held-key resize steps follow the keyboard directly */
-      self->anim_suppress++;
+      self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
       arrange_workspace (self, lw->monitor, lw->workspace);
-      self->anim_suppress--;
       return TRUE;
     }
 
@@ -2785,6 +2859,7 @@ meta_layout_manager_toggle_orientation (MetaLayoutManager *self)
   if (!lw || !layout_tree_toggle_orientation (ws->tree, lw))
     return FALSE;
 
+  self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
   arrange_workspace (self, lw->monitor, lw->workspace);
   return TRUE;
 }
@@ -2891,6 +2966,88 @@ meta_layout_manager_move_tab (MetaLayoutManager *self,
   return stack_changed (self, lw, NULL);
 }
 
+/* --- scrolling commands ------------------------------------------------- */
+
+typedef enum { SCROLL_WIDTH, SCROLL_CENTER, SCROLL_CONSUME, SCROLL_EXPEL, SCROLL_MOVE } ScrollOp;
+
+static gboolean
+scroll_op (MetaLayoutManager *self,
+           ScrollOp           op,
+           double             arg)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  gboolean ok = FALSE;
+
+  if (!lw || ws->mode != META_LAYOUT_MODE_SCROLLING)
+    return FALSE;
+
+  ws_prepare_tree (self, lw->monitor, ws);
+  switch (op)
+    {
+    case SCROLL_WIDTH:
+      ok = layout_tree_set_column_width (ws->tree, lw, arg);
+      break;
+    case SCROLL_CENTER:
+      ok = TRUE;
+      break;
+    case SCROLL_CONSUME:
+      ok = layout_tree_consume (ws->tree, lw);
+      break;
+    case SCROLL_EXPEL:
+      ok = layout_tree_expel (ws->tree, lw);
+      break;
+    case SCROLL_MOVE:
+      ok = layout_tree_move_column (ws->tree, lw, (int) arg);
+      break;
+    }
+
+  if (!ok)
+    return FALSE;
+
+  layout_tree_scroll_to (ws->tree, lw, op == SCROLL_CENTER);
+  arrange_workspace (self, lw->monitor, lw->workspace);
+  return TRUE;
+}
+
+/* @frac > 0: that width; @frac <= 0: the next preset (1/3, 1/2, 2/3, 1). */
+gboolean
+meta_layout_manager_set_column_width (MetaLayoutManager *self,
+                                      double             frac)
+{
+  static const double presets[] = { 1.0 / 3, 0.5, 2.0 / 3, 1.0 };
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  double cur;
+  guint i;
+
+  if (!lw)
+    return FALSE;
+  if (frac > 0)
+    return scroll_op (self, SCROLL_WIDTH, CLAMP (frac, 0.1, 1.0));
+
+  cur = layout_tree_get_column_width (ws->tree, lw);
+  frac = presets[0];
+  for (i = 0; i < G_N_ELEMENTS (presets); i++)
+    {
+      if (presets[i] > cur + 0.01)
+        {
+          frac = presets[i];
+          break;
+        }
+    }
+  return scroll_op (self, SCROLL_WIDTH, frac);
+}
+
+gboolean meta_layout_manager_center_column (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_CENTER, 0); }
+gboolean meta_layout_manager_consume_into_column (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_CONSUME, 0); }
+gboolean meta_layout_manager_expel_from_column (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_EXPEL, 0); }
+gboolean meta_layout_manager_move_column (MetaLayoutManager *self, int step)
+{ return scroll_op (self, SCROLL_MOVE, step); }
+
 
 MetaLayoutMode
 meta_layout_manager_get_mode (MetaLayoutManager *self,
@@ -2990,10 +3147,11 @@ meta_layout_manager_dump (MetaLayoutManager *self)
               MtkRectangle r;
 
               meta_window_get_frame_rect (lw->window, &r);
-              g_string_append_printf (s, " %s%s%s%s{%d,%d %dx%d}",
+              g_string_append_printf (s, " %s%s%s%s%s{%d,%d %dx%d}",
                                       meta_window_get_title (lw->window),
                                       lw->hidden_by_layout ? "(hidden)" : "",
                                       lw->hidden_by_stack ? "(tab)" : "",
+                                      lw->hidden_by_view ? "(off)" : "",
                                       lw->floating ? "(float)" : "",
                                       r.x, r.y, r.width, r.height);
             }
@@ -3092,6 +3250,7 @@ parse_options (MetaLayoutManager *self,
   self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
   self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
+  self->column_width = CLAMP (json_object_get_double_member_with_default (cfg, "scroll_column_width", 0.5), 0.1, 1.0);
   self->stack_new_windows = json_object_get_boolean_member_with_default (cfg, "stack_new_windows", FALSE);
   {
     const char *header = json_object_get_string_member_with_default (cfg, "stack_header", "horizontal");
@@ -3188,6 +3347,7 @@ layout_reload_config (MetaLayoutManager *self)
   self->min_ratio = scratch.min_ratio;
   self->new_split = scratch.new_split;
   self->tab_height = scratch.tab_height;
+  self->column_width = scratch.column_width;
   self->stack_new_windows = scratch.stack_new_windows;
   self->ws_axis = scratch.ws_axis;
   self->spill_skip_empty = scratch.spill_skip_empty;

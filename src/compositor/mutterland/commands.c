@@ -522,6 +522,55 @@ cmd_move_tab (MetaPlugin *plugin, char **argv)
   return FALSE;
 }
 
+/* setColumnWidth <fraction 0.1-1 | next> (scrolling workspaces) */
+static gboolean
+cmd_set_column_width (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+
+  if (!l || !argv[1])
+    return FALSE;
+  if (g_str_equal (argv[1], "next"))
+    return meta_layout_manager_set_column_width (l, 0);
+  return g_ascii_strtod (argv[1], NULL) > 0 &&
+         meta_layout_manager_set_column_width (l, g_ascii_strtod (argv[1], NULL));
+}
+
+static gboolean
+cmd_center_column (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_center_column (l);
+}
+
+static gboolean
+cmd_consume (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_consume_into_column (l);
+}
+
+static gboolean
+cmd_expel (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_expel_from_column (l);
+}
+
+static gboolean
+cmd_move_column_left (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_move_column (l, -1);
+}
+
+static gboolean
+cmd_move_column_right (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_move_column (l, 1);
+}
+
 static gboolean
 cmd_rotate_group (MetaPlugin *plugin, char **argv)
 {
@@ -579,6 +628,12 @@ static const Command commands[] = {
   { "unstackWindow", cmd_unstack },
   { "focusTab", cmd_focus_tab },
   { "moveTab", cmd_move_tab },
+  { "setColumnWidth", cmd_set_column_width },
+  { "centerColumn", cmd_center_column },
+  { "consumeIntoColumn", cmd_consume },
+  { "expelFromColumn", cmd_expel },
+  { "moveColumnLeft", cmd_move_column_left },
+  { "moveColumnRight", cmd_move_column_right },
   { "slideBegin", cmd_slide_begin },
   { "slideUpdate", cmd_slide_update },
   { "slideEnd", cmd_slide_end },

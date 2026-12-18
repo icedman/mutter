@@ -69,6 +69,8 @@ Implement [STACKS.md](STACKS.md) in its own order: tree node and unit tests, the
 
 ### 1b. Scrolling (niri-style) workspace mode
 
+**Status: v1 implemented** ([SCROLLING.md](SCROLLING.md)): columns, view offset, hidden off-view columns, column width, consume/expel, move column. Not done: animated pan, 3-finger pan gesture, two-monitor and hardware checks. The text below is the original plan.
+
 Add a third workspace mode next to `tiling` and `floating`: **`scrolling`**. Windows are columns on a horizontal strip wider than the monitor; the view pans to keep the focused column visible. A column holds one or more windows stacked vertically, so a column is simply a vertical SPLIT (or a STACK once 1a lands) under a root horizontal split.
 
 Why it fits the tree:
@@ -140,7 +142,7 @@ Client-requested blur exists (`ext-background-effect`, `blur-effect.c`). Add **c
 Today: one global duration, `OUT_QUAD`, fixed 150 ms map/destroy, and a velocity-aware slide.
 
 - **Named curves.** A small table: `ease-out-quad`, `ease-out-cubic`, `ease-out-expo`, plus user cubic Bezier points, selectable per effect (`geometry`, `map`, `destroy`, `workspace`, `scroll`).
-- **Springs: first version done** (`animations.spring`, geometry, map and post-slide settle; see [ANIMATION.md](ANIMATION.md)). Remaining: feed release velocity into the spring for gestures, per-effect switches.
+- **Springs: first version done** (`animations.spring`, geometry and map; see [ANIMATION.md](ANIMATION.md)). Remaining: feed release velocity into the spring for gestures, per-effect switches.
 - **Springs for gesture-driven motion** (workspace slide and scrolling pan): critically damped spring, which turns release velocity into natural continuation instead of the current `3 * distance / velocity` formula. Do it in a pure, unit-tested helper (`layout-anim.c`), then use it only where the input is a gesture; keep eased curves elsewhere.
 - **Per-effect switches** (listed as a gap in [ANIMATION.md](ANIMATION.md)).
 - Effects: workspace-switch style options (slide, fade), window open styles (popin, slide).
@@ -202,7 +204,7 @@ Per-workspace optional tiling, tree of groups, stacks, directional focus with wo
 | Capability | Hyprland | River | Niri | Mutterland |
 |---|---|---|---|---|
 | Tree/dwindle tiling | yes | via generator | no (columns) | yes |
-| Scrolling columns | plugin | via generator | yes | planned (1b) |
+| Scrolling columns | plugin | via generator | yes | v1 (1b), no animated pan yet |
 | Tabbed groups | yes | no | yes (tabbed columns) | designed (1a) |
 | Scratchpad | yes | via tags | no | planned (1d) |
 | Window rules | yes | partial | yes | basic (`floating`, `workspace`) |
