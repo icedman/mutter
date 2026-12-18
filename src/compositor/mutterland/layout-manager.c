@@ -22,6 +22,7 @@
 #include "compositor/mutterland/plugin-events.h"
 #include "compositor/mutterland/layout-tree.h"
 #include "compositor/mutterland/layout-focus.h"
+#include "compositor/mutterland/layout-tabbar.h"
 #include "clutter/clutter.h"
 #include "meta/compositor.h"
 #include "meta/display.h"
@@ -133,6 +134,8 @@ struct _MetaLayoutManager
   gboolean spill_skip_empty;
   int step;                  /* px for floating nudge / resize */
   int new_split;             /* -1 auto, else LayoutOrientation */
+  int tab_height;            /* stack tab bar height in px, 0: no tab bars */
+  GPtrArray *tabbars;        /* ClutterActor*, "monitor" data = LMonitor index */
 
   GPtrArray *rules;          /* LRule* */
   GPtrArray *monitors;       /* LMonitor* */
@@ -520,8 +523,116 @@ lwin_tree_add (MetaLayoutManager *self,
 
 static void watchdog_kick (MetaLayoutManager *self);
 static void ws_sync_stacks (LWorkspace *ws, gboolean show_only, gboolean hide_only);
+static void arrange_workspace (MetaLayoutManager *self, int monitor, int index);
+static void activate_lwin (MetaLayoutManager *self, LWin *lw);
+static gboolean stack_changed (MetaLayoutManager *self, LWin *lw, LWin *focus);
 
 static int arranging; /* >0 while we change maximize state ourselves */
+
+/* A stacked tile gives its top strip to the tab bar: stores that strip in
+ * @bar and shrinks the leaf's rect to what is left for the window. */
+static gboolean
+stack_header_split (MetaLayoutManager *self,
+                    LWorkspace        *ws,
+                    LayoutLeafRect    *leaf,
+                    MtkRectangle      *bar)
+{
+  if (self->tab_height <= 0 || !layout_tree_is_stacked (ws->tree, leaf->window))
+    return FALSE;
+
+  *bar = (MtkRectangle) { leaf->rect.x, leaf->rect.y, leaf->rect.width,
+                          MIN (self->tab_height, leaf->rect.height / 2) };
+  leaf->rect.y += bar->height;
+  leaf->rect.height -= bar->height;
+  return TRUE;
+}
+
+/* --- stack tab bars ------------------------------------------------------ */
+
+static void
+tabbars_clear (MetaLayoutManager *self,
+               int                monitor)
+{
+  guint i;
+
+  for (i = self->tabbars->len; i > 0; i--)
+    {
+      ClutterActor *bar = g_ptr_array_index (self->tabbars, i - 1);
+
+      if (monitor < 0 ||
+          GPOINTER_TO_INT (g_object_get_data (G_OBJECT (bar), "monitor")) == monitor)
+        {
+          g_ptr_array_remove_index (self->tabbars, i - 1);
+          clutter_actor_destroy (bar);
+        }
+    }
+}
+
+static void
+tabbars_set_visible (MetaLayoutManager *self,
+                     gboolean           visible)
+{
+  guint i;
+
+  for (i = 0; i < self->tabbars->len; i++)
+    {
+      ClutterActor *bar = g_ptr_array_index (self->tabbars, i);
+
+      if (visible)
+        clutter_actor_show (bar);
+      else
+        clutter_actor_hide (bar);
+    }
+}
+
+static void
+on_tab_clicked (gpointer    user_data,
+                MetaWindow *window,
+                guint       button)
+{
+  MetaLayoutManager *self = user_data;
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+  LWorkspace *ws;
+
+  if (!lw)
+    return;
+
+  if (button == 2)
+    {
+      meta_window_delete (window, meta_display_get_current_time_roundtrip (self->display));
+      return;
+    }
+
+  ws = lwin_workspace (self, lw);
+  if (layout_tree_stack_activate (ws->tree, lw))
+    arrange_workspace (self, lw->monitor, lw->workspace);
+  activate_lwin (self, lw);
+}
+
+/* Builds the bar of the stack @active_lw is the visible tab of. */
+static void
+tabbar_add (MetaLayoutManager *self,
+            LWorkspace        *ws,
+            int                monitor,
+            LWin              *active_lw,
+            const MtkRectangle *rect)
+{
+  MetaCompositor *compositor = meta_display_get_compositor (self->display);
+  ClutterActor *group = meta_compositor_get_window_group (compositor);
+  g_autoptr (GPtrArray) windows = g_ptr_array_new ();
+  GList *tabs = layout_tree_get_stack (ws->tree, active_lw), *l;
+  ClutterActor *bar;
+
+  for (l = tabs; l; l = l->next)
+    g_ptr_array_add (windows, ((LWin *) l->data)->window);
+  g_list_free (tabs);
+
+  bar = layout_tabbar_new (rect, windows, active_lw->window, on_tab_clicked, self);
+  g_object_set_data (G_OBJECT (bar), "monitor", GINT_TO_POINTER (monitor));
+  clutter_actor_insert_child_above (group, bar,
+                                    CLUTTER_ACTOR (meta_window_get_compositor_private (active_lw->window)));
+  g_ptr_array_add (self->tabbars, bar);
+}
 
 static void
 arrange_workspace (MetaLayoutManager *self,
@@ -538,6 +649,8 @@ arrange_workspace (MetaLayoutManager *self,
 
   if (!mon || index != mon->active)
     return;
+
+  tabbars_clear (self, monitor);
 
   ws = g_ptr_array_index (mon->workspaces, index);
   if (ws->mode != META_LAYOUT_MODE_TILING)
@@ -556,13 +669,16 @@ arrange_workspace (MetaLayoutManager *self,
     {
       LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
       LWin *lw = leaf->window;
-      MtkRectangle cur;
+      MtkRectangle cur, bar;
 
       if (leaf->hidden)
         continue;
 
       if (meta_window_is_fullscreen (lw->window))
         continue;
+
+      if (stack_header_split (self, ws, leaf, &bar))
+        tabbar_add (self, ws, monitor, lw, &bar);
 
       if (meta_window_is_maximized (lw->window))
         {
@@ -671,13 +787,14 @@ workspace_misplaced (MetaLayoutManager *self,
     {
       LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
       LWin *lw = leaf->window;
-      MtkRectangle cur;
+      MtkRectangle cur, bar;
 
       /* Maximized is the user's choice; leave it alone. */
       if (lw->hidden_by_layout || leaf->hidden || meta_window_is_fullscreen (lw->window) ||
           meta_window_is_maximized (lw->window))
         continue;
 
+      stack_header_split (self, ws, leaf, &bar);
       meta_window_get_frame_rect (lw->window, &cur);
       /* Clients with a resize increment (terminals) round the size down to
        * their cell grid, so a smaller-by-less-than-a-cell size is fine. */
@@ -1356,6 +1473,7 @@ grab_release (MetaLayoutManager *self)
       g_object_remove_weak_pointer (G_OBJECT (actor), (gpointer *) &l->data);
     }
   g_list_free (hidden);
+  tabbars_set_visible (self, TRUE);
 
   if (clip)
     clutter_actor_destroy (clip);
@@ -1395,7 +1513,6 @@ slide_settle (MetaLayoutManager *self,
     }
 }
 
-static void     activate_lwin    (MetaLayoutManager *self, LWin *lw);
 static LWin    *workspace_entry  (MetaLayoutManager *self, int monitor,
                                   LWorkspace *ws, LayoutDirection dir, int cross_pos);
 
@@ -1543,6 +1660,9 @@ grab_begin_internal (MetaLayoutManager *self,
   mon = get_monitor (self, monitor);
   if (!mon)
     return FALSE;
+
+  /* The clones do not show tab bars; hide them while the slide runs. */
+  tabbars_set_visible (self, FALSE);
 
   memset (g, 0, sizeof (*g));
   g->active = TRUE;
@@ -1860,6 +1980,7 @@ meta_layout_manager_set_mode (MetaLayoutManager *self,
     {
       /* Every tab is a window of its own again. */
       ws_sync_stacks (ws, FALSE, FALSE);
+      tabbars_clear (self, monitor);
       for (l = ws->windows; l; l = l->next)
         {
           LWin *lw = l->data;
@@ -2096,6 +2217,22 @@ meta_layout_manager_focus_direction (MetaLayoutManager *self,
   else if (ws->mode == META_LAYOUT_MODE_TILING && layout_tree_contains (ws->tree, lw))
     {
       ws_prepare_tree (self, lw->monitor, ws);
+
+      /* Inside a stack left/right walk the tabs; at either end fall through
+       * to the neighbour search like any other tile. */
+      if (layout_tree_is_stacked (ws->tree, lw) &&
+          (dir == LAYOUT_DIR_LEFT || dir == LAYOUT_DIR_RIGHT))
+        {
+          GList *tabs = layout_tree_get_stack (ws->tree, lw);
+          GList *at = g_list_find (tabs, lw);
+          GList *next = at ? (dir == LAYOUT_DIR_LEFT ? at->prev : at->next) : NULL;
+          LWin *tab = next ? next->data : NULL;
+
+          g_list_free (tabs);
+          if (tab && layout_tree_stack_activate (ws->tree, tab))
+            return stack_changed (self, lw, tab);
+        }
+
       target = layout_tree_neighbor (ws->tree, lw, dir);
     }
   else
@@ -2754,8 +2891,9 @@ meta_layout_manager_dump (MetaLayoutManager *self)
   guint m;
   int w;
 
-  g_message ("LAYOUT focus='%s' wrap=%d",
-             focus ? meta_window_get_title (focus) : "(none)", self->wrap);
+  g_message ("LAYOUT focus='%s' wrap=%d bars=%u",
+             focus ? meta_window_get_title (focus) : "(none)", self->wrap,
+             self->tabbars->len);
 
   for (m = 0; m < self->monitors->len; m++)
     {
@@ -2877,6 +3015,18 @@ parse_options (MetaLayoutManager *self,
   self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
   {
+    const char *header = json_object_get_string_member_with_default (cfg, "stack_header", "horizontal");
+
+    if (g_strcmp0 (header, "none") == 0)
+      self->tab_height = 0;
+    else
+      {
+        if (g_strcmp0 (header, "horizontal") != 0)
+          g_message ("Layout: stack_header '%s' is not supported (horizontal, none); using horizontal", header);
+        self->tab_height = CLAMP ((int) json_object_get_int_member_with_default (cfg, "tab_height", 28), 16, 100);
+      }
+  }
+  {
     const char *split = json_object_get_string_member_with_default (cfg, "new_split", "auto");
 
     if (g_str_equal (split, "horizontal"))
@@ -2958,6 +3108,7 @@ layout_reload_config (MetaLayoutManager *self)
   self->step = scratch.step;
   self->min_ratio = scratch.min_ratio;
   self->new_split = scratch.new_split;
+  self->tab_height = scratch.tab_height;
   self->ws_axis = scratch.ws_axis;
   self->spill_skip_empty = scratch.spill_skip_empty;
 
@@ -3000,6 +3151,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
     return NULL;
 
   self = g_new0 (MetaLayoutManager, 1);
+  self->tabbars = g_ptr_array_new ();
   self->explicit_monitor = -1;
   self->plugin = plugin;
   self->display = meta_plugin_get_display (plugin);
@@ -3057,6 +3209,8 @@ meta_layout_manager_free (MetaLayoutManager *self)
     default_manager = NULL;
 
   grab_release (self);
+  tabbars_clear (self, -1);
+  g_clear_pointer (&self->tabbars, g_ptr_array_unref);
   if (self->events_id)
     meta_plugin_events_disconnect (self->events_id);
   g_clear_signal_handler (&self->focus_id, self->display);

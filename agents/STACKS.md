@@ -2,13 +2,17 @@
 
 Design for tabbed groups in the tiling tree, so stacks can be added without re-deriving it.
 
-**Status:** tree layer and manager integration are implemented (commands, hiding, tests). Not yet: focus integration with directional focus, tab bar UI, rule `stack`, config keys below. Implementation differs from the node sketch in section 2: a stack is a **leaf node with a `tabs` array** (the active tab is the leaf's window), so splits, resize, neighbour, rotate and focus work unchanged.
+**Status:** tree, manager, directional focus and a tab bar are implemented. Not yet: vertical header, tab bar styling from config colours, tab drag-reorder, the rule `"stack"` and `stack_new_windows`. Implementation differs from the node sketch in section 2: a stack is a **leaf node with a `tabs` array** (the active tab is the leaf's window), so splits, resize, neighbour, rotate and focus work unchanged.
+
+Focus: `focusWindowLeft/Right` inside a stack walks the tabs; at either end it falls through to the neighbour search and workspace spill. Entering a stack from a neighbour lands on its active tab. Up/Down ignore tabs.
+
+Tab bar: `layout-tabbar.c` builds one strip of `ClutterText` cells per stack (rebuilt on every arrange, parented in the window group just above the active tab). The stack's top `tab_height` px are reserved for it. Click selects, middle click closes. Hidden during workspace slides (the slide clones do not include bars). The watchdog and arrange share `stack_header_split`. The layout dump prints `bars=N`.
 
 Commands: `toggleStack` (dissolve the focused stack, or fold the parent split's windows into one), `stackWindow{Left,Right,Top,Bottom}` (join the neighbour's tile as a tab), `unstackWindow`, `focusTab next|previous|N` (1-based), `moveTab left|right`. Hiding uses `LWin.hidden_by_stack` beside `hidden_by_layout` and `user_minimized`; `ws_sync_stacks` runs after every arrange (show first, hide last). External unminimize of an inactive tab activates it. Layout dump marks hidden tabs `(tab)` and the tree dump `(S a [b] c)`.
 
 ## Config keys (not yet implemented)
 
-Under `"layout"`: `stack_header` (`"horizontal"`|`"vertical"`|`"none"`, default `horizontal`), `tab_height` (28), `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it). Not yet in [CONFIG.md](CONFIG.md#layout).
+Implemented under `"layout"`: `stack_header` (`"horizontal"` default, or `"none"` for no bar; `"vertical"` is not supported and logs a message), `tab_height` (28, 16 to 100). Not yet: `stack_new_windows` (`false`; when true, a new window joins the focused window's stack instead of splitting it). 
 
 ## Source files (to be touched)
 

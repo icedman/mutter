@@ -17,7 +17,7 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 
 | Part | Reloaded |
 |---|---|
-| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
+| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
 | `rules` | Replaced. Rules still only run when a window is first mapped, so open windows are not moved |
 | `bindings`, `vars` | Replaced (all old grabs released, new ones grabbed) |
 | `animations` | Re-read |
@@ -77,6 +77,8 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `min_size` | int px | `120` | 1–2000, smallest window dimension when resizing |
 | `step` | int px | `40` | 1–1000, `resizeWindow*` increment (a negative argument, e.g. `resizeWindowRight -40`, moves that edge inward = shrink) |
 | `min_ratio` | float | `0.1` | 0.01–0.5, smallest split share |
+| `stack_header` | string | `"horizontal"` | `"horizontal"` shows a tab bar on stacks, `"none"` hides it ([STACKS.md](STACKS.md)) |
+| `tab_height` | int | `28` | Tab bar height, 16 to 100 |
 | `new_split` | string | `"auto"` | `"auto"` (wide→horizontal, tall→vertical), `"horizontal"`, `"vertical"` |
 
 Runtime changes (not persisted): `setOption <name> <value>` for `wrap_workspaces`, `spill_skip_empty` (`on|off`), `workspace_axis` (`horizontal|vertical|both`), `new_split` (`auto|horizontal|vertical`), `gap`, `outer_gap`, `step` (integer).
