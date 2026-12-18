@@ -140,6 +140,7 @@ Client-requested blur exists (`ext-background-effect`, `blur-effect.c`). Add **c
 Today: one global duration, `OUT_QUAD`, fixed 150 ms map/destroy, and a velocity-aware slide.
 
 - **Named curves.** A small table: `ease-out-quad`, `ease-out-cubic`, `ease-out-expo`, plus user cubic Bezier points, selectable per effect (`geometry`, `map`, `destroy`, `workspace`, `scroll`).
+- **Springs: first version done** (`animations.spring`, geometry, map and slide; see [ANIMATION.md](ANIMATION.md)). Remaining: feed release velocity into the spring for gestures, per-effect switches.
 - **Springs for gesture-driven motion** (workspace slide and scrolling pan): critically damped spring, which turns release velocity into natural continuation instead of the current `3 * distance / velocity` formula. Do it in a pure, unit-tested helper (`layout-anim.c`), then use it only where the input is a gesture; keep eased curves elsewhere.
 - **Per-effect switches** (listed as a gap in [ANIMATION.md](ANIMATION.md)).
 - Effects: workspace-switch style options (slide, fade), window open styles (popin, slide).

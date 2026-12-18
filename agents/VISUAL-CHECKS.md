@@ -19,12 +19,17 @@ What has been verified by looking at pixels, and what still needs a person on re
 
 Limits: floating layout, one scale. `MUTTER_DEBUG_DUMMY_MONITOR_SCALES` does not affect `--virtual-monitor`, so HiDPI and fractional-scale seams are **not** checked. Animations are disabled in this test, so it says nothing about motion.
 
+## Spring motion
+
+Not part of the automated pixel test. A one-off headless burst of `grim` shots while a second tiled window opened (spring `damping 0.4`, 600 ms) showed the dividing edge go 1277 → 1203 → 703 → 568 → 640 → 625 → 634 → 638 → 636 → 635: it overshoots the final 635 and rings in. With spring off the same run approaches 635 without crossing it. This proves the curve is applied, not that it feels good.
+
 ## Hardware checklist (not done)
 
 Run in a real session and tick off with date and notes.
 
 - [ ] Border at scale 1.5 and 2: no seam at the corners, thickness correct.
 - [ ] Border while a window is being resized and dragged (handles, drag strip).
+- [ ] Spring (`animations.spring.enabled`): tune `damping` and `duration` by eye; check tiling, map pop and workspace slide for jitter or clipped overshoot.
 - [ ] Window geometry FLIP when tiles change: smooth, ends exactly on the layout.
 - [ ] Map and destroy animation: no flash, no stuck ghost actor.
 - [ ] FLIP and border together: the border follows the window and does not trail it.

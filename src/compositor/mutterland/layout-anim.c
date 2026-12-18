@@ -10,7 +10,9 @@
 #include "config.h"
 
 #include "compositor/mutterland/layout-anim.h"
+#include "compositor/mutterland/layout-spring.h"
 
+#include <gobject/gvaluecollector.h>
 #include <stdarg.h>
 #include <stdlib.h>
 
@@ -18,6 +20,9 @@ static gboolean anim_enabled = TRUE;
 static unsigned int anim_duration = 200;
 static unsigned int slide_min = 100;
 static unsigned int slide_max = 350;
+static gboolean spring_on = FALSE;
+static double spring_damping = 0.6;
+static unsigned int spring_duration = 450;
 
 typedef struct
 {
@@ -49,6 +54,9 @@ layout_anim_configure (JsonObject *root)
   anim_duration = 200;
   slide_min = 100;
   slide_max = 350;
+  spring_on = FALSE;
+  spring_damping = 0.6;
+  spring_duration = 450;
 
   if (!root || !json_object_has_member (root, "animations") ||
       !JSON_NODE_HOLDS_OBJECT (json_object_get_member (root, "animations")))
@@ -63,6 +71,39 @@ layout_anim_configure (JsonObject *root)
   slide_min = CLAMP (v, 0, 2000);
   v = json_object_get_int_member_with_default (cfg, "workspace_max", 350);
   slide_max = CLAMP (v, (int) slide_min, 2000);
+
+  if (json_object_has_member (cfg, "spring") &&
+      JSON_NODE_HOLDS_OBJECT (json_object_get_member (cfg, "spring")))
+    {
+      JsonObject *sp = json_object_get_object_member (cfg, "spring");
+
+      spring_on = json_object_get_boolean_member_with_default (sp, "enabled", FALSE);
+      spring_damping = CLAMP (json_object_get_double_member_with_default (sp, "damping", 0.6),
+                              0.1, 2.0);
+      v = json_object_get_int_member_with_default (sp, "duration", 450);
+      spring_duration = CLAMP (v, 50, 3000);
+    }
+}
+
+gboolean
+layout_anim_spring_enabled (void)
+{
+  return spring_on;
+}
+
+unsigned int
+layout_anim_spring_duration (void)
+{
+  return spring_duration;
+}
+
+static gdouble
+spring_progress (ClutterTimeline *timeline,
+                 gdouble          elapsed,
+                 gdouble          total,
+                 gpointer         user_data)
+{
+  return layout_spring_progress (total > 0 ? elapsed / total : 1, spring_damping);
 }
 
 gboolean
@@ -117,6 +158,9 @@ layout_anim_actor_to (ClutterActor        *actor,
 {
   ClutterTransition *transition;
   gboolean animate = layout_anim_enabled () && duration > 0;
+  gboolean spring = animate && spring_on && mode != CLUTTER_LINEAR;
+  const char *name;
+  GPtrArray *names = g_ptr_array_new ();
   va_list args;
 
   g_return_if_fail (CLUTTER_IS_ACTOR (actor));
@@ -127,10 +171,47 @@ layout_anim_actor_to (ClutterActor        *actor,
   clutter_actor_set_easing_duration (actor, animate ? duration : 0);
 
   va_start (args, first_property);
-  g_object_set_valist (G_OBJECT (actor), first_property, args);
+  for (name = first_property; name; name = va_arg (args, const char *))
+    {
+      GParamSpec *pspec = g_object_class_find_property (G_OBJECT_GET_CLASS (actor), name);
+      g_auto (GValue) value = G_VALUE_INIT;
+      char *error = NULL;
+
+      if (!pspec)
+        {
+          g_warning ("layout_anim_actor_to: no property '%s'", name);
+          break;
+        }
+
+      G_VALUE_COLLECT_INIT (&value, pspec->value_type, args, 0, &error);
+      if (error)
+        {
+          g_warning ("layout_anim_actor_to: %s", error);
+          g_free (error);
+          break;
+        }
+
+      g_object_set_property (G_OBJECT (actor), name, &value);
+      g_ptr_array_add (names, (gpointer) g_intern_string (name));
+    }
   va_end (args);
 
   transition = animate ? clutter_actor_get_transition (actor, first_property) : NULL;
+
+  if (spring && transition)
+    {
+      guint i;
+
+      for (i = 0; i < names->len; i++)
+        {
+          ClutterTransition *t = clutter_actor_get_transition (actor, names->pdata[i]);
+
+          if (t)
+            clutter_timeline_set_progress_func (CLUTTER_TIMELINE (t),
+                                                spring_progress, NULL, NULL);
+        }
+    }
+  g_ptr_array_free (names, TRUE);
   clutter_actor_restore_easing_state (actor);
 
   if (!transition)
@@ -152,6 +233,20 @@ layout_anim_actor_to (ClutterActor        *actor,
                              G_CALLBACK (on_transition_stopped), data,
                              (GClosureNotify) anim_data_free, 0);
     }
+}
+
+void
+layout_anim_apply_spring (ClutterActor *actor,
+                          const char   *property)
+{
+  ClutterTransition *t;
+
+  if (!spring_on || !layout_anim_enabled ())
+    return;
+
+  t = clutter_actor_get_transition (actor, property);
+  if (t)
+    clutter_timeline_set_progress_func (CLUTTER_TIMELINE (t), spring_progress, NULL, NULL);
 }
 
 void

@@ -5,8 +5,10 @@
 #include "config.h"
 
 #include <glib.h>
+#include <math.h>
 
 #include "compositor/mutterland/layout-focus.h"
+#include "compositor/mutterland/layout-spring.h"
 #include "compositor/mutterland/layout-tree.h"
 
 #define W(n) GINT_TO_POINTER (n)
@@ -626,6 +628,43 @@ test_random_invariants (void)
   layout_tree_free (t);
 }
 
+static void
+test_spring (void)
+{
+  double d;
+
+  for (d = 0.1; d <= 2.0; d += 0.15)
+    {
+      double prev_t, last = 0;
+      int i;
+
+      g_assert_cmpfloat (layout_spring_progress (-1, d), ==, 0);
+      g_assert_cmpfloat (layout_spring_progress (0, d), ==, 0);
+      g_assert_cmpfloat (layout_spring_progress (1, d), ==, 1);
+      g_assert_cmpfloat (layout_spring_progress (5, d), ==, 1);
+
+      /* Settled close to 1 just before the end. */
+      g_assert_cmpfloat (fabs (layout_spring_progress (0.999, d) - 1), <, 0.01);
+
+      /* Always finite. */
+      for (i = 0, prev_t = 0; i <= 1000; i++, prev_t = i / 1000.0)
+        {
+          last = layout_spring_progress (prev_t, d);
+          g_assert_true (isfinite (last));
+        }
+
+      if (d >= 1.0)
+        g_assert_cmpfloat (layout_spring_peak (d), <=, 1.0 + 1e-9);
+      else
+        g_assert_cmpfloat (layout_spring_peak (d), >, 1.0);
+    }
+
+  /* Less damping overshoots more. */
+  g_assert_cmpfloat (layout_spring_peak (0.4), >, layout_spring_peak (0.7));
+  /* Known value: zeta 0.5 peaks near 1.16 (e^(-pi*0.5/sqrt(0.75)) = 0.163). */
+  g_assert_cmpfloat (fabs (layout_spring_peak (0.5) - 1.163), <, 0.01);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -643,6 +682,7 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/tree/rotate", test_rotate);
   g_test_add_func ("/layout/tree/move", test_move);
   g_test_add_func ("/layout/tree/min-size", test_min_size);
+  g_test_add_func ("/layout/spring", test_spring);
   g_test_add_func ("/layout/tree/random-invariants", test_random_invariants);
   g_test_add_func ("/layout/focus/floating", test_floating_focus);
   g_test_add_func ("/layout/focus/spill", test_spill);

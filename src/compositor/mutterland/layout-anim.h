@@ -35,6 +35,13 @@ unsigned int layout_anim_duration      (void);
 unsigned int layout_anim_slide_min     (void);
 unsigned int layout_anim_slide_max     (void);
 
+/* Spring mode ("animations.spring"): when enabled, transitions started by
+ * layout_anim_actor_to() use a damped-spring progress curve instead of the
+ * easing mode, and layout_anim_spring_duration() is the settle time callers
+ * use for geometry changes. */
+gboolean     layout_anim_spring_enabled  (void);
+unsigned int layout_anim_spring_duration (void);
+
 /* Animate properties of @actor from their *current* value to the given ones
  * (NULL-terminated name/value list, as for g_object_set()). A running
  * animation of the same first property is replaced; its callback then runs
@@ -50,3 +57,9 @@ void layout_anim_actor_to (ClutterActor        *actor,
 
 /* Drop running transitions of @actor, leaving it at its current value. */
 void layout_anim_actor_stop (ClutterActor *actor);
+
+/* Give an already started transition of @property the spring curve (no-op
+ * when spring mode or animations are off). For callers that start their own
+ * transitions. */
+void layout_anim_apply_spring (ClutterActor *actor,
+                               const char   *property);

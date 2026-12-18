@@ -424,7 +424,9 @@ lwin_apply_rect (MetaLayoutManager  *self,
   clutter_actor_set_translation (actor, vx - r->x, vy - r->y, 0);
   clutter_actor_set_scale (actor, vw / r->width, vh / r->height);
 
-  layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD, layout_anim_duration (),
+  layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD,
+                        layout_anim_spring_enabled () ? layout_anim_spring_duration ()
+                                                      : layout_anim_duration (),
                         NULL, NULL,
                         "translation-x", 0.f, "translation-y", 0.f,
                         "scale-x", 1.0, "scale-y", 1.0, NULL);

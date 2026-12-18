@@ -325,6 +325,9 @@ get_animation_duration (Animation animation)
   if (is_animations_disabled ())
     return 0;
 
+  if (animation == ANIMATION_MAP && layout_anim_spring_enabled ())
+    return layout_anim_spring_duration ();
+
   return animation_durations[animation];
 }
 
@@ -1236,6 +1239,8 @@ map_effect_start (MetaPlugin      *plugin,
                                   "scale-x", 1.0,
                                   "scale-y", 1.0,
                                   NULL);
+  layout_anim_apply_spring (actor, "scale-x");
+  layout_anim_apply_spring (actor, "scale-y");
   if (apriv->tml_map)
     {
       data->actor = actor;

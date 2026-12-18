@@ -42,6 +42,7 @@ Gestures drive `grab_begin/update/end` on the layout manager (one `LGrab` at a t
 
 ## Config keys
 
+- `animations.spring` (`enabled`, `damping`, `duration`): damped-spring curve for geometry FLIP, map and workspace slide, off by default. The curve is the pure helper `layout-spring.c` (unit test `/layout/spring`); `layout-anim.c` attaches it as a Clutter progress function. `agents/test-spring.sh` checks final state is unchanged. Headless screenshot burst during a tile resize showed overshoot and ringing (edge passed the target by about 65 px at damping 0.4, then settled); feel on real hardware is still to judge.
 - `animations` (`enabled`, `duration`, `workspace_min`, `workspace_max`): [CONFIG.md](CONFIG.md#animations). Map/destroy are fixed at 150 ms with no per-effect switches.
 - Gesture options (`fingers` 3-5 default 4, `threshold`, `threshold_percent`, `flick_velocity`): [CONFIG.md](CONFIG.md#gestures).
 - Env `MUTTER_DEBUG_DISABLE_ANIMATIONS=1` overrides everything.
@@ -67,7 +68,7 @@ The `agents/test-layout*.sh` scripts ([MUTTERLAND.md](MUTTERLAND.md#test-scripts
 - The `size_change` snapshot effect can overlap FLIP when an arrange step unmaximizes a window.
 - FLIP scales the client's old buffer for 200 ms, which blurs text briefly (accepted).
 - Slide previews can be stale for workspaces changed while hidden.
-- No animation for minimize changes (by design); no per-effect config switches.
+- No animation for minimize changes (by design); no per-effect config switches. Spring is global (not per effect) and not yet fed by gesture release velocity: a released swipe uses the existing velocity formula with the spring curve shape.
 - Shadows and borders ride on the `MetaWindowActor` transform; combination with the border effect not visually checked.
 
 ## Agent notes
