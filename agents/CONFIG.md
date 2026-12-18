@@ -2,7 +2,7 @@
 
 Every config key, environment variable and command of Mutterland.
 
-**Status:** keys, ranges and defaults cross-checked against `plugin-config.c`, `layout-manager.c`, `gestures.c`, `ipc-core.c`, `window-behavior.c` and the protocol sources on 2026-12-17. Parsing was verified by reading the code; individual features carry their own status in their documents.
+**Status:** keys, ranges and defaults cross-checked against `plugin-config.c`, `layout-manager.c`, `gestures.c`, `ipc-core.c`, `window-behavior.c` and the protocol sources on 2026-12-17; the stacks, scrolling and spring-gate additions of 2026-12-18 were added afterwards. Parsing was verified by reading the code; individual features carry their own status in their documents.
 
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
@@ -267,7 +267,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
 | Config | `reloadConfig` (see [Reloading](#reloading)) |
-| Layout mode | `layoutToggle`, `layoutSet <tiling\|floating>`, `setOption <name> <value>` |
+| Layout mode | `layoutToggle`, `layoutSet <tiling\|scrolling\|floating>`, `setOption <name> <value>` |
 | Debug / internal | `layoutDump`, `slideBegin`, `slideUpdate <px>`, `slideEnd` |
 
 `workspace` indices are 1-based.
@@ -275,6 +275,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 Notes on the rearrange commands (tiling workspaces):
 - `moveWindow*` follows COSMIC: past a neighbouring window it swaps when the split has two children, and **groups** with it in a perpendicular split when there are three or more (`A|B|C`, focus C, move left → `A|[B/C]`). `toggleOrientation` then flips only the focused window's group. Use `swapWindow*` to always swap.
 - `resizeWindow*` moves the named edge outward by `px` (default `layout.step`); a negative `px` moves it inward (shrink). An edge with no neighbour does nothing.
+- Scrolling workspaces: `resizeWindowLeft/Right` change the width of the window's column by `px` of the view (clamped 0.1 to 1; `Up`/`Down` still resize inside the column). `setColumnWidth next` cycles 1/3, 1/2, 2/3, 1. `centerColumn` centres the focused column. `consumeIntoColumn` pulls the first window of the next column in; `expelFromColumn` pushes the focused window into a new column after its own. Columns not fully in view are hidden (minimized) and slide in when the view pans to them.
 
 ## Source files
 
