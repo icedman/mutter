@@ -73,7 +73,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `spill_skip_empty` | bool | `false` | skip empty workspaces when spilling focus |
 | `gap` | int px | `8` | 0–200, space between windows |
 | `outer_gap` | int px | `8` | 0–200, space to the work-area edge |
-| `watchdog_retries` | int | `1` | 0–10, corrections the misplacement watchdog tries per burst of activity; 0 disables it |
+| `watchdog_retries` | int | `3` | 0–10, corrections the misplacement watchdog tries per burst of activity; 0 disables it |
 | `min_size` | int px | `120` | 1–2000, smallest window dimension when resizing |
 | `step` | int px | `40` | 1–1000, `resizeWindow*` increment (a negative argument, e.g. `resizeWindowRight -40`, moves that edge inward = shrink) |
 | `min_ratio` | float | `0.1` | 0.01–0.5, smallest split share |

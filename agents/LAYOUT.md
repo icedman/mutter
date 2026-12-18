@@ -17,7 +17,7 @@ Per-monitor virtual workspaces with tiling (split tree) and floating modes, dire
 
 ## Config keys
 
-Full tables: [CONFIG.md](CONFIG.md#layout), [CONFIG.md](CONFIG.md#rules), [CONFIG.md](CONFIG.md#gestures), [CONFIG.md](CONFIG.md#animations), [CONFIG.md](CONFIG.md#bindings--vars). Summary of `"layout"` keys (defaults): `enabled` (false), `default` (`floating`|`tiling`), `workspaces` (4, 1-32), `wrap_workspaces` (false), `workspace_axis` (`horizontal`|`vertical`|`both`), `spill_skip_empty` (false), `gap` (8), `outer_gap` (8), `min_size` (120), `min_ratio` (0.1), `new_split` (`auto`|`horizontal`|`vertical`), `step` (40), `watchdog_retries` (1; 0 disables; max 10).
+Full tables: [CONFIG.md](CONFIG.md#layout), [CONFIG.md](CONFIG.md#rules), [CONFIG.md](CONFIG.md#gestures), [CONFIG.md](CONFIG.md#animations), [CONFIG.md](CONFIG.md#bindings--vars). Summary of `"layout"` keys (defaults): `enabled` (false), `default` (`floating`|`tiling`), `workspaces` (4, 1-32), `wrap_workspaces` (false), `workspace_axis` (`horizontal`|`vertical`|`both`), `spill_skip_empty` (false), `gap` (8), `outer_gap` (8), `min_size` (120), `min_ratio` (0.1), `new_split` (`auto`|`horizontal`|`vertical`), `step` (40), `watchdog_retries` (3; 0 disables; max 10).
 
 Runtime, not persisted: `setOption <name> <value>` for `wrap_workspaces`, `spill_skip_empty`, `workspace_axis`, `new_split`, `gap`, `outer_gap`, `step`.
 

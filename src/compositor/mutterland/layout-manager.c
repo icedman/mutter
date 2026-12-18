@@ -3247,7 +3247,7 @@ parse_options (MetaLayoutManager *self,
   self->gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "gap", 8), 0, 200);
   self->outer_gap = CLAMP ((int) json_object_get_int_member_with_default (cfg, "outer_gap", 8), 0, 200);
   self->min_size = CLAMP ((int) json_object_get_int_member_with_default (cfg, "min_size", 120), 1, 2000);
-  self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 1), 0, 10);
+  self->watchdog_retries = CLAMP ((int) json_object_get_int_member_with_default (cfg, "watchdog_retries", 3), 0, 10);
   self->step = CLAMP ((int) json_object_get_int_member_with_default (cfg, "step", 40), 1, 1000);
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
   self->column_width = CLAMP (json_object_get_double_member_with_default (cfg, "scroll_column_width", 0.5), 0.1, 1.0);

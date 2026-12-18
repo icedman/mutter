@@ -209,6 +209,7 @@ typedef struct _ActorPrivate
 
   MtkRectangle old_buffer_rect;
   ClutterActor *actor_clone;
+  guint size_guard_id;      /* thaws a frozen actor whose size-changed never came */
 } ActorPrivate;
 
 /* callback data for when animations complete */
@@ -290,7 +291,12 @@ static void
 free_actor_private (gpointer data)
 {
   if (G_LIKELY (data != NULL))
-    g_free (data);
+    {
+      ActorPrivate *apriv = data;
+
+      g_clear_handle_id (&apriv->size_guard_id, g_source_remove);
+      g_free (data);
+    }
 }
 
 static ActorPrivate *
@@ -1062,6 +1068,28 @@ minimize (MetaPlugin *plugin, MetaWindowActor *window_actor)
     meta_plugin_minimize_completed (plugin, window_actor);
 }
 
+#define SIZE_GUARD_MS 400
+
+static gboolean
+size_guard_cb (gpointer data)
+{
+  MetaWindowActor *window_actor = data;
+  MetaPlugin *plugin = g_object_get_data (G_OBJECT (window_actor), "ml-plugin");
+  ActorPrivate *apriv = get_actor_private (window_actor);
+
+  apriv->size_guard_id = 0;
+
+  if (apriv->actor_clone && !clutter_actor_get_parent (apriv->actor_clone))
+    {
+      g_debug ("size-changed never arrived, thawing window actor");
+      g_clear_pointer (&apriv->actor_clone, clutter_actor_destroy);
+      meta_window_actor_thaw (window_actor);
+      meta_plugin_size_change_completed (plugin, window_actor);
+    }
+
+  return G_SOURCE_REMOVE;
+}
+
 static void
 size_change (MetaPlugin      *plugin,
              MetaWindowActor *window_actor,
@@ -1113,6 +1141,16 @@ size_change (MetaPlugin      *plugin,
 
   apriv->old_buffer_rect = *old_buffer_rect;
   apriv->actor_clone = g_steal_pointer (&actor_clone);
+
+  /* The actor stays frozen (blank, only the border visible) until
+   * size_changed() runs. If the client never ends up changing size (it ignored
+   * or pre-empted the configure) that never happens, so bail out. */
+  g_clear_handle_id (&apriv->size_guard_id, g_source_remove);
+  g_object_ref (window_actor);
+  apriv->size_guard_id = g_timeout_add_full (G_PRIORITY_DEFAULT, SIZE_GUARD_MS,
+                                             size_guard_cb, window_actor,
+                                             g_object_unref);
+  g_object_set_data (G_OBJECT (window_actor), "ml-plugin", plugin);
 }
 
 static void
@@ -1151,6 +1189,7 @@ size_changed (MetaPlugin      *plugin,
   if (clutter_actor_get_parent (apriv->actor_clone))
     return;
 
+  g_clear_handle_id (&apriv->size_guard_id, g_source_remove);
   clutter_actor_add_child (stage, apriv->actor_clone);
   meta_window_actor_thaw (window_actor);
 
@@ -1200,6 +1239,7 @@ size_changed (MetaPlugin      *plugin,
     }
   else
     {
+      g_clear_pointer (&apriv->actor_clone, clutter_actor_destroy);
       meta_plugin_size_change_completed (plugin, window_actor);
     }
 }
