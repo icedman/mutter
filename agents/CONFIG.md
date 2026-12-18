@@ -172,6 +172,7 @@ Optional Wayland globals, each a boolean under `protocols`:
 |---|---|---|
 | `output_management` | `zwlr_output_manager_v1` (display settings; apply uses a temporary config, test uses verify) | `true` |
 | `gamma` | `zwlr_gamma_control_manager_v1` (night-light tools; takes over via the color device's calibration mode, restored when the client exits) | `true` |
+| `output_power` | `zwlr_output_power_manager_v1` (DPMS: `dms dpms`, `wlopm`). Mutter has one global power-save mode, so the display only blanks once every active output was asked to be off | `true` |
 | `background_effect` | `ext_background_effect_manager_v1` (backdrop blur of a client-chosen region; the blur effect sits ahead of the window border effect on the window actor) | `true` |
 | `data_control` | `ext_data_control_manager_v1` (clipboard managers, `wl-clipboard --watch`). Any client that binds it can read the clipboard, so it is **off** by default | `false` |
 | `screencopy` | `zwlr_screencopy_manager_v1` v3 (`grim`, `dms screenshot`; `wl_shm` buffers only, output and region capture, optional cursor). Any client that binds it can read everything on screen, so it is **off** by default. Copies fail while the session is locked | `false` |

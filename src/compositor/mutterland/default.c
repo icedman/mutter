@@ -46,6 +46,7 @@
 #include "compositor/mutterland/background-effect.h"
 #include "compositor/mutterland/data-control.h"
 #include "compositor/mutterland/gamma-control.h"
+#include "compositor/mutterland/output-power.h"
 #include "compositor/mutterland/introspect.h"
 #include "compositor/mutterland/screencopy.h"
 #include "compositor/mutterland/output-management.h"
@@ -173,6 +174,7 @@ struct _MetaDefaultPluginPrivate
   MetaIdleNotify *idle_notify;
   MetaOutputManagement *output_management;
   MetaGammaControl *gamma_control;
+  MetaOutputPower *output_power;
   MetaScreencopy *screencopy;
   MetaIntrospect *introspect;
   MetaDataControl *data_control;
@@ -242,6 +244,7 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->screencopy, meta_screencopy_free);
   g_clear_pointer (&priv->introspect, meta_introspect_free);
   g_clear_pointer (&priv->gamma_control, meta_gamma_control_free);
+  g_clear_pointer (&priv->output_power, meta_output_power_free);
   g_clear_pointer (&priv->output_management, meta_output_management_free);
   g_clear_pointer (&priv->idle_notify, meta_idle_notify_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
@@ -549,6 +552,7 @@ start (MetaPlugin *plugin)
   self->priv->idle_notify = meta_idle_notify_new (plugin);
   self->priv->output_management = meta_output_management_new (plugin);
   self->priv->gamma_control = meta_gamma_control_new (plugin);
+  self->priv->output_power = meta_output_power_new (plugin);
   self->priv->screencopy = meta_screencopy_new (plugin);
   self->priv->introspect = meta_introspect_new (plugin);
   self->priv->data_control = meta_data_control_new (plugin);

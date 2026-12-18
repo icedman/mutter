@@ -1089,6 +1089,7 @@ wayland_protocols = [
   ['wlr-gamma-control-unstable-v1', 'private', ],
   ['wlr-layer-shell-unstable-v1', 'private', ],
   ['wlr-output-management-unstable-v1', 'private', ],
+  ['wlr-output-power-management-unstable-v1', 'private', ],
   ['wlr-screencopy-unstable-v1', 'private', ],
   ['xdg-activation', 'staging', 1, ],
   ['xdg-decoration', 'unstable', 1, ],

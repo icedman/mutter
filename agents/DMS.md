@@ -35,7 +35,7 @@ Sample keybindings for DMS: `exec dms screenshot`, `exec dms ipc call spotlight 
 | Blur behind surfaces | `ext_background_effect_manager_v1` | Supported (`protocols.background_effect`, default on) | `background-effect.c`, `blur-effect.c` |
 | Screenshots | `zwlr_screencopy_manager_v1` v3 | Supported (`protocols.screencopy`, default off). `wl_shm` only, no dmabuf. See [SCREENSHOT.md](SCREENSHOT.md) | `screencopy.c` |
 | Screen sharing, shell introspection | `org.gnome.Shell.Introspect` (D-Bus) | Supported. See [OBS.md](OBS.md) | `introspect.c` |
-| Monitor DPMS | `zwlr_output_power_manager_v1` | **Missing** (`dms dpms` has nothing to talk to) | none |
+| Monitor DPMS | `zwlr_output_power_manager_v1` | Supported (`protocols.output_power`, default on). Global only: Mutter has a single power-save mode, so the display blanks once every active output is off. Verified headless with a test client, not with `dms dpms` on real hardware | `output-power.c` |
 | Color management | `wp_color_manager_v1` | Provided by mutter core, not exercised with DMS | core |
 | Brightness, network, bluetooth, audio, notifications | D-Bus / sysfs / logind | Compositor independent, worked | n/a |
 
@@ -45,14 +45,14 @@ Sample keybindings for DMS: `exec dms screenshot`, `exec dms ipc call spotlight 
 - **Consequences of generic mode** (read from `CompositorService.qml`, not observed):
   - no workspace widget data in the bar (`hasWorkspaceIpc` false), no overview, window-rule, layout, input or display config pages, no smart dock;
   - minimize buttons are shown because DMS does not see a tiling compositor, but Mutterland hides windows of other workspaces by minimizing them. Treat that as a conflict;
-  - the generic power backend calls `dms dpms list/on/off`, which needs the missing `wlr-output-power-management`.
+  - the generic power backend calls `dms dpms list/on/off`, which uses `wlr-output-power-management` (now provided, see table).
 - **Workarounds and options:** for a workspace widget use a DMS plugin (`~/.config/DankMaterialShell/plugins`) against `org.mutterland.Compositor` ([IPC.md](IPC.md)). `XDG_CURRENT_DESKTOP` values such as `dwl` or `river` make `Compositor.qml` treat the session as tiling and hide minimize buttons, but that does not change `CompositorService`. The real fix is an upstream DMS entry for this compositor.
 - If the bar does not appear: another `dms` instance running (`pgrep -a dms`, `dms kill`), a `dms.service` unit racing with autostart, or `WAYLAND_DISPLAY` unset (autostart sets it).
 - The sample rule `{"app_id":"org.quickshell","floating":true}` only affects normal windows, not layer surfaces.
 
 ## Known gaps
 
-- `zwlr_output_power_manager_v1` (DPMS).
+- DPMS is global, not per output (Mutter limitation); `dms dpms` itself and real-hardware blanking and wake are unverified.
 - `zwlr_data_control` (wlr variant) for older clipboard tools.
 - DMS-side compositor detection and workspace IPC.
 - Screenshots with `dms screenshot` and `grim`, and the gamma hardware path, are implemented but not yet verified against DMS.

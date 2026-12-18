@@ -96,6 +96,7 @@ All are headless and run from the repository root against the uninstalled `build
 | `agents/test-run.sh` | Nested devkit run (manual testing) |
 | `agents/test-layout*.sh` | Layout: base, `-tiling`, `-focus`, `-ops`, `-rules`, `-monitors`, `-wsmove` ([LAYOUT.md](LAYOUT.md)) |
 | `agents/test-ipc.sh`, `test-ipc-wayland.sh`, `test-ipc-i3.sh` | IPC D-Bus, Wayland protocol bridge, i3 socket ([IPC.md](IPC.md)) |
+| `agents/test-output-power.sh` | `wlr-output-power-management` (global DPMS mapping, one-shot controls) ([DMS.md](DMS.md)) |
 | `agents/test-session-lock.sh` | `ext-session-lock-v1` ([SESSION-LOCK.md](SESSION-LOCK.md)) |
 | `agents/test-introspect.sh` | `org.gnome.Shell.Introspect` ([OBS.md](OBS.md)) |
 
@@ -114,7 +115,7 @@ Everything is in `src/compositor/mutterland/`; `default.c` is the plugin entry p
 | `layer-shell.c` | `zwlr_layer_shell_v1` |
 | `session-lock.c`, `session-lock-logind.c`, `idle-notify.c` | Lock and idle |
 | `ipc-core.c`, `ipc-dbus.c`, `ipc-socket.c`, `ipc-i3.c`, `ipc-wayland-*.c` | IPC |
-| `screencopy.c`, `introspect.c`, `output-management.c`, `gamma-control.c`, `data-control.c` | Screen capture and shell-support protocols |
+| `screencopy.c`, `introspect.c`, `output-management.c`, `output-power.c`, `gamma-control.c`, `data-control.c` | Screen capture and shell-support protocols |
 
 ## Agent notes
 
