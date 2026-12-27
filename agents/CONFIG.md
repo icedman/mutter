@@ -272,7 +272,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 | Focus | `focusWindowLeft`, `focusWindowRight`, `focusWindowTop`, `focusWindowBottom` |
 | Window state | `closeWindow`, `toggleMaximize`, `toggleFullscreen`, `minimizeWindow`, `toggleFloating` |
 | Rearrange | `swapWindow{Left,Right,Top,Bottom}`, `moveWindow{Left,Right,Top,Bottom}`, `resizeWindow{Left,Right,Top,Bottom} [px]`, `toggleOrientation`, `rotateGroup [reverse]` |
-| Scrolling | `setColumnWidth <0.1-1\|next>`, `centerColumn`, `consumeIntoColumn`, `expelFromColumn`, `moveColumn{Left,Right}` ([SCROLLING.md](SCROLLING.md)) |
+| Scrolling | `setColumnWidth <0.1-1\|+d\|-d\|next\|previous>`, `maximizeColumn`, `expandColumn`, `centerColumn`, `centerVisibleColumns`, `consumeOrExpelWindow{Left,Right}`, `consumeIntoColumn`, `expelFromColumn`, `focusColumn{First,Last}`, `moveColumn{Left,Right}`, `moveColumnTo{First,Last}` ([SCROLLING.md](SCROLLING.md)) |
 | Stacks | `toggleStack`, `stackWindow{Left,Right,Top,Bottom}`, `unstackWindow`, `focusTab next\|previous\|N`, `moveTab left\|right` ([STACKS.md](STACKS.md)) |
 | Workspaces | `workspace <N>`, `workspaceNext`, `workspacePrevious`, `workspaceBackAndForth`, `moveWindowToWorkspace <N\|next\|previous> [follow]` |
 | Monitors | `focusMonitor{Left,Right,Up,Down,Next,Previous}`, `moveWindowToMonitor{Left,Right,Up,Down,Next,Previous}`, `focusMonitor <connector\|index>`, `moveWindowToMonitor <connector\|index> [follow]`, `moveWorkspaceToMonitor <connector\|index>` |
@@ -285,7 +285,7 @@ Used by `bindings[].dispatch` and `gestures.swipes[].command`. Arguments follow 
 Notes on the rearrange commands (tiling workspaces):
 - `moveWindow*` follows COSMIC: past a neighbouring window it swaps when the split has two children, and **groups** with it in a perpendicular split when there are three or more (`A|B|C`, focus C, move left → `A|[B/C]`). `toggleOrientation` then flips only the focused window's group. Use `swapWindow*` to always swap.
 - `resizeWindow*` moves the named edge outward by `px` (default `layout.step`); a negative `px` moves it inward (shrink). An edge with no neighbour does nothing.
-- Scrolling workspaces: `resizeWindowLeft/Right` change the width of the window's column by `px` of the view (clamped 0.1 to 1; `Up`/`Down` still resize inside the column). `setColumnWidth next` cycles 1/3, 1/2, 2/3, 1. `centerColumn` centres the focused column. `consumeIntoColumn` pulls the first window of the next column in; `expelFromColumn` pushes the focused window into a new column after its own. Columns not fully in view are hidden (minimized) and slide in when the view pans to them.
+- Scrolling workspaces: `resizeWindowLeft/Right` change the width of the window's column by `px` of the view (clamped 0.1 to 1; `Up`/`Down` still resize inside the column). The other scrolling commands are described in [SCROLLING.md](SCROLLING.md#commands). Columns not fully in view are hidden (minimized) and slide in when the view pans to them.
 
 ## Source files
 

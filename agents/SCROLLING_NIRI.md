@@ -155,23 +155,23 @@ Compared with [SCROLLING.md](SCROLLING.md) and `layout-tree.c` / `layout-manager
 | # | niri | Ours today | Work |
 |---|---|---|---|
 | 1 | Focused window never moves on its own | **Done:** the view is tied to the focused column (`anchor` in `layout-tree.c`) | |
-| 2 | Close returns to the previous column and view after open-then-close; else right neighbour | Focus after close is left to the existing MRU/Mutter pick *(check)* | Track "opened from" and the old offset per workspace |
+| 2 | Close returns to the previous column and view after open-then-close; else right neighbour | **Done:** `layout_tree_close()` | |
 | 3 | Fit: padding, "least movement", wide columns left-aligned | **Done**, with `outer_gap` serving as the padding | Separate padding only matters if `outer_gap` differs from `gap` |
 | 4 | Column width respects client min/max | Width comes from the fraction only | Clamp in `column_width()` and feed it client size hints |
-| 5 | Presets 1/3, 1/2, 2/3; full width is a separate toggle | `setColumnWidth next` includes 1.0; no toggle | `maximizeColumn` with the stored width; make presets configurable |
-| 6 | `consume-or-expel-window-left/right` acts on the focused window | Missing | Two new commands; the main way niri users build columns |
-| 7 | `expel` takes the bottom window and keeps the width | Takes the focused window, default width | Copy the width; decide whether to keep our focused-window semantics |
+| 5 | Presets 1/3, 1/2, 2/3; full width is a separate toggle | **Done:** `maximizeColumn`. `setColumnWidth next` still includes 1.0 | Make presets configurable |
+| 6 | `consume-or-expel-window-left/right` acts on the focused window | **Done:** `consumeOrExpelWindowLeft/Right` | |
+| 7 | `expel` takes the bottom window and keeps the width | Keeps the width; takes the focused window | Kept on purpose for now |
 | 8 | New column only activated if focus is not on a fullscreen window; inserted right of the active column | Inserted after the most recently focused window (same thing in normal use) | Fullscreen case *(check)* |
 | 9 | Fullscreen/maximize expels from the column and restores the view after | Arrange skips fullscreen windows; no expel, no view restore *(check)* | Handle in the manager on state change |
 | 10 | `center-focused-column`, `always-center-single-column` | Only `centerColumn` | Config keys, apply in scroll_to |
-| 11 | `focus first/last`, `move column to first/last`, `expand to available width`, `center visible columns` | Missing | Small tree functions plus commands |
+| 11 | `focus first/last`, `move column to first/last`, `expand to available width`, `center visible columns` | **Done** | |
 | 12 | Window heights: presets, set, reset, one fixed tile | Only weight resize | Lower priority |
 
 ### Visual (limited by Mutter)
 
 | # | niri | Ours today | Possible approach |
 |---|---|---|---|
-| 13 | Partly visible columns are drawn, so neighbours "peek" | A column not fully in view is minimized, leaving empty space when widths do not add up | Mutter clamps windows on screen, so draw clipped `ClutterClone`s for partial and moving columns, as the workspace slide does |
+| 13 | Partly visible columns are drawn, so neighbours "peek" | **Done:** clipped clones at rest (they may not redraw) | |
 | 14 | Columns leaving the view slide out | They vanish | Same clone strip |
 | 15 | One spring moves the whole strip | Per-window ease; slide-in only for windows entering | Animate a single view offset over the clone strip |
 | 16 | 3-finger swipe with momentum and snapping | No gesture | Needs 13-15 first; snapping logic can be a pure, unit-tested function |
@@ -179,7 +179,7 @@ Compared with [SCROLLING.md](SCROLLING.md) and `layout-tree.c` / `layout-manager
 ### Suggested order
 
 1. ~~View stability (1) and fit rules (3).~~ Done.
-2. **Close behaviour (2), consume-or-expel (6, 7), width presets and maximize (5).**
+2. ~~Close behaviour (2), consume-or-expel (6, 7), maximize (5), column commands (11).~~ Done.
 3. **Client size hints (4), fullscreen handling (9), centring options (10).**
 4. **Clone-based strip (13-15), then the swipe gesture (16).**
 

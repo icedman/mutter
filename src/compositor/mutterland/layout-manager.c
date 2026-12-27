@@ -18,6 +18,7 @@
 
 #include "compositor/mutterland/commands.h"
 #include "compositor/mutterland/layout-anim.h"
+#include "compositor/mutterland/layout-pan.h"
 #include "compositor/mutterland/plugin-config.h"
 #include "compositor/mutterland/plugin-events.h"
 #include "compositor/mutterland/layout-tree.h"
@@ -37,6 +38,9 @@
 /* The spring is for window create, destroy, orientation change and resize
  * only; those open this window of time for the rearrange they cause. */
 #define SPRING_WINDOW_US (500 * 1000)
+
+/* A window this close to its column's size is shown in a peek as it is. */
+#define PEEK_SIZE_SLACK 48
 #define SKIP_ANIMATION_KEY "mutterland-layout-skip-animation"
 
 typedef struct _LWin LWin;
@@ -102,6 +106,7 @@ typedef struct
   GPtrArray *workspaces; /* LWorkspace* */
   int active;
   int previous;          /* workspace active before the last switch, -1 none */
+  LayoutPan *pan;        /* running scroll animation, or NULL */
 } LMonitor;
 
 struct _LWin
@@ -126,8 +131,11 @@ struct _LWin
   gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
   gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
   gboolean placed;     /* has been laid out once; later changes may animate */
+  gboolean closing;    /* being unmanaged: still in the tree, not to be moved */
+  MtkRectangle view;   /* scrolling: rect at the last arrange, also off view */
 
   gulong minimized_id;
+  gulong unmanaging_id;
   gulong unmanaged_id;
   gulong position_id;
   gulong size_id;
@@ -167,6 +175,7 @@ struct _MetaLayoutManager
   MetaPlugin *plugin;
   MetaDisplay *display;
   MetaMonitorManager *monitor_manager;
+  LWin *closing_focus;      /* focused window being unmanaged, or NULL */
 
   int n_workspaces;
   gboolean wrap;
@@ -187,6 +196,7 @@ struct _MetaLayoutManager
   double column_width;       /* scrolling: default column width as a share of the view */
   gboolean stack_new_windows; /* new windows join the focused window's stack */
   GPtrArray *tabbars;        /* ClutterActor*, "monitor" data = LMonitor index */
+  GPtrArray *peeks;          /* the same for partly visible scrolling columns */
 
   GPtrArray *rules;          /* LRule* */
   GPtrArray *monitors;       /* LMonitor* */
@@ -197,6 +207,7 @@ struct _MetaLayoutManager
   int explicit_monitor;      /* focused monitor while no window has focus, or -1 */
 
   gulong focus_id;
+  gulong restacked_id;
   gulong entered_monitor_id;
   gulong monitors_changed_id;
   gulong workareas_id;
@@ -378,6 +389,7 @@ lmonitor_new (int n_workspaces,
 static void
 lmonitor_free (LMonitor *m)
 {
+  g_clear_pointer (&m->pan, layout_pan_free);
   g_ptr_array_free (m->workspaces, TRUE);
   g_free (m);
 }
@@ -584,6 +596,8 @@ lwin_tree_add (MetaLayoutManager *self,
             }
         }
       ws_prepare_tree (self, lw->monitor, ws);
+      if (!lw->placed && near)
+        layout_tree_note_opening (ws->tree, lw, near);
       layout_tree_insert_column (ws->tree, lw, near);
       layout_tree_scroll_to (ws->tree, lw, FALSE);
       return;
@@ -635,6 +649,8 @@ static void watchdog_kick (MetaLayoutManager *self);
 static void ws_sync_stacks (LWorkspace *ws, gboolean show_only, gboolean hide_only);
 static void arrange_workspace (MetaLayoutManager *self, int monitor, int index);
 static void activate_lwin (MetaLayoutManager *self, LWin *lw);
+static void on_focus_window_changed (MetaDisplay *display, GParamSpec *pspec,
+                                     MetaLayoutManager *self);
 static gboolean stack_changed (MetaLayoutManager *self, LWin *lw, LWin *focus);
 
 static int arranging; /* >0 while we change maximize state ourselves */
@@ -665,6 +681,18 @@ tabbars_clear (MetaLayoutManager *self,
 {
   guint i;
 
+  for (i = self->peeks->len; i > 0; i--)
+    {
+      ClutterActor *peek = g_ptr_array_index (self->peeks, i - 1);
+
+      if (monitor < 0 ||
+          GPOINTER_TO_INT (g_object_get_data (G_OBJECT (peek), "monitor")) == monitor)
+        {
+          g_ptr_array_remove_index (self->peeks, i - 1);
+          clutter_actor_destroy (peek);
+        }
+    }
+
   for (i = self->tabbars->len; i > 0; i--)
     {
       ClutterActor *bar = g_ptr_array_index (self->tabbars, i - 1);
@@ -683,6 +711,16 @@ tabbars_set_visible (MetaLayoutManager *self,
                      gboolean           visible)
 {
   guint i;
+
+  for (i = 0; i < self->peeks->len; i++)
+    {
+      ClutterActor *peek = g_ptr_array_index (self->peeks, i);
+
+      if (visible)
+        clutter_actor_show (peek);
+      else
+        clutter_actor_hide (peek);
+    }
 
   for (i = 0; i < self->tabbars->len; i++)
     {
@@ -744,26 +782,276 @@ tabbar_add (MetaLayoutManager *self,
   g_ptr_array_add (self->tabbars, bar);
 }
 
-/* Starts the slide of a window that has just come into the scrolling view:
- * it is shown at its target and visually offset by @from_dx pixels. */
-static void
-lwin_slide_in (MetaLayoutManager *self,
-               LWin              *lw,
-               int                from_dx)
-{
-  MetaWindowActor *wa = META_WINDOW_ACTOR (meta_window_get_compositor_private (lw->window));
-  ClutterActor *actor = wa ? CLUTTER_ACTOR (wa) : NULL;
+/* --- scrolling pan ----------------------------------------------------- */
 
-  if (!actor || from_dx == 0 || !lw->placed || !layout_anim_enabled () ||
-      self->anim_suppress != 0 || self->grab.active ||
-      g_get_monotonic_time () < self->quiet_until ||
-      clutter_actor_get_transition (actor, "opacity"))
+/* Ends the pan of @monitor at once; the real windows show where they are. */
+/* --- peeks --------------------------------------------------------------- */
+
+/* A scrolling column that is only partly in view is minimized like any other
+ * out of view: Mutter keeps real windows on screen. What should be seen of it
+ * is a clipped clone, which focuses the window when clicked. */
+
+static gboolean
+on_peek_pressed (ClutterActor *peek,
+                 ClutterEvent *event,
+                 gpointer      user_data)
+{
+  MetaLayoutManager *self = user_data;
+  LWin *lw = g_hash_table_lookup (self->windows,
+                                  g_object_get_data (G_OBJECT (peek), "window"));
+
+  if (lw && clutter_event_get_button (event) == 1)
+    activate_lwin (self, lw);
+
+  return CLUTTER_EVENT_STOP;
+}
+
+/* Each peek sits where its window is in the stack. */
+static void
+peeks_restack (MetaLayoutManager *self)
+{
+  guint i;
+
+  for (i = 0; i < self->peeks->len; i++)
+    {
+      ClutterActor *peek = g_ptr_array_index (self->peeks, i);
+      MetaWindow *window = g_object_get_data (G_OBJECT (peek), "window");
+      ClutterActor *real = CLUTTER_ACTOR (meta_window_get_compositor_private (window));
+      ClutterActor *group = real ? clutter_actor_get_parent (real) : NULL;
+
+      if (group && group == clutter_actor_get_parent (peek))
+        clutter_actor_set_child_above_sibling (group, peek, real);
+    }
+}
+
+/* Shows the part of @rect, where @lw would be, that is on the monitor. */
+static void
+peek_add (MetaLayoutManager  *self,
+          int                 monitor,
+          LWin               *lw,
+          const MtkRectangle *rect)
+{
+  ClutterActor *real = CLUTTER_ACTOR (meta_window_get_compositor_private (lw->window));
+  ClutterActor *group = real ? clutter_actor_get_parent (real) : NULL;
+  ClutterActor *peek, *clone;
+  MtkRectangle area, seen, frame;
+  float x, y, sx, sy;
+
+  meta_display_get_monitor_geometry (self->display, monitor, &area);
+  if (!group || !mtk_rectangle_intersect (rect, &area, &seen))
     return;
 
-  clutter_actor_set_pivot_point (actor, 0, 0);
-  clutter_actor_set_translation (actor, from_dx, 0, 0);
-  layout_anim_actor_to (actor, CLUTTER_EASE_OUT_QUAD, layout_anim_duration (),
-                        NULL, NULL, "translation-x", 0.f, NULL);
+  meta_window_get_frame_rect (lw->window, &frame);
+  clutter_actor_get_position (real, &x, &y);
+  /* A size that is only snapped to cells is left unscaled, to stay sharp. */
+  sx = abs (rect->width - frame.width) <= PEEK_SIZE_SLACK ?
+       1.0f : (float) rect->width / MAX (frame.width, 1);
+  sy = abs (rect->height - frame.height) <= PEEK_SIZE_SLACK ?
+       1.0f : (float) rect->height / MAX (frame.height, 1);
+
+  peek = clutter_actor_new ();
+  clutter_actor_set_position (peek, seen.x, seen.y);
+  clutter_actor_set_size (peek, seen.width, seen.height);
+  clutter_actor_set_clip_to_allocation (peek, TRUE);
+  clutter_actor_set_reactive (peek, TRUE);
+  g_object_set_data (G_OBJECT (peek), "monitor", GINT_TO_POINTER (monitor));
+  g_object_set_data_full (G_OBJECT (peek), "window",
+                          g_object_ref (lw->window), g_object_unref);
+  g_signal_connect (peek, "button-press-event", G_CALLBACK (on_peek_pressed), self);
+
+  clone = clutter_clone_new (real);
+  clutter_actor_set_pivot_point (clone, 0, 0);
+  clutter_actor_set_scale (clone, sx, sy);
+  clutter_actor_set_position (clone,
+                              rect->x + (x - frame.x) * sx - seen.x,
+                              rect->y + (y - frame.y) * sy - seen.y);
+  clutter_actor_add_child (peek, clone);
+
+  clutter_actor_insert_child_above (group, peek, real);
+  g_ptr_array_add (self->peeks, peek);
+}
+
+/* The columns of @leaves that are partly inside the view. */
+static void
+peeks_add (MetaLayoutManager *self,
+           int                monitor,
+           LWorkspace        *ws,
+           GArray            *leaves)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  MtkRectangle view;
+  guint i;
+
+  if (ws->mode != META_LAYOUT_MODE_SCROLLING ||
+      !get_work_area_for (self, monitor, &view))
+    return;
+
+  view.x += self->outer_gap;
+  view.width -= 2 * self->outer_gap;
+
+  /* Nothing over a fullscreen window. */
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
+      LWin *lw = leaf->window;
+
+      if (!leaf->offscreen && !leaf->hidden &&
+          meta_window_is_fullscreen (lw->window))
+        return;
+    }
+
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect leaf = g_array_index (leaves, LayoutLeafRect, i);
+      LWin *lw = leaf.window;
+      MtkRectangle rect, bar;
+
+      if (!leaf.offscreen || leaf.hidden || lw->closing || !lw->hidden_by_view)
+        continue;
+
+      /* A tabbed column is drawn without its tab bar, below where it is. */
+      stack_header_split (self, ws, &leaf, &bar);
+      rect = (MtkRectangle) { leaf.rect.x, leaf.rect.y,
+                              leaf.rect.width, leaf.rect.height };
+      if (mtk_rectangle_overlap (&rect, &view))
+        peek_add (self, monitor, lw, &rect);
+    }
+
+  /* A pan or a slide is showing its own clones. */
+  if (mon->pan || (self->grab.active && self->grab.monitor == monitor))
+    for (i = 0; i < self->peeks->len; i++)
+      {
+        ClutterActor *peek = g_ptr_array_index (self->peeks, i);
+
+        if (GPOINTER_TO_INT (g_object_get_data (G_OBJECT (peek), "monitor")) == monitor)
+          clutter_actor_hide (peek);
+      }
+}
+
+static void
+pan_finish (MetaLayoutManager *self,
+            int                monitor)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+
+  if (!mon || !mon->pan)
+    return;
+
+  g_clear_pointer (&mon->pan, layout_pan_free);
+  tabbars_set_visible (self, TRUE);
+}
+
+static void
+on_pan_done (LayoutPan *pan,
+             gpointer   user_data)
+{
+  MetaLayoutManager *self = user_data;
+  guint m;
+
+  for (m = 0; m < self->monitors->len; m++)
+    if (get_monitor (self, m)->pan == pan)
+      pan_finish (self, m);
+}
+
+/* TRUE when this arrange scrolls @ws, or a pan is already running. */
+static gboolean
+pan_wanted (MetaLayoutManager *self,
+            LMonitor          *mon,
+            LWorkspace        *ws,
+            GArray            *leaves)
+{
+  guint i;
+
+  if (ws->mode != META_LAYOUT_MODE_SCROLLING || !layout_anim_enabled () ||
+      layout_anim_duration () == 0 || /* a timeline of 0 ms never completes */
+      self->anim_suppress != 0 || self->grab.active ||
+      g_get_monotonic_time () < self->quiet_until ||
+      meta_display_is_grabbed (self->display))
+    return FALSE;
+
+  if (mon->pan || layout_tree_get_scroll (ws->tree) != ws->last_scroll)
+    return TRUE;
+
+  for (i = 0; i < leaves->len; i++)
+    {
+      LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
+      LWin *lw = leaf->window;
+
+      if (lw->placed && !leaf->hidden && leaf->offscreen != lw->hidden_by_view)
+        return TRUE;
+    }
+
+  return FALSE;
+}
+
+/* Puts every column that is in view at some point of the move into the pan of
+ * @monitor. */
+static void
+pan_update (MetaLayoutManager *self,
+            int                monitor,
+            GArray            *leaves)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  MetaCompositor *compositor = meta_display_get_compositor (self->display);
+  MtkRectangle area;
+  GList *l;
+
+  meta_display_get_monitor_geometry (self->display, monitor, &area);
+  if (mon->pan)
+    layout_pan_begin (mon->pan);
+
+  /* Bottom to top, so clones keep the stacking order. */
+  for (l = meta_compositor_get_window_actors (compositor); l; l = l->next)
+    {
+      MetaWindowActor *actor = l->data;
+      LayoutLeafRect *leaf = NULL;
+      MtkRectangle from, to, swept;
+      LWin *lw;
+      guint i;
+
+      lw = g_hash_table_lookup (self->windows,
+                                meta_window_actor_get_meta_window (actor));
+      for (i = 0; lw && i < leaves->len; i++)
+        {
+          if (g_array_index (leaves, LayoutLeafRect, i).window == lw)
+            leaf = &g_array_index (leaves, LayoutLeafRect, i);
+        }
+
+      /* Floated, minimized, moved away or otherwise off the strip since it
+       * joined: the real window shows again. */
+      if (!leaf || leaf->hidden || lw->closing ||
+          meta_window_is_fullscreen (lw->window))
+        {
+          if (mon->pan)
+            layout_pan_remove (mon->pan, actor);
+          continue;
+        }
+
+      /* A new window stays transparent until its map effect has run; it
+       * is left to that. */
+      if (!lw->placed || lw->view.width <= 0 ||
+          clutter_actor_get_transition (CLUTTER_ACTOR (actor), "opacity"))
+        continue;
+
+      /* Transparent because it is already in this pan, or not to be touched. */
+      if (clutter_actor_get_opacity (CLUTTER_ACTOR (actor)) < 255 &&
+          !(mon->pan && layout_pan_contains (mon->pan, actor)))
+        continue;
+
+      from = lw->view;
+      to = (MtkRectangle) { leaf->rect.x, leaf->rect.y,
+                            leaf->rect.width, leaf->rect.height };
+      mtk_rectangle_union (&from, &to, &swept);
+      if (!mon->pan && !mtk_rectangle_overlap (&swept, &area))
+        continue;
+
+      if (!mon->pan)
+        mon->pan = layout_pan_new (&area, on_pan_done, self);
+      layout_pan_add (mon->pan, actor, &from, &to, !leaf->offscreen);
+    }
+
+  if (mon->pan)
+    layout_pan_run (mon->pan, layout_anim_duration ());
 }
 
 static void
@@ -773,9 +1061,8 @@ arrange_workspace (MetaLayoutManager *self,
 {
   LMonitor *mon = get_monitor (self, monitor);
   g_autoptr (GArray) leaves = NULL;
-  GPtrArray *slide_in = NULL;
+  gboolean pan;
   LWorkspace *ws;
-  int scroll_delta;
   guint i;
 
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
@@ -789,6 +1076,7 @@ arrange_workspace (MetaLayoutManager *self,
   ws = g_ptr_array_index (mon->workspaces, index);
   if (!ws_uses_tree (ws))
     {
+      pan_finish (self, monitor);
       ws_sync_stacks (ws, FALSE, FALSE);
       return;
     }
@@ -796,6 +1084,14 @@ arrange_workspace (MetaLayoutManager *self,
   ws_prepare_tree (self, monitor, ws);
   leaves = g_array_new (FALSE, FALSE, sizeof (LayoutLeafRect));
   layout_tree_arrange (ws->tree, leaves);
+
+  /* While panning, clones do the moving and the real windows just go where
+   * they belong. */
+  pan = pan_wanted (self, mon, ws, leaves);
+  if (pan)
+    self->anim_suppress++;
+  else
+    pan_finish (self, monitor);
 
   /* A stack's members share one rect; only the active tab is placed. A tab
    * that becomes active is shown after it has its geometry. */
@@ -806,6 +1102,11 @@ arrange_workspace (MetaLayoutManager *self,
       MtkRectangle cur, bar;
 
       if (leaf->hidden || leaf->offscreen)
+        continue;
+
+      /* Closing hands the focus on, and so arranges, while the window is
+       * still in the tree. Moving it then crashes Mutter. */
+      if (lw->closing)
         continue;
 
       if (meta_window_is_fullscreen (lw->window))
@@ -835,33 +1136,31 @@ arrange_workspace (MetaLayoutManager *self,
       }
     }
 
-  /* Columns panning into view were hidden, so they were placed without an
-   * animation. Let them slide in from where the pan carried them from: the
-   * strip moved by (new - old) scroll, so they start that far to the side. */
-  scroll_delta = layout_tree_get_scroll (ws->tree) - ws->last_scroll;
+  if (pan)
+    {
+      self->anim_suppress--;
+      pan_update (self, monitor, leaves);
+      /* The clones do not show tab bars. */
+      if (mon->pan)
+        tabbars_set_visible (self, FALSE);
+    }
+
   ws->last_scroll = layout_tree_get_scroll (ws->tree);
+  /* A window out of the tree has no place on the strip to pan from. */
+  for (GList *l = ws->windows; l; l = l->next)
+    ((LWin *) l->data)->view = (MtkRectangle) { 0 };
   for (i = 0; i < leaves->len; i++)
     {
       LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
 
-      if (((LWin *) leaf->window)->hidden_by_view && !leaf->offscreen && !leaf->hidden)
-        {
-          if (!slide_in)
-            slide_in = g_ptr_array_new ();
-          g_ptr_array_add (slide_in, leaf->window);
-        }
+      ((LWin *) leaf->window)->view = (MtkRectangle) {
+        leaf->rect.x, leaf->rect.y, leaf->rect.width, leaf->rect.height
+      };
     }
 
   ws_sync_stacks (ws, TRUE, FALSE);
-
-  if (slide_in)
-    {
-      for (i = 0; i < slide_in->len; i++)
-        lwin_slide_in (self, g_ptr_array_index (slide_in, i), scroll_delta);
-      g_ptr_array_free (slide_in, TRUE);
-    }
-
   ws_sync_stacks (ws, FALSE, TRUE);
+  peeks_add (self, monitor, ws, leaves);
 }
 
 /* --- watchdog ----------------------------------------------------------
@@ -909,9 +1208,14 @@ watchdog_busy (MetaLayoutManager *self)
 {
   GHashTableIter iter;
   gpointer key;
+  guint m;
 
   if (self->grab.active || meta_display_is_grabbed (self->display))
     return TRUE;
+
+  for (m = 0; m < self->monitors->len; m++)
+    if (get_monitor (self, m)->pan)
+      return TRUE;
 
   g_hash_table_iter_init (&iter, self->windows);
   while (g_hash_table_iter_next (&iter, &key, NULL))
@@ -1175,6 +1479,7 @@ switch_workspace (MetaLayoutManager *self,
   if (index == mon->active)
     return TRUE;
 
+  pan_finish (self, monitor);
   old_ws = g_ptr_array_index (mon->workspaces, mon->active);
   new_ws = g_ptr_array_index (mon->workspaces, index);
 
@@ -1224,15 +1529,19 @@ focused_lwin (MetaLayoutManager *self)
 
 /* --- ownership --------------------------------------------------------- */
 
+/* With @focus, @lw is the focused window closing on a scrolling workspace:
+ * @focus gets the window that should be focused next (NULL: no opinion). */
 static void
 lwin_detach (MetaLayoutManager *self,
-             LWin              *lw)
+             LWin              *lw,
+             LWin             **focus)
 {
   LWorkspace *ws = lwin_workspace (self, lw);
   int monitor = lw->monitor, workspace = lw->workspace;
   gboolean was_active_tab = layout_tree_is_stacked (ws->tree, lw) &&
                             !layout_tree_is_hidden (ws->tree, lw);
-  GList *peers = was_active_tab ? layout_tree_get_stack (ws->tree, lw) : NULL;
+  GList *peers = was_active_tab && !focus ?
+                 layout_tree_get_stack (ws->tree, lw) : NULL;
 
   /* Leaving the tree also leaves the stack. The caller decides about
    * visibility again (lwin_assign) or the window goes away. */
@@ -1240,7 +1549,31 @@ lwin_detach (MetaLayoutManager *self,
   lw->hidden_by_view = FALSE;
 
   ws->windows = g_list_remove (ws->windows, lw);
-  if (layout_tree_remove (ws->tree, lw))
+  if (focus)
+    {
+      gboolean tab = layout_tree_is_stacked (ws->tree, lw);
+      LWin *next = layout_tree_close (ws->tree, lw);
+      int column = next ? layout_tree_get_column (ws->tree, next, NULL) : -1;
+      GList *l;
+
+      /* The most recently focused window of that column, unless a tab took
+       * over. */
+      for (l = ws->windows; next && !tab && l; l = l->next)
+        {
+          LWin *other = l->data;
+
+          if (layout_tree_contains (ws->tree, other) &&
+              !layout_tree_is_hidden (ws->tree, other) &&
+              layout_tree_get_column (ws->tree, other, NULL) == column)
+            {
+              next = other;
+              break;
+            }
+        }
+      *focus = next;
+      arrange_workspace (self, monitor, workspace);
+    }
+  else if (layout_tree_remove (ws->tree, lw))
     arrange_workspace (self, monitor, workspace);
 
   /* The previous tab took over: give it the focus the window had. */
@@ -1395,16 +1728,52 @@ on_window_unmanaged (MetaWindow *window,
                      LWin       *lw)
 {
   MetaLayoutManager *self = lw->manager;
+  LWin *next = NULL;
+  gboolean closing_focus = self->closing_focus == lw;
 
   self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
-  lwin_detach (self, lw);
+  if (closing_focus)
+    self->closing_focus = NULL;
+  lwin_detach (self, lw, closing_focus ? &next : NULL);
   watchdog_kick (self);
   g_hash_table_remove (self->windows, window);
+
+  if (closing_focus)
+    {
+      if (next)
+        activate_lwin (self, next);
+      /* No notify if Mutter had picked the same window: record it anyway. */
+      on_focus_window_changed (self->display, NULL, self);
+    }
+}
+
+static void
+on_window_unmanaging (MetaWindow *window,
+                      LWin       *lw)
+{
+  LMonitor *mon = get_monitor (lw->manager, lw->monitor);
+  MetaWindowActor *actor =
+    META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
+
+  lw->closing = TRUE;
+
+  /* Mutter is about to hand the focus to the most recently used window. On a
+   * scrolling workspace we choose instead, once this one has left. */
+  if (window == meta_display_get_focus_window (lw->manager->display) &&
+      lwin_tiled (lw->manager, lw) &&
+      lwin_workspace (lw->manager, lw)->mode == META_LAYOUT_MODE_SCROLLING)
+    lw->manager->closing_focus = lw;
+
+  /* The destroy effect needs the real window. */
+  if (mon && mon->pan && actor)
+    layout_pan_remove (mon->pan, actor);
 }
 
 static void
 lwin_free (LWin *lw)
 {
+  if (lw->unmanaging_id)
+    g_signal_handler_disconnect (lw->window, lw->unmanaging_id);
   if (lw->minimized_id)
     g_signal_handler_disconnect (lw->window, lw->minimized_id);
   if (lw->unmanaged_id)
@@ -1449,6 +1818,8 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
 
   lw->minimized_id = g_signal_connect (window, "notify::minimized",
                                        G_CALLBACK (on_minimized_changed), lw);
+  lw->unmanaging_id = g_signal_connect (window, "unmanaging",
+                                        G_CALLBACK (on_window_unmanaging), lw);
   lw->unmanaged_id = g_signal_connect (window, "unmanaged",
                                        G_CALLBACK (on_window_unmanaged), lw);
 
@@ -1525,7 +1896,9 @@ on_focus_window_changed (MetaDisplay       *display,
   LWin *lw = focus ? g_hash_table_lookup (self->windows, focus) : NULL;
   LWorkspace *ws;
 
-  if (!lw)
+  /* A closing window's successor is not chosen by Mutter, see
+   * on_window_unmanaging(). */
+  if (!lw || self->closing_focus)
     return;
 
   self->explicit_monitor = -1;
@@ -1534,6 +1907,9 @@ on_focus_window_changed (MetaDisplay       *display,
   ws = lwin_workspace (self, lw);
   ws->windows = g_list_remove (ws->windows, lw);
   ws->windows = g_list_prepend (ws->windows, lw);
+
+  if (ws->mode == META_LAYOUT_MODE_SCROLLING)
+    layout_tree_note_focus (ws->tree, lw);
 
   /* Scrolling: the view follows the focus. Only pan when the window is not
    * already fully in view, so that focus changes in view are free. */
@@ -1559,7 +1935,7 @@ on_window_entered_monitor (MetaDisplay       *display,
 
   /* Dragged (or otherwise moved) to another monitor: it joins that monitor's
    * active workspace. */
-  lwin_detach (self, lw);
+  lwin_detach (self, lw, NULL);
   lwin_assign (self, lw, monitor, -1);
 }
 
@@ -1584,7 +1960,7 @@ rebuild_monitors (MetaLayoutManager *self)
 
       if (lw->monitor >= n)
         {
-          lwin_detach (self, lw);
+          lwin_detach (self, lw, NULL);
           lwin_assign (self, lw, n - 1, -1);
         }
     }
@@ -1881,6 +2257,8 @@ grab_begin_internal (MetaLayoutManager *self,
   if (!mon)
     return FALSE;
 
+  pan_finish (self, monitor);
+
   /* The clones do not show tab bars; hide them while the slide runs. */
   tabbars_set_visible (self, FALSE);
 
@@ -2112,7 +2490,7 @@ meta_layout_manager_move_window_to_workspace (MetaLayoutManager *self,
     {
       int monitor = lw->monitor;
 
-      lwin_detach (self, lw);
+      lwin_detach (self, lw, NULL);
       lwin_assign (self, lw, monitor, index);
 
       if (follow)
@@ -2325,7 +2703,7 @@ meta_layout_manager_move_window_to (MetaLayoutManager *self,
 
   if (monitor != lw->monitor || index != lw->workspace)
     {
-      lwin_detach (self, lw);
+      lwin_detach (self, lw, NULL);
       lwin_assign (self, lw, monitor, index);
     }
 
@@ -2780,7 +3158,7 @@ meta_layout_manager_move_window_to_monitor (MetaLayoutManager *self,
   meta_window_move_to_monitor (lw->window, target);
   if (lw->monitor != target)
     {
-      lwin_detach (self, lw);
+      lwin_detach (self, lw, NULL);
       lwin_assign (self, lw, target, -1);
     }
 
@@ -3051,7 +3429,19 @@ meta_layout_manager_move_tab (MetaLayoutManager *self,
 
 /* --- scrolling commands ------------------------------------------------- */
 
-typedef enum { SCROLL_WIDTH, SCROLL_CENTER, SCROLL_CONSUME, SCROLL_EXPEL, SCROLL_MOVE } ScrollOp;
+typedef enum
+{
+  SCROLL_WIDTH,
+  SCROLL_CENTER,
+  SCROLL_CONSUME,
+  SCROLL_EXPEL,
+  SCROLL_CONSUME_OR_EXPEL,
+  SCROLL_MOVE,
+  SCROLL_MOVE_TO_END,
+  SCROLL_FULL_WIDTH,
+  SCROLL_EXPAND,
+  SCROLL_CENTER_VISIBLE,
+} ScrollOp;
 
 static gboolean
 scroll_op (MetaLayoutManager *self,
@@ -3080,8 +3470,23 @@ scroll_op (MetaLayoutManager *self,
     case SCROLL_EXPEL:
       ok = layout_tree_expel (ws->tree, lw);
       break;
+    case SCROLL_CONSUME_OR_EXPEL:
+      ok = layout_tree_consume_or_expel (ws->tree, lw, (int) arg);
+      break;
     case SCROLL_MOVE:
       ok = layout_tree_move_column (ws->tree, lw, (int) arg);
+      break;
+    case SCROLL_MOVE_TO_END:
+      ok = layout_tree_move_column_to_end (ws->tree, lw, (int) arg);
+      break;
+    case SCROLL_FULL_WIDTH:
+      ok = layout_tree_toggle_full_width (ws->tree, lw);
+      break;
+    case SCROLL_EXPAND:
+      ok = layout_tree_expand_column (ws->tree, lw);
+      break;
+    case SCROLL_CENTER_VISIBLE:
+      ok = layout_tree_center_visible (ws->tree, lw);
       break;
     }
 
@@ -3093,33 +3498,75 @@ scroll_op (MetaLayoutManager *self,
   return TRUE;
 }
 
-/* @frac > 0: that width; @frac <= 0: the next preset (1/3, 1/2, 2/3, 1). */
 gboolean
 meta_layout_manager_set_column_width (MetaLayoutManager *self,
                                       double             frac)
 {
-  static const double presets[] = { 1.0 / 3, 0.5, 2.0 / 3, 1.0 };
+  return scroll_op (self, SCROLL_WIDTH, CLAMP (frac, 0.1, 1.0));
+}
+
+gboolean
+meta_layout_manager_adjust_column_width (MetaLayoutManager *self,
+                                         double             delta)
+{
   LWorkspace *ws;
   LWin *lw = focused_tiled (self, &ws);
-  double cur;
-  guint i;
 
   if (!lw)
     return FALSE;
-  if (frac > 0)
-    return scroll_op (self, SCROLL_WIDTH, CLAMP (frac, 0.1, 1.0));
+  return meta_layout_manager_set_column_width (
+    self, layout_tree_get_column_width (ws->tree, lw) + delta);
+}
+
+/* The next (@step > 0) or previous preset width, wrapping. */
+gboolean
+meta_layout_manager_cycle_column_width (MetaLayoutManager *self,
+                                        int                step)
+{
+  static const double presets[] = { 1.0 / 3, 0.5, 2.0 / 3, 1.0 };
+  const int n = G_N_ELEMENTS (presets);
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  double cur, frac;
+  int i;
+
+  if (!lw)
+    return FALSE;
 
   cur = layout_tree_get_column_width (ws->tree, lw);
-  frac = presets[0];
-  for (i = 0; i < G_N_ELEMENTS (presets); i++)
+  frac = presets[step > 0 ? 0 : n - 1];
+  for (i = 0; i < n; i++)
     {
-      if (presets[i] > cur + 0.01)
+      double p = presets[step > 0 ? i : n - 1 - i];
+
+      if (step > 0 ? p > cur + 0.01 : p < cur - 0.01)
         {
-          frac = presets[i];
+          frac = p;
           break;
         }
     }
-  return scroll_op (self, SCROLL_WIDTH, frac);
+  return meta_layout_manager_set_column_width (self, frac);
+}
+
+/* niri's focus-column-first/last. Focusing pans the view. */
+gboolean
+meta_layout_manager_focus_end_column (MetaLayoutManager *self,
+                                      int                step)
+{
+  LWorkspace *ws;
+  LWin *lw = focused_tiled (self, &ws);
+  LWin *target;
+
+  if (!lw || ws->mode != META_LAYOUT_MODE_SCROLLING)
+    return FALSE;
+
+  target = layout_tree_get_end_column_window (ws->tree, step);
+  if (!target || layout_tree_get_column (ws->tree, target, NULL) ==
+                 layout_tree_get_column (ws->tree, lw, NULL))
+    return FALSE;
+
+  activate_lwin (self, target);
+  return TRUE;
 }
 
 gboolean meta_layout_manager_center_column (MetaLayoutManager *self)
@@ -3130,6 +3577,16 @@ gboolean meta_layout_manager_expel_from_column (MetaLayoutManager *self)
 { return scroll_op (self, SCROLL_EXPEL, 0); }
 gboolean meta_layout_manager_move_column (MetaLayoutManager *self, int step)
 { return scroll_op (self, SCROLL_MOVE, step); }
+gboolean meta_layout_manager_consume_or_expel (MetaLayoutManager *self, int step)
+{ return scroll_op (self, SCROLL_CONSUME_OR_EXPEL, step); }
+gboolean meta_layout_manager_move_column_to_end (MetaLayoutManager *self, int step)
+{ return scroll_op (self, SCROLL_MOVE_TO_END, step); }
+gboolean meta_layout_manager_maximize_column (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_FULL_WIDTH, 0); }
+gboolean meta_layout_manager_expand_column (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_EXPAND, 0); }
+gboolean meta_layout_manager_center_visible_columns (MetaLayoutManager *self)
+{ return scroll_op (self, SCROLL_CENTER_VISIBLE, 0); }
 
 
 MetaLayoutMode
@@ -3475,6 +3932,7 @@ meta_layout_manager_new (MetaPlugin *plugin)
 
   self = g_new0 (MetaLayoutManager, 1);
   self->tabbars = g_ptr_array_new ();
+  self->peeks = g_ptr_array_new ();
   self->explicit_monitor = -1;
   self->plugin = plugin;
   self->display = meta_plugin_get_display (plugin);
@@ -3500,6 +3958,10 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->windows = g_hash_table_new_full (NULL, NULL, NULL, (GDestroyNotify) lwin_free);
   rebuild_monitors (self);
 
+  /* Emitted once the window actors are in their new order. */
+  self->restacked_id =
+    g_signal_connect_swapped (self->display, "restacked",
+                              G_CALLBACK (peeks_restack), self);
   self->focus_id = g_signal_connect (self->display, "notify::focus-window",
                                      G_CALLBACK (on_focus_window_changed), self);
   self->entered_monitor_id = g_signal_connect (self->display, "window-entered-monitor",
@@ -3534,9 +3996,11 @@ meta_layout_manager_free (MetaLayoutManager *self)
   grab_release (self);
   tabbars_clear (self, -1);
   g_clear_pointer (&self->tabbars, g_ptr_array_unref);
+  g_clear_pointer (&self->peeks, g_ptr_array_unref);
   if (self->events_id)
     meta_plugin_events_disconnect (self->events_id);
   g_clear_signal_handler (&self->focus_id, self->display);
+  g_clear_signal_handler (&self->restacked_id, self->display);
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);
   g_clear_signal_handler (&self->workareas_id, self->display);

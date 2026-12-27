@@ -1841,7 +1841,7 @@ test_scroll_random_invariants (void)
       for (i = 0; i < 80; i++)
         {
           int n = (int) layout_tree_get_n_windows (t);
-          int op = g_rand_int_range (rnd, 0, 13);
+          int op = g_rand_int_range (rnd, 0, 21);
           gpointer w = W (g_rand_int_range (rnd, 1, next + 1));
           gpointer v = W (g_rand_int_range (rnd, 1, next + 1));
           gboolean has = layout_tree_contains (t, w);
@@ -1871,6 +1871,29 @@ test_scroll_random_invariants (void)
             layout_tree_swap (t, w, v);
           else if (op == 12 && has)
             layout_tree_move (t, w, (LayoutDirection) g_rand_int_range (rnd, 0, 4));
+          else if (op == 13 && has)
+            layout_tree_consume_or_expel (t, w, g_rand_boolean (rnd) ? 1 : -1);
+          else if (op == 14 && has)
+            layout_tree_move_column_to_end (t, w, g_rand_boolean (rnd) ? 1 : -1);
+          else if (op == 15 && has)
+            layout_tree_toggle_full_width (t, w);
+          else if (op == 16 && has)
+            layout_tree_expand_column (t, w);
+          else if (op == 17 && has)
+            layout_tree_center_visible (t, w);
+          else if (op == 18 && has)
+            {
+              gpointer to = layout_tree_close (t, w);
+
+              g_assert_true (!to || layout_tree_contains (t, to));
+            }
+          else if (op == 19 && has)
+            layout_tree_note_focus (t, w);
+          else if (op == 20 && has)
+            {
+              layout_tree_note_opening (t, W (next), w);
+              layout_tree_insert_column (t, W (next++), w);
+            }
 
           check_scroll_invariants (t, gap, outer, 1280, 720);
 
@@ -1889,6 +1912,233 @@ test_scroll_random_invariants (void)
       layout_tree_free (t);
     }
   g_rand_free (rnd);
+}
+
+static void
+test_scroll_consume_or_expel (void)
+{
+  LayoutTree *t = four_columns ();
+  int scroll;
+
+  /* Nothing beyond the ends for a lone window. */
+  g_assert_false (layout_tree_consume_or_expel (t, W (1), -1));
+  g_assert_false (layout_tree_consume_or_expel (t, W (4), 1));
+  assert_dump (t, "(H 1 2 3 4)");
+
+  /* Alone: joins the bottom of the neighbour. */
+  g_assert_true (layout_tree_consume_or_expel (t, W (2), -1));
+  assert_dump (t, "(H (V 1 2) 3 4)");
+  g_assert_true (layout_tree_consume_or_expel (t, W (3), -1));
+  assert_dump (t, "(H (V 1 2 3) 4)");
+
+  /* Shared: leaves to that side, with the column's width. */
+  layout_tree_set_column_width (t, W (1), 0.25);
+  g_assert_true (layout_tree_consume_or_expel (t, W (2), -1));
+  assert_dump (t, "(H 2 (V 1 3) 4)");
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (2)), ==, 0.25);
+  g_assert_true (layout_tree_consume_or_expel (t, W (1), 1));
+  assert_dump (t, "(H 2 3 1 4)");
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 0.25);
+  layout_tree_free (t);
+
+  /* A column that is a stack is shared too. */
+  t = four_columns ();
+  layout_tree_stack (t, W (2), W (1));
+  g_assert_true (layout_tree_consume_or_expel (t, W (2), 1));
+  assert_dump (t, "(H 1 2 3 4)");
+  layout_tree_free (t);
+
+  /* Expelling to the left does not move the view. */
+  t = four_columns ();
+  layout_tree_consume (t, W (3));
+  layout_tree_scroll_to (t, W (3), FALSE);
+  scroll = layout_tree_get_scroll (t);
+  g_assert_true (layout_tree_consume_or_expel (t, W (4), -1));
+  assert_dump (t, "(H 1 2 4 3)");
+  g_assert_cmpint (layout_tree_get_scroll (t), ==, scroll);
+  g_assert_false (layout_tree_is_offscreen (t, W (4)));
+  layout_tree_free (t);
+
+  /* No room: the tree is left as it was. */
+  t = four_columns ();
+  layout_tree_set_min_size (t, 400);
+  layout_tree_set_column_width (t, W (2), 0.25);
+  g_assert_false (layout_tree_consume_or_expel (t, W (2), -1));
+  g_assert_false (layout_tree_consume (t, W (1)));
+  assert_dump (t, "(H 1 2 3 4)");
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (2)), ==, 0.25);
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_join_tabbed (void)
+{
+  LayoutTree *t = four_columns ();
+
+  /* A window joining a tabbed column becomes a tab, the active one. */
+  layout_tree_stack (t, W (2), W (1));
+  g_assert_true (layout_tree_consume_or_expel (t, W (3), -1));
+  assert_dump (t, "(H (S 1 2 [3]) 4)");
+
+  /* Pulled in by consume, it stays behind the focused tab. A tab needs no
+   * room. */
+  layout_tree_set_min_size (t, 400);
+  g_assert_true (layout_tree_consume (t, W (3)));
+  assert_dump (t, "(S 1 2 [3] 4)");
+  layout_tree_free (t);
+}
+
+/* Columns 1 2 3 with 2 and 3 in view, then 4 opened from 3 and focused. */
+static LayoutTree *
+opened_from_third (void)
+{
+  LayoutTree *t = four_columns ();
+
+  layout_tree_remove (t, W (4));
+  layout_tree_scroll_to (t, W (3), FALSE);
+  layout_tree_note_opening (t, W (4), W (3));
+  layout_tree_insert_column (t, W (4), W (3));
+  layout_tree_scroll_to (t, W (4), FALSE);
+  layout_tree_note_focus (t, W (4));
+  return t;
+}
+
+static void
+test_scroll_close (void)
+{
+  LayoutTree *t = opened_from_third ();
+
+  /* Open, then close: the opener and its view. */
+  g_assert_true (layout_tree_close (t, W (4)) == W (3));
+  assert_rect (t, 2, 8, 8, 628, 704);
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* A focus change in between: the column taking its place (the last one),
+   * and the view only moves as far as needed. */
+  t = opened_from_third ();
+  layout_tree_note_focus (t, W (3));
+  layout_tree_note_focus (t, W (4));
+  g_assert_true (layout_tree_close (t, W (4)) == W (3));
+  assert_rect (t, 3, 8, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* A focus change before the new window ever had it does not count. */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (1), FALSE);
+  layout_tree_note_opening (t, W (5), W (1));
+  layout_tree_insert_column (t, W (5), W (1));
+  layout_tree_note_focus (t, W (2));
+  layout_tree_note_focus (t, W (5));
+  g_assert_true (layout_tree_close (t, W (5)) == W (1));
+  layout_tree_free (t);
+
+  /* A column left of the opener closing meanwhile does not spoil the view. */
+  t = opened_from_third ();
+  layout_tree_remove (t, W (1));
+  g_assert_true (layout_tree_close (t, W (4)) == W (3));
+  assert_rect (t, 2, 8, 8, 628, 704);
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* No way back once the new window has moved away, or the opener is gone. */
+  t = opened_from_third ();
+  layout_tree_move_column (t, W (4), -1);
+  g_assert_true (layout_tree_close (t, W (4)) == W (3));
+  layout_tree_free (t);
+
+  t = opened_from_third ();
+  layout_tree_remove (t, W (3));
+  g_assert_true (layout_tree_close (t, W (4)) == W (2));
+  layout_tree_free (t);
+
+  /* Any other close goes to the right neighbour. */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (2), FALSE);
+  g_assert_true (layout_tree_close (t, W (2)) == W (3));
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* A shared column or a stack keeps the focus. */
+  t = four_columns ();
+  layout_tree_consume (t, W (2));        /* (H 1 (V 2 3) 4) */
+  g_assert_true (layout_tree_close (t, W (3)) == W (2));
+  layout_tree_stack (t, W (2), W (4));
+  g_assert_true (layout_tree_close (t, W (2)) == W (4));
+  layout_tree_free (t);
+
+  /* The last window. */
+  t = new_tree (1280, 720, 8, 8);
+  layout_tree_set_scrolling (t, TRUE, 0.5);
+  layout_tree_insert_column (t, W (1), NULL);
+  g_assert_null (layout_tree_close (t, W (1)));
+  g_assert_cmpuint (layout_tree_get_n_windows (t), ==, 0);
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_full_width (void)
+{
+  LayoutTree *t = four_columns ();
+
+  layout_tree_set_column_width (t, W (1), 0.25);
+  g_assert_true (layout_tree_toggle_full_width (t, W (1)));
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 1.0);
+  /* Stays with the column when windows join and leave. */
+  layout_tree_consume (t, W (1));
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (2)), ==, 1.0);
+  layout_tree_remove (t, W (2));
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 1.0);
+  g_assert_true (layout_tree_toggle_full_width (t, W (1)));
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 0.25);
+
+  /* Setting or resizing the width ends it. */
+  layout_tree_toggle_full_width (t, W (1));
+  layout_tree_set_column_width (t, W (1), 0.5);
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), ==, 0.5);
+  layout_tree_toggle_full_width (t, W (1));
+  g_assert_true (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, -100));
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), <, 1.0);
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_column_ends (void)
+{
+  LayoutTree *t = four_columns ();
+
+  g_assert_true (layout_tree_get_end_column_window (t, -1) == W (1));
+  g_assert_true (layout_tree_get_end_column_window (t, 1) == W (4));
+  g_assert_false (layout_tree_move_column_to_end (t, W (1), -1));
+  g_assert_true (layout_tree_move_column_to_end (t, W (1), 1));
+  assert_dump (t, "(H 2 3 4 1)");
+  g_assert_true (layout_tree_move_column_to_end (t, W (4), -1));
+  assert_dump (t, "(H 4 2 3 1)");
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_expand_and_center_visible (void)
+{
+  LayoutTree *t = four_columns ();
+
+  /* Two halves already fill the view. */
+  g_assert_false (layout_tree_expand_column (t, W (1)));
+  g_assert_false (layout_tree_center_visible (t, W (1)));
+
+  /* 0.25 + 0.5 in view: the second takes the rest. */
+  layout_tree_set_column_width (t, W (1), 0.25);
+  layout_tree_set_column_width (t, W (3), 1.0);
+  g_assert_true (layout_tree_expand_column (t, W (2)));
+  assert_rect (t, 1, 8, 8, 310, 704);
+  assert_rect (t, 2, 326, 8, 946, 704);
+  g_assert_false (layout_tree_expand_column (t, W (3))); /* not in view */
+
+  layout_tree_set_column_width (t, W (2), 0.25);
+  g_assert_true (layout_tree_center_visible (t, W (1)));
+  assert_rect (t, 1, 326, 8, 310, 704);
+  assert_rect (t, 2, 644, 8, 310, 704);
+  layout_tree_free (t);
 }
 
 int
@@ -1931,6 +2181,12 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/scroll/resize-left-sign", test_scroll_resize_left_sign);
   g_test_add_func ("/layout/scroll/keeps-width", test_scroll_column_keeps_width);
   g_test_add_func ("/layout/scroll/consume-appends", test_scroll_consume_appends);
+  g_test_add_func ("/layout/scroll/consume-or-expel", test_scroll_consume_or_expel);
+  g_test_add_func ("/layout/scroll/join-tabbed", test_scroll_join_tabbed);
+  g_test_add_func ("/layout/scroll/close", test_scroll_close);
+  g_test_add_func ("/layout/scroll/full-width", test_scroll_full_width);
+  g_test_add_func ("/layout/scroll/column-ends", test_scroll_column_ends);
+  g_test_add_func ("/layout/scroll/expand-center-visible", test_scroll_expand_and_center_visible);
   g_test_add_func ("/layout/scroll/random-invariants", test_scroll_random_invariants);
   g_test_add_func ("/layout/stack/insert-tab", test_stack_insert_tab);
   g_test_add_func ("/layout/stack/neighbors", test_stack_neighbors);

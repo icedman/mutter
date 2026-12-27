@@ -29,6 +29,7 @@ struct _Node
   gpointer window;    /* the window; for a stack, the active tab */
   double col_frac;    /* scrolling: width of this column as a share of the view,
                        * 0 = the tree's default (only read on column nodes) */
+  gboolean full_width; /* scrolling: maximized column; col_frac is kept */
   GPtrArray *tabs;    /* NULL for a plain leaf; for a stack all members in tab
                        * order (>= 2, includes the active one) */
 };
@@ -55,6 +56,13 @@ struct _LayoutTree
   gpointer anchor;
   int anchor_x;          /* its column's strip coordinate at the last arrange */
   gboolean anchor_bound; /* FALSE: take anchor_x anew, the view stays put */
+
+  /* niri: closing a window that was just opened goes back to where it was
+   * opened from. @opened is the new window, @opener the one before it. */
+  gpointer opened;
+  gpointer opener;
+  int opener_offset;     /* opener's column x, relative to the view */
+  gboolean opened_focused;
 };
 
 static Node *
@@ -143,6 +151,8 @@ replace_node (LayoutTree *tree,
   if (old->col_frac > 0 && replacement->col_frac <= 0)
     replacement->col_frac = old->col_frac;
   old->col_frac = 0;
+  replacement->full_width |= old->full_width;
+  old->full_width = FALSE;
 
   if (old->parent)
     {
@@ -366,12 +376,22 @@ column_index (LayoutTree *tree,
   return -1;
 }
 
+/* The share of the view a column takes. */
+static double
+column_share (LayoutTree *tree,
+              Node       *col)
+{
+  if (col->full_width)
+    return 1.0;
+  return col->col_frac > 0 ? col->col_frac : tree->default_frac;
+}
+
 static int
 column_width (LayoutTree *tree,
               Node       *col,
               int         view_w)
 {
-  double f = col->col_frac > 0 ? col->col_frac : tree->default_frac;
+  double f = column_share (tree, col);
 
   /* Shares are of the view plus one gap, so two halves tile it exactly. */
   return MAX ((int) ((CLAMP (f, 0.1, 1.0)) * (view_w + tree->gap) + 0.5) - tree->gap, 1);
@@ -869,7 +889,7 @@ layout_tree_resize (LayoutTree      *tree,
     {
       Node *col = column_of (tree, node);
       int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 1);
-      double frac = col->col_frac > 0 ? col->col_frac : tree->default_frac;
+      double frac = column_share (tree, col);
       /* @pixels moves the edge outward whichever side it is on: positive
        * widens the column. */
       double nf = CLAMP (frac + (double) pixels / (view_w + tree->gap), 0.1, 1.0);
@@ -877,6 +897,7 @@ layout_tree_resize (LayoutTree      *tree,
       if (nf == frac)
         return FALSE;
       col->col_frac = nf;
+      col->full_width = FALSE;
       tree->dirty = TRUE;
       return TRUE;
     }
@@ -1044,6 +1065,7 @@ normalize_node (Node *n)
 
       if (n->col_frac > 0 && only->col_frac <= 0)
         only->col_frac = n->col_frac;
+      only->full_width |= n->full_width;
       only->weight = n->weight;
       only->parent = n->parent;
       g_ptr_array_set_size (n->children, 0);
@@ -1565,6 +1587,7 @@ layout_tree_set_scrolling (LayoutTree *tree,
       tree->scroll_x = 0;
       tree->anchor = NULL;
       tree->anchor_bound = FALSE;
+      tree->opened = tree->opener = NULL;
     }
 }
 
@@ -1688,6 +1711,7 @@ layout_tree_set_column_width (LayoutTree *tree,
     return FALSE;
 
   column_of (tree, leaf)->col_frac = CLAMP (frac, 0.1, 1.0);
+  column_of (tree, leaf)->full_width = FALSE;
   tree->dirty = TRUE;
   return TRUE;
 }
@@ -1697,29 +1721,123 @@ layout_tree_get_column_width (LayoutTree *tree,
                               gpointer    window)
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
-  Node *col;
 
   if (!leaf)
     return 0;
 
-  col = column_of (tree, leaf);
-  return col->col_frac > 0 ? col->col_frac : tree->default_frac;
+  return column_share (tree, column_of (tree, leaf));
 }
 
-/* First window of the column after the one holding @window. */
-static gpointer
-next_column_window (LayoutTree *tree,
-                    Node       *leaf)
+gboolean
+layout_tree_toggle_full_width (LayoutTree *tree,
+                               gpointer    window)
 {
-  int idx = column_index (tree, column_of (tree, leaf));
-  Node *next;
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col;
 
-  if (idx < 0 || idx + 1 >= (int) n_columns (tree))
-    return NULL;
-  next = column_at (tree, idx + 1);
-  while (next->is_split)
-    next = g_ptr_array_index (next->children, 0);
-  return next->window;
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  col = column_of (tree, leaf);
+  col->full_width = !col->full_width;
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+/* The bottom tile of a column (where a consumed window goes) or its top one. */
+static Node *
+column_end (Node     *col,
+            gboolean  bottom)
+{
+  while (col->is_split)
+    col = g_ptr_array_index (col->children,
+                             bottom ? col->children->len - 1 : 0);
+  return col;
+}
+
+/* Whether the column can take one more window: a tab needs no room, a tile
+ * at the bottom does (set_min_size()). */
+static gboolean
+column_has_room (LayoutTree *tree,
+                 Node       *col)
+{
+  if (!col->is_split && col->tabs)
+    return TRUE;
+  return column_end (col, TRUE)->rect.height >= 2 * tree->min_size + tree->gap;
+}
+
+/* Moves @window to the bottom of the column holding @target, or into its tabs
+ * if the column is a stack (niri's tabbed column). The caller has checked for
+ * room. The view stays put, then follows @keep only as far as it
+ * has to. */
+static void
+join_column (LayoutTree *tree,
+             gpointer    window,
+             gpointer    target,
+             gpointer    keep)
+{
+  Node *to;
+  gpointer near;
+
+  /* No anchor while the tree is half edited: insert() arranges it. */
+  tree->anchor = NULL;
+  remove_window (tree, window);
+  to = column_of (tree, g_hash_table_lookup (tree->leaves, target));
+  near = column_end (to, TRUE)->window;
+  if (!to->is_split && to->tabs)
+    layout_tree_insert_tab (tree, window, near);
+  else if (!layout_tree_insert (tree, window, near, LAYOUT_ORIENT_VERTICAL))
+    layout_tree_insert_column (tree, window, near);
+  tree->anchor = keep;
+  tree->anchor_bound = FALSE;
+}
+
+/* Takes @window out of its shared column into one of the same width before
+ * (@step < 0) or after it. */
+static void
+leave_column (LayoutTree *tree,
+              gpointer    window,
+              int         step)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col = column_of (tree, leaf);
+  double frac = col->col_frac;
+  gboolean full = col->full_width;
+  gpointer stays;
+
+  if (leaf->tabs && col == leaf)
+    stays = g_ptr_array_index (leaf->tabs,
+                               g_ptr_array_index (leaf->tabs, 0) == window ? 1 : 0);
+  else
+    {
+      Node *other = column_end (col, TRUE);
+
+      if (other == leaf)
+        other = column_end (col, FALSE);
+      stays = other->window;
+    }
+
+  tree->anchor = NULL;
+  remove_window (tree, window);
+  layout_tree_insert_column (tree, window, stays);
+
+  leaf = g_hash_table_lookup (tree->leaves, window);
+  col = column_of (tree, leaf);
+  col->col_frac = frac;
+  col->full_width = full;
+
+  /* insert_column() puts it after the old column. */
+  if (step < 0)
+    {
+      int idx = column_index (tree, col);
+      GPtrArray *c = tree->root->children;
+
+      g_ptr_array_remove_index (c, idx);
+      g_ptr_array_insert (c, idx - 1, col);
+    }
+
+  tree->anchor = window;
+  tree->anchor_bound = FALSE;
 }
 
 gboolean
@@ -1727,31 +1845,23 @@ layout_tree_consume (LayoutTree *tree,
                      gpointer    window)
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
-  gpointer other;
+  Node *col;
+  int idx;
 
   if (!leaf || !tree->scrolling)
     return FALSE;
 
-  other = next_column_window (tree, leaf);
-  if (!other)
+  ensure_arranged (tree);
+  col = column_of (tree, leaf);
+  idx = column_index (tree, col);
+  if (idx < 0 || idx + 1 >= (int) n_columns (tree) || !column_has_room (tree, col))
     return FALSE;
 
-  /* Like niri, the pulled window goes to the bottom of the column. */
-  {
-    Node *bottom = column_of (tree, leaf);
-
-    while (bottom->is_split)
-      bottom = g_ptr_array_index (bottom->children, bottom->children->len - 1);
-    window = bottom->window;
-  }
-
-  remove_window (tree, other);
-  if (!layout_tree_insert (tree, other, window, LAYOUT_ORIENT_VERTICAL))
-    {
-      /* Column too short for another window: put it back as a column. */
-      layout_tree_insert_column (tree, other, window);
-      return FALSE;
-    }
+  /* Like niri, the first window of the next column goes to the bottom. */
+  join_column (tree, column_end (column_at (tree, idx + 1), FALSE)->window,
+               window, tree->anchor);
+  /* The focused tab stays in front of the one pulled in. */
+  layout_tree_stack_activate (tree, window);
   return TRUE;
 }
 
@@ -1760,36 +1870,47 @@ layout_tree_expel (LayoutTree *tree,
                    gpointer    window)
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
-  Node *col, *other;
 
   if (!leaf || !tree->scrolling)
     return FALSE;
 
-  col = column_of (tree, leaf);
-  if (!col->is_split)
+  if (!column_of (tree, leaf)->is_split)
     return FALSE; /* alone in its column (a stack counts as one tile) */
 
-  other = col;
-  while (other->is_split)
-    other = g_ptr_array_index (other->children, other->children->len - 1);
-  if (other == leaf)
-    {
-      other = col;
-      while (other->is_split)
-        other = g_ptr_array_index (other->children, 0);
-    }
+  ensure_arranged (tree);
+  leave_column (tree, window, 1);
+  return TRUE;
+}
+
+gboolean
+layout_tree_consume_or_expel (LayoutTree *tree,
+                              gpointer    window,
+                              int         step)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col, *to;
+  int idx;
+
+  if (!leaf || !tree->scrolling || step == 0)
+    return FALSE;
 
   ensure_arranged (tree);
-  {
-    gpointer near = other->window;
+  col = column_of (tree, leaf);
 
-    remove_window (tree, window);
-    layout_tree_insert_column (tree, window, near);
-  }
-  /* The old column stays put; the view follows the expelled window only as far
-   * as it has to. */
-  tree->anchor = window;
-  tree->anchor_bound = FALSE;
+  if (col->is_split || col->tabs)
+    {
+      leave_column (tree, window, step);
+      return TRUE;
+    }
+
+  idx = column_index (tree, col) + (step < 0 ? -1 : 1);
+  if (idx < 0 || idx >= (int) n_columns (tree))
+    return FALSE;
+  to = column_at (tree, idx);
+  if (!column_has_room (tree, to))
+    return FALSE;
+
+  join_column (tree, window, column_end (to, TRUE)->window, window);
   return TRUE;
 }
 
@@ -1835,6 +1956,132 @@ layout_tree_move_column (LayoutTree *tree,
   return TRUE;
 }
 
+gboolean
+layout_tree_move_column_to_end (LayoutTree *tree,
+                                gpointer    window,
+                                int         step)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col;
+  GPtrArray *c;
+  int idx, to;
+
+  if (!leaf || !tree->scrolling || step == 0 || n_columns (tree) < 2)
+    return FALSE;
+
+  col = column_of (tree, leaf);
+  idx = column_index (tree, col);
+  to = step < 0 ? 0 : (int) n_columns (tree) - 1;
+  if (idx < 0 || idx == to)
+    return FALSE;
+
+  ensure_arranged (tree);
+  c = tree->root->children;
+  g_ptr_array_remove_index (c, idx);
+  g_ptr_array_insert (c, to, col);
+  tree->anchor_bound = FALSE;
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+gpointer
+layout_tree_get_end_column_window (LayoutTree *tree,
+                                   int         step)
+{
+  if (!tree->scrolling || !tree->root)
+    return NULL;
+
+  return column_end (column_at (tree, step < 0 ? 0 : n_columns (tree) - 1),
+                     FALSE)->window;
+}
+
+/* The fully visible columns, which are next to each other on the strip:
+ * [*left, *right) in strip coordinates. FALSE if the column of @window is not
+ * one of them. */
+static gboolean
+visible_span (LayoutTree *tree,
+              Node       *col,
+              int         view_w,
+              int        *left,
+              int        *right)
+{
+  guint i, n = n_columns (tree);
+  g_autofree int *xs = g_new (int, n);
+  g_autofree int *ws = g_new (int, n);
+  gboolean found = FALSE;
+
+  strip_metrics (tree, view_w, xs, ws);
+  *left = G_MAXINT;
+  *right = G_MININT;
+  for (i = 0; i < n; i++)
+    {
+      if (xs[i] < tree->scroll_x || xs[i] + ws[i] > tree->scroll_x + view_w)
+        continue;
+      *left = MIN (*left, xs[i]);
+      *right = MAX (*right, xs[i] + ws[i]);
+      found |= column_at (tree, i) == col;
+    }
+  return found;
+}
+
+gboolean
+layout_tree_expand_column (LayoutTree *tree,
+                           gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col;
+  int view_w, left, right, free_w;
+
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  ensure_arranged (tree);
+  col = column_of (tree, leaf);
+  view_w = MAX (tree->area.width - 2 * tree->outer_gap, 0);
+  if (!visible_span (tree, col, view_w, &left, &right))
+    return FALSE;
+
+  free_w = view_w - (right - left);
+  if (free_w <= 0)
+    return FALSE;
+
+  col->col_frac = MIN ((double) (column_width (tree, col, view_w) + free_w + tree->gap)
+                       / (view_w + tree->gap), 1.0);
+  col->full_width = FALSE;
+  /* The group now fills the view: columns left of @col do not move. */
+  tree->scroll_x = left;
+  tree->anchor = window;
+  tree->anchor_bound = FALSE;
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
+gboolean
+layout_tree_center_visible (LayoutTree *tree,
+                            gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  int view_w, left, right, offset;
+
+  if (!leaf || !tree->scrolling)
+    return FALSE;
+
+  ensure_arranged (tree);
+  view_w = MAX (tree->area.width - 2 * tree->outer_gap, 0);
+  if (!visible_span (tree, column_of (tree, leaf), view_w, &left, &right))
+    return FALSE;
+
+  offset = left - (view_w - (right - left)) / 2;
+  if (offset == tree->scroll_x)
+    return FALSE;
+
+  tree->scroll_x = offset;
+  tree->anchor = window;
+  tree->anchor_bound = FALSE;
+  tree->dirty = TRUE;
+  return TRUE;
+}
+
 /* --- changes that have to know about the view --------------------------- */
 
 gboolean
@@ -1853,6 +2100,9 @@ layout_tree_remove (LayoutTree *tree,
   if (!remove_window (tree, window))
     return FALSE;
 
+  if (window == tree->opened || window == tree->opener)
+    tree->opened = tree->opener = NULL;
+
   if (tree->anchor == window)
     tree->anchor = NULL;
 
@@ -1869,6 +2119,124 @@ layout_tree_remove (LayoutTree *tree,
     }
 
   return TRUE;
+}
+
+/* --- closing a window (scrolling) -------------------------------------- */
+
+static int
+column_x (LayoutTree *tree,
+          Node       *col)
+{
+  int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 0);
+  g_autofree int *xs = g_new (int, n_columns (tree));
+
+  strip_metrics (tree, view_w, xs, NULL);
+  return xs[column_index (tree, col)];
+}
+
+void
+layout_tree_note_opening (LayoutTree *tree,
+                          gpointer    window,
+                          gpointer    opener)
+{
+  Node *from = g_hash_table_lookup (tree->leaves, opener);
+
+  if (!tree->scrolling || !from)
+    return;
+
+  ensure_arranged (tree);
+  tree->opened = window;
+  tree->opener = opener;
+  tree->opener_offset = column_x (tree, column_of (tree, from)) - tree->scroll_x;
+  tree->opened_focused = FALSE;
+}
+
+void
+layout_tree_note_focus (LayoutTree *tree,
+                        gpointer    window)
+{
+  if (!tree->opened || !g_hash_table_contains (tree->leaves, window))
+    return;
+
+  /* Until the new window has had the focus, other changes are the noise of
+   * it being placed. */
+  if (window == tree->opened)
+    tree->opened_focused = TRUE;
+  else if (tree->opened_focused)
+    tree->opened = tree->opener = NULL;
+}
+
+gpointer
+layout_tree_close (LayoutTree *tree,
+                   gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  Node *col, *from;
+  gpointer next = NULL, back = NULL;
+  int idx, offset = 0;
+
+  if (!leaf || !tree->scrolling)
+    {
+      layout_tree_remove (tree, window);
+      return NULL;
+    }
+
+  ensure_arranged (tree);
+  col = column_of (tree, leaf);
+  idx = column_index (tree, col);
+
+  if (leaf->tabs)
+    {
+      /* Stays in the tile: the tab that takes over. */
+      gpointer other = g_ptr_array_index (leaf->tabs,
+                                          g_ptr_array_index (leaf->tabs, 0) == window ? 1 : 0);
+
+      layout_tree_remove (tree, window);
+      leaf = g_hash_table_lookup (tree->leaves, other);
+      next = leaf->window;
+    }
+  else if (col->is_split)
+    {
+      /* Stays in the column: the window below, else the one above. */
+      g_autoptr (GList) members = NULL;
+      GList *at;
+
+      collect_windows (col, &members);
+      members = g_list_reverse (members);
+      at = g_list_find (members, window);
+      next = at->next ? at->next->data : at->prev->data;
+      layout_tree_remove (tree, window);
+    }
+  else
+    {
+      from = tree->opened == window ?
+             g_hash_table_lookup (tree->leaves, tree->opener) : NULL;
+      if (from && column_index (tree, column_of (tree, from)) == idx - 1)
+        {
+          back = tree->opener;
+          offset = tree->opener_offset;
+        }
+
+      layout_tree_remove (tree, window);
+      if (!tree->root)
+        return NULL;
+
+      if (back)
+        {
+          from = g_hash_table_lookup (tree->leaves, back);
+          tree->scroll_x = column_x (tree, column_of (tree, from)) - offset;
+          next = back;
+        }
+      else
+        next = column_end (column_at (tree, MIN (idx, (int) n_columns (tree) - 1)),
+                           FALSE)->window;
+    }
+
+  /* The view stays, and moves only as far as @next needs. */
+  tree->anchor = next;
+  tree->anchor_bound = FALSE;
+  tree->dirty = TRUE;
+  return next;
 }
 
 /* The user rearranging windows: the view stays where it is (and then only moves

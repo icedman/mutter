@@ -522,18 +522,25 @@ cmd_move_tab (MetaPlugin *plugin, char **argv)
   return FALSE;
 }
 
-/* setColumnWidth <fraction 0.1-1 | next> (scrolling workspaces) */
+/* setColumnWidth <0.1-1 | +delta | -delta | next | previous> (scrolling) */
 static gboolean
 cmd_set_column_width (MetaPlugin *plugin, char **argv)
 {
   MetaLayoutManager *l = meta_layout_manager_get ();
+  double value;
 
   if (!l || !argv[1])
     return FALSE;
   if (g_str_equal (argv[1], "next"))
-    return meta_layout_manager_set_column_width (l, 0);
-  return g_ascii_strtod (argv[1], NULL) > 0 &&
-         meta_layout_manager_set_column_width (l, g_ascii_strtod (argv[1], NULL));
+    return meta_layout_manager_cycle_column_width (l, 1);
+  if (g_str_equal (argv[1], "previous"))
+    return meta_layout_manager_cycle_column_width (l, -1);
+
+  value = g_ascii_strtod (argv[1], NULL);
+  if (argv[1][0] == '+' || argv[1][0] == '-')
+    return (value > 0 || value < 0) &&
+           meta_layout_manager_adjust_column_width (l, value);
+  return value > 0 && meta_layout_manager_set_column_width (l, value);
 }
 
 static gboolean
@@ -569,6 +576,69 @@ cmd_move_column_right (MetaPlugin *plugin, char **argv)
 {
   MetaLayoutManager *l = meta_layout_manager_get ();
   return l && meta_layout_manager_move_column (l, 1);
+}
+
+static gboolean
+cmd_consume_or_expel_left (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_consume_or_expel (l, -1);
+}
+
+static gboolean
+cmd_consume_or_expel_right (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_consume_or_expel (l, 1);
+}
+
+static gboolean
+cmd_focus_column_first (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_focus_end_column (l, -1);
+}
+
+static gboolean
+cmd_focus_column_last (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_focus_end_column (l, 1);
+}
+
+static gboolean
+cmd_move_column_first (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_move_column_to_end (l, -1);
+}
+
+static gboolean
+cmd_move_column_last (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_move_column_to_end (l, 1);
+}
+
+static gboolean
+cmd_maximize_column (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_maximize_column (l);
+}
+
+static gboolean
+cmd_expand_column (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_expand_column (l);
+}
+
+static gboolean
+cmd_center_visible (MetaPlugin *plugin, char **argv)
+{
+  MetaLayoutManager *l = meta_layout_manager_get ();
+  return l && meta_layout_manager_center_visible_columns (l);
 }
 
 static gboolean
@@ -634,6 +704,15 @@ static const Command commands[] = {
   { "expelFromColumn", cmd_expel },
   { "moveColumnLeft", cmd_move_column_left },
   { "moveColumnRight", cmd_move_column_right },
+  { "consumeOrExpelWindowLeft", cmd_consume_or_expel_left },
+  { "consumeOrExpelWindowRight", cmd_consume_or_expel_right },
+  { "focusColumnFirst", cmd_focus_column_first },
+  { "focusColumnLast", cmd_focus_column_last },
+  { "moveColumnToFirst", cmd_move_column_first },
+  { "moveColumnToLast", cmd_move_column_last },
+  { "maximizeColumn", cmd_maximize_column },
+  { "expandColumn", cmd_expand_column },
+  { "centerVisibleColumns", cmd_center_visible },
   { "slideBegin", cmd_slide_begin },
   { "slideUpdate", cmd_slide_update },
   { "slideEnd", cmd_slide_end },

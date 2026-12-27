@@ -144,6 +144,14 @@ gboolean meta_layout_manager_center_column        (MetaLayoutManager *manager);
 gboolean meta_layout_manager_consume_into_column  (MetaLayoutManager *manager);
 gboolean meta_layout_manager_expel_from_column    (MetaLayoutManager *manager);
 gboolean meta_layout_manager_move_column          (MetaLayoutManager *manager, int step);
+gboolean meta_layout_manager_adjust_column_width  (MetaLayoutManager *manager, double delta);
+gboolean meta_layout_manager_cycle_column_width   (MetaLayoutManager *manager, int step);
+gboolean meta_layout_manager_consume_or_expel     (MetaLayoutManager *manager, int step);
+gboolean meta_layout_manager_focus_end_column     (MetaLayoutManager *manager, int step);
+gboolean meta_layout_manager_move_column_to_end   (MetaLayoutManager *manager, int step);
+gboolean meta_layout_manager_maximize_column      (MetaLayoutManager *manager);
+gboolean meta_layout_manager_expand_column        (MetaLayoutManager *manager);
+gboolean meta_layout_manager_center_visible_columns (MetaLayoutManager *manager);
 gboolean meta_layout_manager_toggle_orientation (MetaLayoutManager *manager);
 
 /* Swaps the active workspace of the focused monitor with that of the target

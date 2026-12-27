@@ -21,6 +21,7 @@ Small, predictable animations for window geometry changes, map/destroy and the g
 | Geometry change (move, resize, split, swap, maximize, tile/float toggle) | FLIP: the real frame jumps to the new rect, the actor is offset and scaled to its previous visual rect (pivot 0,0) and eased to identity, `animations.duration`, `OUT_QUAD`. Interrupted animations start from the live transform. |
 | Map | Fade and scale 0.9 to 1 about the centre, 150 ms. |
 | Destroy | Fade and scale to 0.9, 150 ms, then `destroy_completed`. Remaining tiles animate via FLIP concurrently. |
+| Scrolling pan | Clones of the columns move inside a clipped container while the real windows are transparent ([SCROLLING.md](SCROLLING.md#animated-pan)), `animations.duration`, `OUT_QUAD`. Replaces FLIP for any arrange that scrolls. |
 | Workspace slide | Per-monitor clipped container with three panels (previous, current, next) of `ClutterClone`s; real windows are hidden during the slide. Used by gestures, `workspaceNext/Prev`, `workspace N` and focus spill. |
 | Minimize | Unchanged Mutter default-plugin behavior. Layout-driven hiding (workspace switch) skips animation via the `skip-animation` qdata flag. |
 

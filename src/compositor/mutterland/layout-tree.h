@@ -231,13 +231,48 @@ gboolean layout_tree_insert_column (LayoutTree *tree, gpointer window, gpointer 
 gboolean layout_tree_set_column_width (LayoutTree *tree, gpointer window, double frac);
 double   layout_tree_get_column_width (LayoutTree *tree, gpointer window);
 
+/* Maximizes the column to the whole view, or restores its own width. Setting
+ * or resizing the width ends it too. */
+gboolean layout_tree_toggle_full_width (LayoutTree *tree, gpointer window);
+
 /* niri's consume/expel: pull the first window of the next column into
- * @window's column; or push @window out into a new column after its own. */
+ * @window's column; or push @window out into a new column after its own. A
+ * new column has the width of the one left behind. */
 gboolean layout_tree_consume (LayoutTree *tree, gpointer window);
 gboolean layout_tree_expel   (LayoutTree *tree, gpointer window);
+
+/* niri's consume-or-expel, towards @step (-1 left, +1 right): a window alone
+ * in its column joins the bottom of the neighbouring column; one sharing its
+ * column (split or stack) leaves into a column of its own on that side. */
+gboolean layout_tree_consume_or_expel (LayoutTree *tree, gpointer window, int step);
 
 /* Column index of @window (-1 unknown); @n_cols gets the column count. */
 int layout_tree_get_column (LayoutTree *tree, gpointer window, int *n_cols);
 
 /* Swaps @window's column with the one @step (-1/+1) away; FALSE at the ends. */
 gboolean layout_tree_move_column (LayoutTree *tree, gpointer window, int step);
+
+/* niri's return after closing. note_opening(): @window is about to open next
+ * to @opener. note_focus(): call on every focus change; once the new window
+ * has had it, focusing another one forgets the opener. */
+void layout_tree_note_opening (LayoutTree *tree, gpointer window, gpointer opener);
+void layout_tree_note_focus   (LayoutTree *tree, gpointer window);
+
+/* Removes the focused @window as it closes and returns the window to focus:
+ * in a shared column or stack one that stays there; else the opener, with the
+ * view it had, if nothing was focused since @window opened next to it; else
+ * one in the column that takes its place. NULL if not scrolling or empty. */
+gpointer layout_tree_close (LayoutTree *tree, gpointer window);
+
+/* Moves @window's column to the start (@step < 0) or end of the strip. */
+gboolean layout_tree_move_column_to_end (LayoutTree *tree, gpointer window, int step);
+
+/* The top window of the first (@step < 0) or last column, NULL if none. */
+gpointer layout_tree_get_end_column_window (LayoutTree *tree, int step);
+
+/* Widens @window's column by the room the fully visible columns leave free.
+ * FALSE if it is not fully in view or there is no room. */
+gboolean layout_tree_expand_column (LayoutTree *tree, gpointer window);
+
+/* Centres the fully visible columns, @window's among them, as a group. */
+gboolean layout_tree_center_visible (LayoutTree *tree, gpointer window);
