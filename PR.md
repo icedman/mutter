@@ -2,45 +2,51 @@
 
 Inventory of what the `mutterland` branch changes **outside** `src/compositor/mutterland/` (the plugin) and `agents/` (docs and test scripts), and how it could be split into patches for `gitlab.gnome.org/GNOME/mutter`.
 
-- **Baseline:** tag `50.6` (the last upstream merge, `db69fb6cb6`). Compare with `git diff 50.6 mutterland -- . ':!src/compositor/mutterland' ':!agents'`.
-- **Size:** 47 files, +5462/-40, of which about 3700 lines are new files (layer-shell role, tests, protocol XML).
-- **Caveat:** nothing here has been rebased onto upstream `main`. The base is GNOME 50.6 and upstream expects patches against `main`, so each patch needs a port. Upstream rejects "exports for an out-of-tree plugin" without an in-tree user. The patches below are ordered so that each one is useful alone, or ships with the in-tree consumer that justifies it.
+- **Baseline:** tag `50.7` (the last upstream merge, `85828beb2b`). Compare with `git diff 50.7 -- . ':!src/compositor/mutterland' ':!agents' ':!PR.md'`.
+- **Size:** 41 files, +2539/-52. About 830 added lines are C code and headers (26 files), 1359 are protocol XML, 332 are fork packaging and 18 are build files. About 1900 lines are in new files (the plugin shell facade, five protocol XML files and fork packaging).
+- **State:** this describes the tree with the layer-shell move applied, which is staged but not committed. Layer-shell itself (role, protocol XML, tests) is now in the plugin.
+- **Caveat:** nothing here has been rebased onto upstream `main`. The base is GNOME 50.7 and upstream expects patches against `main`, so each patch needs a port. Upstream rejects "exports for an out-of-tree plugin" without an in-tree user. The patches below are ordered so that each one is useful alone, or ships with the in-tree consumer that justifies it.
 
 ## Summary
 
 | # | Patch | Files | Upstream fit |
 |---|---|---|---|
-| 1 | Bug fixes found while running a tiling shell | `src/core/window.c`, `src/wayland/meta-wayland-xdg-shell.c` | **Good.** Standalone, small. |
-| 2 | xdg-popup without a parent (`xdg_popup.get_popup(parent=null)`) | `src/wayland/meta-wayland-xdg-shell.{c,h}` | **Good.** Fixes a known TODO. |
+| 1 | Bug fixes found while running a tiling shell | `src/core/window.c`, `src/wayland/meta-wayland-xdg-shell.c`, `src/wayland/meta-wayland-idle-inhibit.c` | **Good.** Standalone, small. |
+| 2 | xdg-popup without a parent (`xdg_surface.get_popup(parent=null)`) | `src/wayland/meta-wayland-xdg-shell.{c,h}` | **Good.** Needs an in-tree caller. |
 | 3 | Shell-controlled window policy (struts, stack layer, focus) | `src/core/window.c`, `window-private.h` | Medium. Needs a consumer. |
 | 4 | Pref overrides for focus mode and raise-on-click | `src/core/prefs.c`, `src/meta/prefs.h` | Low to medium. |
 | 5 | Capture-restricted switch for window screencasts | `src/compositor/compositor.c`, `src/meta/compositor.h`, `src/backends/meta-screen-cast-window-stream-src.c` | Medium. Fits a session-lock story. |
-| 6 | External shell surface role and `wlr-layer-shell` | `src/wayland/meta-wayland-external-shell-role.{c,h}`, tests, protocol XML | **Contentious.** GNOME has declined layer-shell before. |
-| 7 | Wayland event-handler and helper exports | `meta-wayland-input.h`, `meta-wayland-seat.h`, `meta-wayland-outputs.{c,h}`, `meta-wayland-surface*.{c,h}`, `meta-wayland-region.h`, `meta-wayland-client-private.h` | Only with its consumers (6, plugin protocols). |
-| 8 | Test-only visibility exports | `src/backends/*.h`, `src/backends/meta-monitor-manager.c` | Only with tests that use them. |
+| 6 | Plugin shell facade (lets a plugin implement a shell protocol) | `src/wayland/meta-wayland-plugin-shell.{c,h}`, `meta-wayland-client-private.h` | **Poor.** Exports for an out-of-tree plugin. |
+| 7 | Other Wayland exports, hooks and helpers | `meta-wayland-input.h`, `meta-wayland-seat.h`, `meta-wayland-outputs.{c,h}`, `meta-wayland-region.h`, `meta-wayland-idle-inhibit.{c,h}`, `meta-wayland-xdg-shell.{c,h}` | Only with their consumers (plugin protocols). |
+| 8 | Backend visibility exports used by the plugin | `src/backends/*.h`, `src/backends/meta-monitor-manager.c` | Do not upstream without an in-tree user. |
 | 9 | Build: `json-glib`, protocol list, `subdir` | `meson.build`, `src/meson.build` | Plugin-specific. Do not upstream as is. |
 | 10 | Fork packaging (not for upstream) | `data/mutterland/`, `mutterland.py`, `README.md`, `.gitignore` | Stays in the fork. |
 | 11 | Unrelated drive-by | `mdk/mdk-monitor.c`, `clutter/clutter/clutter-stage-private.h` | Trivial; see below. |
 
 ## 1. Bug fixes (standalone)
 
-Safe to send first. Each can be its own MR with a reproducer.
+Safe to send first. Each can be its own MR with a reproducer (but see the retry problem in the idle-inhibit item).
 
 - **`window_would_mostly_be_covered_by_always_above_window()` divides by a zero window area** (`src/core/window.c`). It returns `FALSE` if the frame rect has no area. This is hit when a popup is shown again before its first configure.
 - **`meta_window_calculate_bounds()` uses a logical monitor that is already gone** (`src/core/window.c`). During a monitor layout change the window can still point at a removed `MetaLogicalMonitor`. The patch checks that it is still in the manager's list and otherwise treats it as no monitor.
-- **`on_parent_surface_unmapped()` in `meta-wayland-xdg-shell.c`** posts `NOT_THE_TOPMOST_POPUP` unconditionally and runs once per signal. It now disconnects after the first call. It also makes `xdg_popup.reposition`, `apply_state`, `post_apply_state` and `configure` tolerate a popup whose parent is gone (`NULL` parent surface or window).
-- **Popup re-show with a reused `wl_surface`** (commit `3afb129ca0`). GTK keeps the `wl_surface` and creates a new `xdg_popup` on it for every menu show. The setup state must not depend on the surface's commit history.
+- **`on_parent_surface_unmapped()` in `meta-wayland-xdg-shell.c`** posts `NOT_THE_TOPMOST_POPUP` once per signal emission. It now disconnects after the first call. `xdg_popup.reposition`, `apply_state`, `post_apply_state` and `configure` also tolerate a popup whose parent is gone (`NULL` parent surface or window).
+- **Idle inhibitors get stuck** (`src/wayland/meta-wayland-idle-inhibit.c`, commit `b7a7614860`). A failed `Inhibit`, `UnInhibit` or proxy creation left the inhibitor in a transient state. The patch resets the state, frees the leaked `session_proxy`, and re-evaluates when the surface or actor is destroyed.
+  - **Fix before sending:** a failed `Inhibit` sets `UNINHIBITED` and calls `update_inhibition()`, which calls `Inhibit` again at once. With no `org.freedesktop.ScreenSaver` service this looks like an endless retry loop (found by reading the code, not reproduced).
+  - Drop or demote the `g_message()` logging (it prints window titles) and leave the ignore hook (patch 7) out of this MR.
 
 ## 2. xdg-popup with no parent
 
 `xdg_surface.get_popup(parent=null)` is currently rejected with the message "Mutter does not yet support specifying parent surfaces via other protocols". Patch:
 
 - Accepts a null parent in `xdg_surface_constructor_get_popup()`.
-- Adds `meta_wayland_xdg_popup_set_parent_surface()` so another protocol (layer-shell's `get_popup`, `xdg_foreign`-style) can assign the parent before the first commit.
+- Adds `meta_wayland_xdg_popup_set_parent_surface()` so another protocol (layer-shell's `get_popup`) can assign the parent before the first commit. The plugin reaches it through `meta_wayland_plugin_popup_set_parent_surface()` (patch 6).
+- Allows `xdg_popup.grab` before the parent is assigned (commit `5ded18697e`; Quickshell grabs first).
+- Allows a fresh `xdg_popup` on a reused `wl_surface` to get a parent (commit `3afb129ca0`). GTK and others keep the `wl_surface` for every menu show.
 - Posts `INVALID_POPUP_PARENT` if the popup is committed without a parent.
 - Dismisses the popup with `popup_done` (instead of a protocol error) when a shell-owned parent goes away.
+- For a shell-owned parent, gives a grabbing popup input focus (`window->input = TRUE`) and skips the check that the popup overlaps or touches its parent.
 
-This is required by the xdg-shell spec (null parent is allowed when another protocol supplies one). It is useful for any protocol that defines popups (for example `ext-` or `wlr-` shells), so it can be proposed without layer-shell.
+The xdg-shell spec allows a null parent when another protocol supplies one. A parent assigned this way is always treated as shell-owned, so the patch no longer depends on the external shell role. **It still has no in-tree caller:** `set_parent_surface()` is only used by the plugin, through patch 6. A standalone test can cover only the missing-parent error; the popup tests are in the plugin's layer-shell suite.
 
 ## 3. Shell-controlled window policy
 
@@ -54,7 +60,7 @@ Core `MetaWindow` additions that let a shell decide what normally comes from win
 
 New fields in `MetaWindow`: `has_stack_layer_override`, `stack_layer_override`, `focus_on_click`. The three functions are `META_EXPORT_TEST` and are called only from the plugin (`layer-shell.c`, `session-lock.c`), so upstream has no in-tree user for them.
 
-Upstream concern: with no in-tree consumer these will be refused. They are only justified together with patch 6 or another in-tree shell-protocol implementation.
+Upstream concern: with no in-tree consumer these will be refused. They are only justified together with an in-tree shell-protocol implementation, which this tree no longer has in core.
 
 ## 4. Pref overrides
 
@@ -69,44 +75,54 @@ Upstream concern: a plugin can already read GSettings. Expect pushback and prepa
 
 Why: a session lock covers the stage, but a per-window screencast reads window actors directly and would leak locked content. Stage-based captures already see the lock surface. Upstream's gnome-shell handles this elsewhere, so this fits best as part of a proposed session-lock feature or on its own with a screen-cast test (`src/tests/screen-cast-*`) as the consumer.
 
-## 6. External shell role and `wlr-layer-shell`
+## 6. Plugin shell facade
 
-The largest piece, and the most likely to be rejected in its current form.
+`wlr-layer-shell` and the surface role behind it now live in the plugin (`src/compositor/mutterland/`: `external-shell-role.{c,h}`, `layer-shell.c`, `protocol/`, `tests/`). `session-lock.c` uses the same role. Core keeps only what the plugin cannot do by itself.
 
-- **New:** `src/wayland/meta-wayland-external-shell-role.{c,h}` (about 490 lines). A `MetaWaylandShellSurface` subclass with a vtable (`commit`, `map`, `unmap`, `destroy`, `configure`, `managed`, ...) that lets a plugin implement a shell protocol without Mutter core knowing the protocol. `META_WAYLAND_CLIENT_CAPS_LAYER_SHELL` in `meta-wayland-client-private.h` gates which clients may bind it.
-- **New:** `src/wayland/protocol/wlr-layer-shell-unstable-v1.xml`, plus `src/tests/wayland-layer-shell-tests.c` (1040 lines) and `src/tests/wayland-test-clients/layer-shell.c` (1669 lines), registered in `src/tests/meson.build` and `wayland-test-clients/meson.build`.
-- **Supporting:** `meta_wayland_xdg_shell_ping_client()` (layer-shell has no ping, so is-alive checks go through `xdg_wm_base`), `meta_wayland_xdg_toplevel_resource_get_surface()`.
+`src/wayland/meta-wayland-plugin-shell.{c,h}` (145 + 74 lines) holds thin `META_EXPORT` wrappers around private functions:
 
-Upstream position: GNOME has historically not wanted `wlr-layer-shell`. Options:
+| Wrapper (`meta_wayland_plugin_...`) | Use |
+|---|---|
+| `shell_surface_get_type` | Parent type of the plugin's role (`MetaWaylandShellSurface`). |
+| `surface_assign_role`, `role_get_surface` | Assign the role and find its surface. |
+| `shell_surface_create_window`, `shell_surface_destroy_window` | Window lifetime. |
+| `surface_finish_configure`, `surface_notify_unmapped`, `surface_pong` | Commit, unmap and is-alive handling. |
+| `surface_get_toplevel` | Match popups and subsurfaces to lock surfaces. |
+| `popup_set_parent_surface`, `ping_client` | xdg-shell helpers (their code stays in `meta-wayland-xdg-shell.c`). |
 
-1. Submit patches 1, 2, 3, 5 on their own merits and keep 6 in the fork. (Recommended.)
-2. Submit 6 as a draft MR for discussion only, with the exposure policy (`MUTTER_LAYER_SHELL`) off by default.
-3. Propose only the generic `ExternalShellRole` as a plugin extension point. The protocol implementation is already in the plugin (`src/compositor/mutterland/layer-shell.c`), so core holds only the role, the XML and the tests; the XML could move to the plugin.
+Also in core: `META_WAYLAND_CLIENT_CAPS_LAYER_SHELL` in `meta-wayland-client-private.h`, which gates which clients see the global in restricted mode.
 
-The test client and tests are the strongest part of this change and have value if layer-shell is ever accepted.
+- The plugin reads surface state (buffer, commit history, pending state) straight from the private structs (`surface-state.h`), so `meta-wayland-surface*` has no changes against 50.7.
+- The role's GType is static inside a loadable module, so the plugin now makes itself resident (`g_module_check_init()` in `default.c`).
+- The layer-shell tests (69 cases) run with `meson test wayland-layer-shell` from the plugin directory. They are no longer part of the installed tests.
+- **Known gap:** `MUTTER_LAYER_SHELL=restricted` appears to block every client, because no code grants the layer-shell capability (`meta-service-channel.c` grants only X11 interop).
 
-## 7. Wayland exports and helpers
+Upstream position: keep this in the fork. Upstream is unlikely to take exports for an out-of-tree plugin. GNOME has also historically not wanted `wlr-layer-shell`; proposing it would mean moving the role and protocol back into core.
 
-These expose existing internals so a plugin can build protocols. Each is one or two lines.
+## 7. Other Wayland exports and helpers
+
+Exports and hooks for the plugin that are still spread across private headers, outside the patch 6 facade. They could be gathered into it next.
 
 | Symbol | Change |
 |---|---|
 | `meta_wayland_input_attach_event_handler`, `_detach_event_handler`, `meta_wayland_event_handler_chain_up_get_focus_surface`, `_chain_up_focus`, `meta_wayland_seat_get_input` | `META_EXPORT` (`session-lock.c` confines input with an event handler). |
-| `meta_wayland_output_from_resource()` | **New.** wl_output resource to `MetaWaylandOutput` with an instance check. |
-| `meta_wayland_surface_has_buffer`, `_has_ever_committed`, `_has_pending_buffer_attached`, `meta_wayland_surface_state_has_new_buffer` | **New** accessors, `META_EXPORT_TEST`. |
-| `meta_wayland_surface_get_pending_state`, `_get_buffer`, `_get_toplevel`, `meta_wayland_region_peek_region` | `META_EXPORT_TEST`. |
+| `meta_wayland_output_from_resource()` | **New**, `META_EXPORT_TEST`. wl_output resource to `MetaWaylandOutput` with an instance check. |
+| `meta_wayland_output_get_monitor`, `meta_wayland_region_peek_region` | `META_EXPORT_TEST`. |
+| `meta_wayland_xdg_toplevel_resource_get_surface()` | **New**, `META_EXPORT` (`xdg-decoration.c`). |
+| `meta_wayland_outputs_readvertise()` | **New**, `META_EXPORT`. Re-announces the `wl_output` globals after the gamma manager exists, because DMS only records outputs announced after it. A client workaround; poor upstream fit. |
+| `meta_wayland_idle_inhibit_set_ignore_func()` | **New**, `META_EXPORT`. Lets the plugin ignore inhibitors on some surfaces (`layer-shell.c`, for bars that keep the session from idling). |
 
-Note the discrepancy to fix before sending: `META_EXPORT` symbols are in the public libmutter ABI. `meta_wayland_input_*` is declared in a private header but exported, which upstream does not do for `src/wayland/` today. Either keep these out of the series, or move the plugin API to a proper `src/meta/` header.
+Note: `META_EXPORT` symbols are in the public libmutter ABI, and upstream avoids exporting from private `src/wayland/` headers. This applies to these symbols and to the whole patch 6 facade.
 
-## 8. Test-only visibility
+## 8. Backend visibility exports
 
-`META_EXPORT_TEST` additions in `meta-color-device.h` (calibration functions), `meta-logical-monitor-private.h` (`get_transform`), `meta-monitor-manager-private.h` (scale helpers, `get_layout_mode`, `is_config_applicable`), `meta-monitor-private.h` (`get_spec`), and `meta-monitor-manager.c` (`is_config_applicable` loses `static`). Only useful with a test that calls them; none is included in this tree outside the plugin's own tests. Drop from any upstream series.
+`META_EXPORT_TEST` additions in `meta-color-device.h` (calibration functions), `meta-logical-monitor-private.h` (`get_transform`), `meta-monitor-manager-private.h` (scale helpers, `get_layout_mode`, `is_config_applicable`), `meta-monitor-private.h` (`get_spec`), and `meta-monitor-manager.c` (`is_config_applicable` loses `static`). Despite the macro's name, the callers are the plugin: `gamma-control.c` (calibration) and `output-management.c` (the rest). Drop from any upstream series.
 
 ## 9. Build changes
 
 - `meson.build`: `json_glib_dep` for the plugin's config and IPC. Not needed by core.
-- `src/meson.build`: adds `ext-background-effect`, `ext-data-control`, `ext-foreign-toplevel-list`, `ext-idle-notify`, `ext-session-lock`, `ext-workspace`, `xdg-decoration` (all from the system `wayland-protocols`, no XML in tree) and five `wlr-*` XML files as private protocols (`wlr-foreign-toplevel-management`, `wlr-gamma-control`, `wlr-layer-shell`, `wlr-output-management`, `wlr-screencopy`). All are only used by the plugin, except `wlr-layer-shell` (patch 6). Also `subdir('compositor/mutterland')` and the two external-shell sources.
-- Protocol XML for the plugin protocols could live next to the plugin if they stay out of core.
+- `src/meson.build`: adds `ext-background-effect`, `ext-data-control`, `ext-foreign-toplevel-list`, `ext-idle-notify`, `ext-session-lock`, `ext-workspace`, `xdg-decoration` (all from the system `wayland-protocols`, no XML in tree) and five `wlr-*` XML files as private protocols (`wlr-foreign-toplevel-management`, `wlr-gamma-control`, `wlr-output-management`, `wlr-output-power-management`, `wlr-screencopy`), all used only by the plugin. Also `subdir('compositor/mutterland')`, its `tests` subdirectory, and the two facade sources.
+- The five XML files (1359 lines) could move next to the plugin, as `wlr-layer-shell` did.
 
 ## 10. Fork-only (do not upstream)
 
@@ -114,19 +130,19 @@ Note the discrepancy to fix before sending: `META_EXPORT` symbols are in the pub
 
 ## 11. Drive-by changes
 
-- `clutter/clutter/clutter-stage-private.h`: `CLUTTER_EXPORT` on `clutter_stage_get_views_for_rect()`. Used by the plugin's blur and screencopy code. Upstream will want an in-tree user.
+- `clutter/clutter/clutter-stage-private.h`: `CLUTTER_EXPORT` on `clutter_stage_get_views_for_rect()`. Used by the plugin's session lock (`session-lock.c`). Upstream will want an in-tree user.
 - `mdk/mdk-monitor.c`: two `g_debug()` lines for button events. Harmless, only worth sending with other mdk work.
 
 ## Suggested submission order
 
-1. Patch 1 (bug fixes), one MR per fix, each with a reproducer or a test in `src/tests/`.
-2. Patch 2 (null-parent xdg-popup), with a test in `src/tests/wayland-xdg-shell-tests.c`.
-3. Patch 5 (capture restriction), with a screen-cast test.
-4. Open an issue to gauge interest in a plugin-extensible external shell role (patches 3, 6, 7) before sending code.
-5. Keep 4, 8, 9, 10, 11 in the fork.
+1. Patch 1 (bug fixes), one MR per fix (idle-inhibit after its retry problem is fixed), each with a reproducer or a test in `src/tests/`.
+2. Patch 5 (capture restriction), with a screen-cast test.
+3. Patch 2 (null-parent xdg-popup), once there is an in-tree protocol that assigns the parent, or as a discussion MR. Test in `src/tests/wayland-xdg-shell-tests.c`.
+4. Keep 3, 4, 6, 7, 8, 9, 10, 11 in the fork.
 
 ## Not verified
 
-- No patch here has been built against current upstream `main`, and none has been run through upstream CI or `meson test` in this session. The base is `50.6`, which is on the `gnome-50` stable branch.
-- Line counts and file lists come from `git diff --stat 50.6 mutterland`. The upstream-fit assessments are my judgment, not maintainer feedback.
+- No patch here has been built against current upstream `main`, and none has been run through upstream CI. The base is `50.7`, which is on the `gnome-50` stable branch.
+- With the move applied, the layer-shell (69 cases), xdg-shell, xdg-foreign, idle-inhibit and layout tests and `agents/test-session-lock.sh` passed. The full `meson test` suite was not run, nothing was installed, and it was not tried in a real session.
+- Line counts come from `git diff --numstat 50.7`, excluding the plugin, `agents/` and this file. The upstream-fit assessments are my judgment, not maintainer feedback.
 - The claim that GNOME has declined `wlr-layer-shell` rests on general knowledge of upstream policy; check the issue tracker before citing it.
