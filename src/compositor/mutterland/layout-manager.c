@@ -194,6 +194,7 @@ struct _MetaLayoutManager
   int new_split;             /* -1 auto, else LayoutOrientation */
   int tab_height;            /* stack tab bar height in px, 0: no tab bars */
   double column_width;       /* scrolling: default column width as a share of the view */
+  gboolean center_single_column; /* scrolling: a lone column sits in the middle */
   gboolean stack_new_windows; /* new windows join the focused window's stack */
   GPtrArray *tabbars;        /* ClutterActor*, "monitor" data = LMonitor index */
   GPtrArray *peeks;          /* the same for partly visible scrolling columns */
@@ -559,6 +560,7 @@ ws_prepare_tree (MetaLayoutManager *self,
 
   layout_tree_set_scrolling (ws->tree, ws->mode == META_LAYOUT_MODE_SCROLLING,
                              self->column_width);
+  layout_tree_set_center_single (ws->tree, self->center_single_column);
   layout_tree_set_min_ratio (ws->tree, self->min_ratio);
   layout_tree_set_min_size (ws->tree, self->min_size);
 
@@ -3796,6 +3798,7 @@ parse_options (MetaLayoutManager *self,
   self->min_ratio = CLAMP (json_object_get_double_member_with_default (cfg, "min_ratio", 0.1), 0.01, 0.5);
   self->column_width = CLAMP (json_object_get_double_member_with_default (cfg, "scroll_column_width", 0.5), 0.1, 1.0);
   self->stack_new_windows = json_object_get_boolean_member_with_default (cfg, "stack_new_windows", FALSE);
+  self->center_single_column = json_object_get_boolean_member_with_default (cfg, "center_single_column", FALSE);
   {
     const char *header = json_object_get_string_member_with_default (cfg, "stack_header", "horizontal");
 
@@ -3893,6 +3896,7 @@ layout_reload_config (MetaLayoutManager *self)
   self->tab_height = scratch.tab_height;
   self->column_width = scratch.column_width;
   self->stack_new_windows = scratch.stack_new_windows;
+  self->center_single_column = scratch.center_single_column;
   self->ws_axis = scratch.ws_axis;
   self->spill_skip_empty = scratch.spill_skip_empty;
 

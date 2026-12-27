@@ -44,7 +44,8 @@
     "stack_header": "horizontal",
     "tab_height": 28,
     "stack_new_windows": false,
-    "scroll_column_width": 0.5
+    "scroll_column_width": 0.5,
+    "center_single_column": false
   },
 
   "rules": [
@@ -113,13 +114,13 @@
     { "keys": "<Super>b",      "dispatch": "exec $browser" },
     { "keys": "<Super>e",      "dispatch": "exec $files" },
 
-    { "keys": "<Super>F6", "dispatch": "exec dms screenshot" },
-    { "keys": "<Super><Alt>F6", "dispatch": "exec dms screenshot window" },
+    { "keys": "<Super>F6",        "dispatch": "exec dms screenshot" },
+    { "keys": "<Super><Alt>F6",   "dispatch": "exec dms screenshot window" },
     { "keys": "<Super><Shift>F6", "dispatch": "exec dms screenshot full" },
     { "keys": "<Super>space", "dispatch": "exec dms ipc call spotlight toggle" },
     
     { "keys": "<Super>q",         "dispatch": "closeWindow" },
-    { "keys": "<Super>f",         "dispatch": "toggleFullscreen" },
+    { "keys": "<Super><Shift>f",  "dispatch": "toggleFullscreen" },
     { "keys": "<Super>m",         "dispatch": "toggleMaximize" },
     { "keys": "<Super>n",         "dispatch": "minimizeWindow" },
     { "keys": "<Super><Shift>t",  "dispatch": "toggleFloating" },
@@ -193,7 +194,7 @@
     { "keys": "<Super>End",         "dispatch": "focusColumnLast" },
     { "keys": "<Super><Shift>Home", "dispatch": "moveColumnToFirst" },
     { "keys": "<Super><Shift>End",  "dispatch": "moveColumnToLast" },
-    { "keys": "<Super><Shift>f",    "dispatch": "maximizeColumn" },
+    { "keys": "<Super>f",    "dispatch": "maximizeColumn" },
     { "keys": "<Super><Ctrl>f",     "dispatch": "expandColumn" },
     { "keys": "<Super><Shift>c",    "dispatch": "centerVisibleColumns" },
     { "keys": "<Super>minus",       "dispatch": "setColumnWidth -0.1" },

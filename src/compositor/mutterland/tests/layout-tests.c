@@ -2077,6 +2077,32 @@ test_scroll_close (void)
 }
 
 static void
+test_scroll_center_single (void)
+{
+  LayoutTree *t = new_tree (1280, 720, 8, 8);
+
+  layout_tree_set_scrolling (t, TRUE, 0.5);
+  layout_tree_set_center_single (t, TRUE);
+  layout_tree_insert_column (t, W (1), NULL);
+  layout_tree_scroll_to (t, W (1), FALSE);
+  assert_rect (t, 1, 326, 8, 628, 704);
+
+  /* A second column: both halves tile the view again. */
+  layout_tree_insert_column (t, W (2), W (1));
+  layout_tree_scroll_to (t, W (2), FALSE);
+  assert_rect (t, 1, 8, 8, 628, 704);
+  assert_rect (t, 2, 644, 8, 628, 704);
+
+  /* Back to one. */
+  layout_tree_remove (t, W (1));
+  assert_rect (t, 2, 326, 8, 628, 704);
+
+  layout_tree_set_center_single (t, FALSE);
+  assert_rect (t, 2, 8, 8, 628, 704);
+  layout_tree_free (t);
+}
+
+static void
 test_scroll_full_width (void)
 {
   LayoutTree *t = four_columns ();
@@ -2184,6 +2210,7 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/scroll/consume-or-expel", test_scroll_consume_or_expel);
   g_test_add_func ("/layout/scroll/join-tabbed", test_scroll_join_tabbed);
   g_test_add_func ("/layout/scroll/close", test_scroll_close);
+  g_test_add_func ("/layout/scroll/center-single", test_scroll_center_single);
   g_test_add_func ("/layout/scroll/full-width", test_scroll_full_width);
   g_test_add_func ("/layout/scroll/column-ends", test_scroll_column_ends);
   g_test_add_func ("/layout/scroll/expand-center-visible", test_scroll_expand_and_center_visible);

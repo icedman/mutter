@@ -17,7 +17,7 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 
 | Part | Reloaded |
 |---|---|
-| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`, `stack_new_windows`, `scroll_column_width`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
+| `layout` options | `wrap_workspaces`, `gap`, `outer_gap`, `min_size`, `min_ratio`, `step`, `new_split`, `workspace_axis`, `spill_skip_empty`, `watchdog_retries`, `stack_header`, `tab_height`, `stack_new_windows`, `scroll_column_width`, `center_single_column`. Windows are re-arranged at once. This replaces values set at runtime with `setOption` |
 | `rules` | Replaced. Rules still only run when a window is first mapped, so open windows are not moved |
 | `bindings`, `vars` | Replaced (all old grabs released, new ones grabbed) |
 | `animations` | Re-read |
@@ -80,6 +80,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `stack_header` | string | `"horizontal"` | `"horizontal"` shows a tab bar on stacks, `"none"` hides it ([STACKS.md](STACKS.md)) |
 | `tab_height` | int | `28` | Tab bar height, 16 to 100 |
 | `scroll_column_width` | float | `0.5` | Default column width on scrolling workspaces, share of the view, 0.1 to 1 ([SCROLLING.md](SCROLLING.md)) |
+| `center_single_column` | bool | `false` | Scrolling workspaces: a column that is alone on the strip sits in the middle of the view |
 | `stack_new_windows` | bool | `false` | A new window joins the stack of the window it would otherwise split (reloadable) |
 | `new_split` | string | `"auto"` | `"auto"` (wide→horizontal, tall→vertical), `"horizontal"`, `"vertical"` |
 

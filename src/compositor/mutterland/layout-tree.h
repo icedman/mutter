@@ -207,6 +207,10 @@ gpointer layout_tree_entry_leaf  (LayoutTree      *tree,
 
 void layout_tree_set_scrolling (LayoutTree *tree, gboolean scrolling, double default_frac);
 
+/* niri's always-center-single-column: a scrolling tree of one column shows it
+ * in the middle of the view. */
+void layout_tree_set_center_single (LayoutTree *tree, gboolean center);
+
 /* Pure: the new scroll offset that shows the column [col_x, col_x + col_w) in
  * a view of @view_w (niri's rules). Keeps @old_offset when the column is
  * already fully in view (unless @centre), otherwise aligns whichever edge

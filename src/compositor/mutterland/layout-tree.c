@@ -49,6 +49,7 @@ struct _LayoutTree
   gboolean scrolling;
   double default_frac;
   int scroll_x;       /* strip coordinate shown at the left of the view */
+  gboolean center_single; /* a lone column is shown in the middle */
 
   /* The window the view is tied to (the last one scrolled to). When its column
    * moves on the strip, because of changes to its left, the view moves along,
@@ -473,6 +474,10 @@ arrange_scrolling (LayoutTree *tree,
                                                  tree->scroll_x, FALSE);
         }
     }
+
+  if (tree->center_single && n == 1)
+    tree->scroll_x = layout_scroll_offset (xs[0], ws[0], r.width,
+                                           tree->scroll_x, TRUE);
 
   strip.x = r.x - tree->scroll_x;
   strip.width = total;
@@ -1591,6 +1596,19 @@ layout_tree_set_scrolling (LayoutTree *tree,
     }
 }
 
+void
+layout_tree_set_center_single (LayoutTree *tree,
+                               gboolean    center)
+{
+  if (tree->center_single == center)
+    return;
+
+  tree->center_single = center;
+  if (!center && n_columns (tree) == 1)
+    tree->scroll_x = 0;
+  tree->dirty = TRUE;
+}
+
 gboolean
 layout_tree_scroll_to (LayoutTree *tree,
                        gpointer    window,
@@ -1622,7 +1640,8 @@ layout_tree_scroll_to (LayoutTree *tree,
   tree->anchor_x = xs[idx];
   tree->anchor_bound = TRUE;
   tree->scroll_x = layout_scroll_offset (xs[idx], ws[idx], view_w,
-                                         tree->scroll_x, centre);
+                                         tree->scroll_x,
+                                         centre || (tree->center_single && n == 1));
   if (tree->scroll_x != old)
     tree->dirty = TRUE;
   return tree->scroll_x != old;

@@ -68,7 +68,7 @@ All of them apply to scrolling workspaces only and return false otherwise.
 
 ## Config
 
-`layout.scroll_column_width` (float, 0.5, 0.1 to 1, reloadable). `layout.default` accepts `"scrolling"` (not reloaded).
+`layout.scroll_column_width` (float, 0.5, 0.1 to 1, reloadable). `layout.center_single_column` (bool, false, reloadable) centres a column that is alone on the strip (niri's `always-center-single-column`). `layout.default` accepts `"scrolling"` (not reloaded).
 
 ## Known gaps
 

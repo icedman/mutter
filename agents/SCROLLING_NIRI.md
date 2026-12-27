@@ -163,7 +163,7 @@ Compared with [SCROLLING.md](SCROLLING.md) and `layout-tree.c` / `layout-manager
 | 7 | `expel` takes the bottom window and keeps the width | Keeps the width; takes the focused window | Kept on purpose for now |
 | 8 | New column only activated if focus is not on a fullscreen window; inserted right of the active column | Inserted after the most recently focused window (same thing in normal use) | Fullscreen case *(check)* |
 | 9 | Fullscreen/maximize expels from the column and restores the view after | Arrange skips fullscreen windows; no expel, no view restore *(check)* | Handle in the manager on state change |
-| 10 | `center-focused-column`, `always-center-single-column` | Only `centerColumn` | Config keys, apply in scroll_to |
+| 10 | `center-focused-column`, `always-center-single-column` | `centerColumn`, and `layout.center_single_column` | `center-focused-column` |
 | 11 | `focus first/last`, `move column to first/last`, `expand to available width`, `center visible columns` | **Done** | |
 | 12 | Window heights: presets, set, reset, one fixed tile | Only weight resize | Lower priority |
 
