@@ -147,6 +147,7 @@ typedef struct _MetaScreenCastStreamSrcPrivate
    */
   GList *dequeued_buffers;
 
+  CoglFramebuffer *framebuffer;
   MtkRectangle layout;
   MtkRegion *damage;
 
@@ -380,6 +381,105 @@ meta_screen_cast_stream_src_get_videocrop (MetaScreenCastStreamSrc *src,
     return klass->get_videocrop (src, crop_rect);
 
   return FALSE;
+}
+
+static CoglFramebuffer *
+ensure_framebuffer (MetaScreenCastStreamSrc *src,
+                    CoglContext             *cogl_context,
+                    int                      width,
+                    int                      height,
+                    GError                 **error)
+{
+  MetaScreenCastStreamSrcPrivate *priv =
+    meta_screen_cast_stream_src_get_instance_private (src);
+
+  if (!priv->framebuffer)
+    {
+      CoglTexture *texture;
+      CoglOffscreen *offscreen;
+
+      texture = cogl_texture_2d_new_with_size (cogl_context,
+                                               width,
+                                               height);
+      if (!texture)
+        {
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                       "Failed to create %dx%d texture",
+                       width, height);
+          return NULL;
+        }
+
+      offscreen = cogl_offscreen_new_with_texture (texture);
+      priv->framebuffer = COGL_FRAMEBUFFER (offscreen);
+
+      if (!cogl_framebuffer_allocate (priv->framebuffer, error))
+        g_clear_object (&priv->framebuffer);
+    }
+
+  return priv->framebuffer;
+}
+
+gboolean
+meta_screen_cast_stream_src_paint_to_buffer (MetaScreenCastStreamSrc   *src,
+                                             ClutterColorState         *color_state,
+                                             MtkRectangle              *area,
+                                             float                      scale,
+                                             int                        width,
+                                             int                        height,
+                                             int                        stride,
+                                             uint8_t                   *data,
+                                             CoglPixelFormat            format,
+                                             GError                   **error)
+{
+  MetaScreenCastStream *stream = meta_screen_cast_stream_src_get_stream (src);
+  MetaScreenCastSession *session = meta_screen_cast_stream_get_session (stream);
+  MetaScreenCast *screen_cast =
+    meta_screen_cast_session_get_screen_cast (session);
+  MetaBackend *backend = meta_screen_cast_get_backend (screen_cast);
+  ClutterStage *stage = CLUTTER_STAGE (meta_backend_get_stage (backend));
+  ClutterContext *context =
+    clutter_actor_get_context (CLUTTER_ACTOR (stage));
+  ClutterBackend *clutter_backend = clutter_context_get_backend (context);
+  CoglContext *cogl_context =
+    clutter_backend_get_cogl_context (clutter_backend);
+  g_autoptr (CoglBitmap) bitmap = NULL;
+  CoglFramebuffer *framebuffer;
+  ClutterPaintFlag paint_flags;
+
+  paint_flags = CLUTTER_PAINT_FLAG_NONE;
+  switch (meta_screen_cast_stream_get_cursor_mode (stream))
+    {
+    case META_SCREEN_CAST_CURSOR_MODE_METADATA:
+    case META_SCREEN_CAST_CURSOR_MODE_HIDDEN:
+      paint_flags |= CLUTTER_PAINT_FLAG_NO_CURSORS;
+      break;
+    case META_SCREEN_CAST_CURSOR_MODE_EMBEDDED:
+      paint_flags |= CLUTTER_PAINT_FLAG_FORCE_CURSORS;
+      break;
+    }
+
+  framebuffer = ensure_framebuffer (src, cogl_context, width, height, error);
+  if (!framebuffer)
+    return FALSE;
+
+  clutter_stage_paint_to_framebuffer (stage,
+                                      framebuffer,
+                                      area,
+                                      scale,
+                                      color_state,
+                                      paint_flags);
+
+  bitmap = cogl_bitmap_new_for_data (cogl_context,
+                                     width, height,
+                                     format,
+                                     stride,
+                                     data);
+
+  cogl_framebuffer_read_pixels_into_bitmap (framebuffer,
+                                            0, 0,
+                                            COGL_READ_PIXELS_COLOR_BUFFER,
+                                            bitmap);
+  return TRUE;
 }
 
 static gboolean
@@ -2224,6 +2324,29 @@ maybe_create_syncobj (MetaScreenCastStreamSrc *src,
 #endif /* HAVE_NATIVE_BACKEND */
 }
 
+/* The NVIDIA driver does not attach fences to dma-bufs, so consumers relying on
+ * implicit synchronization can read a buffer the GPU is still writing.
+ */
+static gboolean
+dma_bufs_require_explicit_sync (MetaScreenCastStreamSrc *src)
+{
+  MetaScreenCastStream *stream = meta_screen_cast_stream_src_get_stream (src);
+  MetaScreenCastSession *session = meta_screen_cast_stream_get_session (stream);
+  MetaScreenCast *screen_cast =
+    meta_screen_cast_session_get_screen_cast (session);
+  MetaBackend *backend = meta_screen_cast_get_backend (screen_cast);
+  ClutterBackend *clutter_backend = meta_backend_get_clutter_backend (backend);
+  CoglContext *cogl_context =
+    clutter_backend_get_cogl_context (clutter_backend);
+  EGLDisplay egl_display = cogl_context_get_egl_display (cogl_context);
+  MetaEgl *egl = meta_backend_get_egl (backend);
+  const char *egl_vendor;
+
+  egl_vendor = meta_egl_query_string (egl, egl_display, EGL_VENDOR);
+
+  return g_strcmp0 (egl_vendor, "NVIDIA") == 0;
+}
+
 static void
 on_stream_add_buffer (void             *data,
                       struct pw_buffer *buffer)
@@ -2248,24 +2371,52 @@ on_stream_add_buffer (void             *data,
       MetaScreenCast *screen_cast =
         meta_screen_cast_session_get_screen_cast (session);
       CoglPixelFormat cogl_format;
+      GArray *modifiers;
 
       if (!cogl_pixel_format_from_spa_video_format (priv->video_format.format,
                                                     &cogl_format))
         g_assert_not_reached ();
 
-      dmabuf_handle =
-        meta_screen_cast_create_dma_buf_handle (screen_cast,
-                                                cogl_format,
-                                                priv->video_format.modifier,
-                                                priv->video_format.size.width,
-                                                priv->video_format.size.height);
+      modifiers = g_hash_table_lookup (priv->modifiers,
+                                       GINT_TO_POINTER (cogl_format));
+
+      if (dma_bufs_require_explicit_sync (src) &&
+          !spa_buffer_find_meta_data (spa_buffer, SPA_META_SyncTimeline,
+                                      sizeof (struct spa_meta_sync_timeline)))
+        {
+          /* If the consumer did not negotiate explicit synchronization when
+           * it's required, treat the allocation as failed so that the stream
+           * is renegotiated.
+           * Drop all modifiers at once: a single renegotiation then leaves only
+           * the shared memory format.
+           */
+          if (modifiers->len > 0)
+            {
+              meta_topic (META_DEBUG_SCREEN_CAST,
+                          "pw_stream %u does not use explicit sync, "
+                          "falling back to shared memory buffers",
+                          pw_stream_get_node_id (priv->pipewire_stream));
+
+              g_array_set_size (modifiers, 0);
+              meta_screen_cast_stream_src_renegotiate (src);
+            }
+
+          return;
+        }
+      else
+        {
+          dmabuf_handle =
+            meta_screen_cast_create_dma_buf_handle (screen_cast,
+                                                    cogl_format,
+                                                    priv->video_format.modifier,
+                                                    priv->video_format.size.width,
+                                                    priv->video_format.size.height);
+        }
+
       if (!dmabuf_handle)
         {
-          GArray *modifiers;
           int i;
 
-          modifiers = g_hash_table_lookup (priv->modifiers,
-                                           GINT_TO_POINTER (cogl_format));
           for (i = 0; i < modifiers->len; i++)
             {
               if (g_array_index (modifiers, uint64_t, i) == priv->video_format.modifier)
@@ -2685,6 +2836,7 @@ meta_screen_cast_stream_src_dispose (GObject *object)
   g_clear_pointer (&priv->pipewire_source, g_source_destroy);
   g_clear_pointer (&priv->damage, mtk_region_unref);
   g_clear_object (&priv->color_state);
+  g_clear_object (&priv->framebuffer);
 
   g_warn_if_fail (!priv->dequeued_buffers);
 
@@ -2720,6 +2872,7 @@ meta_screen_cast_stream_src_set_property (GObject      *object,
           priv->layout = *layout;
           region = mtk_region_create_rectangle (layout);
           meta_screen_cast_stream_src_accumulate_damage (src, flag, region);
+          g_clear_object (&priv->framebuffer);
         }
       break;
     default:
