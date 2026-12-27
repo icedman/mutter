@@ -22,6 +22,14 @@
 
 typedef struct _LayoutPan LayoutPan;
 
+/* The actor a clone of the window actor @real goes above: @real itself, unless
+ * a wallpaper is higher. Mutter stacks minimized windows below layer-shell
+ * wallpapers. */
+ClutterActor *layout_pan_floor (ClutterActor *real);
+
+/* Puts the clones back in place after Mutter has restacked the windows. */
+void layout_pan_restack (LayoutPan *pan);
+
 /* The pan has landed; the callee frees it. */
 typedef void (* LayoutPanDone) (LayoutPan *pan,
                                 gpointer   user_data);

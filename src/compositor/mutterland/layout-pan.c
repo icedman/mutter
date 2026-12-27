@@ -66,17 +66,51 @@ pan_item_free (PanItem *item)
   g_free (item);
 }
 
+ClutterActor *
+layout_pan_floor (ClutterActor *real)
+{
+  ClutterActor *floor = real, *child;
+
+  for (child = clutter_actor_get_first_child (clutter_actor_get_parent (real));
+       child;
+       child = clutter_actor_get_next_sibling (child))
+    {
+      MetaWindow *window;
+
+      if (!META_IS_WINDOW_ACTOR (child))
+        continue;
+
+      window = meta_window_actor_get_meta_window (META_WINDOW_ACTOR (child));
+      if (window &&
+          meta_window_get_window_type (window) == META_WINDOW_DESKTOP)
+        floor = child;
+    }
+
+  return floor;
+}
+
 /* Each clone sits right above its window, so that floating windows and
- * dialogs stay where they are in the stack. Mutter's restacking lowers the
- * window actors past other children, hence this on every frame. */
+ * dialogs stay where they are in the stack (or above the wallpaper, see
+ * layout_pan_floor()). Mutter's restacking lowers the window actors past other
+ * children, hence this on every frame. */
 static void
 pan_item_restack (PanItem *item)
 {
   ClutterActor *real = CLUTTER_ACTOR (item->actor);
   ClutterActor *group = clutter_actor_get_parent (real);
+  ClutterActor *floor, *below;
 
-  if (group && clutter_actor_get_previous_sibling (item->clip) != real)
-    clutter_actor_set_child_above_sibling (group, item->clip, real);
+  if (!group)
+    return;
+
+  /* Other clones may share the floor: only windows must not be in between. */
+  floor = layout_pan_floor (real);
+  below = clutter_actor_get_previous_sibling (item->clip);
+  while (below && below != floor && !META_IS_WINDOW_ACTOR (below))
+    below = clutter_actor_get_previous_sibling (below);
+
+  if (below != floor)
+    clutter_actor_set_child_above_sibling (group, item->clip, floor);
 }
 
 /* Places the clone so that the window's frame is seen at item->now. A clone
@@ -212,6 +246,20 @@ layout_pan_new (const MtkRectangle *clip,
 }
 
 void
+layout_pan_restack (LayoutPan *pan)
+{
+  guint i;
+
+  for (i = 0; i < pan->items->len; i++)
+    {
+      PanItem *item = g_ptr_array_index (pan->items, i);
+
+      if (item->actor)
+        pan_item_restack (item);
+    }
+}
+
+void
 layout_pan_begin (LayoutPan *pan)
 {
   guint i;
@@ -276,7 +324,7 @@ layout_pan_add (LayoutPan          *pan,
   clutter_actor_set_size (item->clip, pan->rect.width, pan->rect.height);
   clutter_actor_set_clip_to_allocation (item->clip, TRUE);
   clutter_actor_insert_child_above (clutter_actor_get_parent (real),
-                                    item->clip, real);
+                                    item->clip, layout_pan_floor (real));
   item->clone = clutter_clone_new (real);
   clutter_actor_set_pivot_point (item->clone, 0, 0);
   clutter_actor_add_child (item->clip, item->clone);

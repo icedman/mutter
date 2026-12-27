@@ -820,8 +820,12 @@ peeks_restack (MetaLayoutManager *self)
       ClutterActor *group = real ? clutter_actor_get_parent (real) : NULL;
 
       if (group && group == clutter_actor_get_parent (peek))
-        clutter_actor_set_child_above_sibling (group, peek, real);
+        clutter_actor_set_child_above_sibling (group, peek, layout_pan_floor (real));
     }
+
+  for (i = 0; i < self->monitors->len; i++)
+    if (get_monitor (self, i)->pan)
+      layout_pan_restack (get_monitor (self, i)->pan);
 }
 
 /* Shows the part of @rect, where @lw would be, that is on the monitor. */
@@ -867,7 +871,7 @@ peek_add (MetaLayoutManager  *self,
                               rect->y + (y - frame.y) * sy - seen.y);
   clutter_actor_add_child (peek, clone);
 
-  clutter_actor_insert_child_above (group, peek, real);
+  clutter_actor_insert_child_above (group, peek, layout_pan_floor (real));
   g_ptr_array_add (self->peeks, peek);
 }
 
