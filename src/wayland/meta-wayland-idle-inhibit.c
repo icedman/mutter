@@ -57,11 +57,23 @@ struct _MetaWaylandIdleInhibitor
 
   uint32_t cookie;
   IdleState state;
+  gboolean ignored_logged;
 };
 
 typedef struct _MetaWaylandIdleInhibitor MetaWaylandIdleInhibitor;
 
 static void update_inhibition (MetaWaylandIdleInhibitor *inhibitor);
+
+static MetaWaylandIdleInhibitIgnoreFunc ignore_func;
+static gpointer ignore_func_data;
+
+void
+meta_wayland_idle_inhibit_set_ignore_func (MetaWaylandIdleInhibitIgnoreFunc func,
+                                           gpointer                         user_data)
+{
+  ignore_func = func;
+  ignore_func_data = user_data;
+}
 
 static char *
 describe_inhibitor (MetaWaylandIdleInhibitor *inhibitor)
@@ -170,7 +182,21 @@ update_inhibition (MetaWaylandIdleInhibitor *inhibitor)
     }
   else
     {
-      if (meta_surface_actor_is_effectively_obscured (inhibitor->actor))
+      const char *ignored = NULL;
+
+      if (ignore_func)
+        ignored = ignore_func (inhibitor->surface, ignore_func_data);
+
+      if (ignored)
+        {
+          should_inhibit = FALSE;
+          if (!inhibitor->ignored_logged)
+            {
+              inhibitor->ignored_logged = TRUE;
+              g_message ("Ignoring idle inhibitor from %s", ignored);
+            }
+        }
+      else if (meta_surface_actor_is_effectively_obscured (inhibitor->actor))
         should_inhibit = FALSE;
       else
         should_inhibit = TRUE;

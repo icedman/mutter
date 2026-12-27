@@ -10,8 +10,10 @@
 #include "config.h"
 
 #include "compositor/mutterland/layer-shell.h"
+#include "compositor/mutterland/plugin-config.h"
 #include "compositor/mutterland/session-lock.h"
 
+#include <json-glib/json-glib.h>
 #include <wayland-server-core.h>
 
 #include "backends/meta-monitor-private.h"
@@ -30,6 +32,7 @@
 #include "wayland/meta-wayland-client-private.h"
 #include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-filter-manager.h"
+#include "wayland/meta-wayland-idle-inhibit.h"
 #include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-window-configuration.h"
@@ -63,6 +66,9 @@ typedef struct _LayerSurfaceState
 #define ANCHOR_VERTICAL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
                          ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
 
+static const char * layer_shell_idle_inhibit_ignore (MetaWaylandSurface *surface,
+                                                     gpointer            user_data);
+
 struct _MetaLayerShell
 {
   MetaPlugin *plugin;
@@ -79,6 +85,7 @@ struct _MetaLayerShell
   gulong focus_window_id;
   gulong in_fullscreen_id;
   int policy;
+  gboolean ignore_idle_inhibit;
   gboolean updating_focus;
 };
 
@@ -1552,6 +1559,50 @@ layer_shell_filter (const struct wl_client *wl_client,
   return META_WAYLAND_ACCESS_ALLOWED;
 }
 
+/* "idle_inhibit": { "ignore_layer_shell": false } turns this off. Layer
+ * surfaces (e.g. a shell's bar) usually only inhibit to mirror state that is
+ * already tracked elsewhere, and can latch idle inhibition on forever. */
+static gboolean
+load_ignore_idle_inhibit (void)
+{
+  g_autoptr (JsonParser) parser = meta_plugin_config_load ();
+  JsonObject *root, *section;
+
+  if (!parser)
+    return TRUE;
+
+  root = json_node_get_object (json_parser_get_root (parser));
+  if (!root ||
+      !json_object_has_member (root, "idle_inhibit") ||
+      !JSON_NODE_HOLDS_OBJECT (json_object_get_member (root, "idle_inhibit")))
+    return TRUE;
+
+  section = json_object_get_object_member (root, "idle_inhibit");
+  return json_object_get_boolean_member_with_default (section,
+                                                      "ignore_layer_shell",
+                                                      TRUE);
+}
+
+static const char *
+layer_shell_idle_inhibit_ignore (MetaWaylandSurface *surface,
+                                 gpointer            user_data)
+{
+  MetaLayerShell *shell = user_data;
+  GList *l;
+
+  for (l = shell->surfaces; l; l = l->next)
+    {
+      LayerSurface *layer_surface = l->data;
+
+      if (layer_surface->role &&
+          (gpointer) surface->role == (gpointer) layer_surface->role)
+        return layer_surface->namespace ? layer_surface->namespace
+                                        : "layer-shell surface";
+    }
+
+  return NULL;
+}
+
 MetaLayerShell *
 meta_layer_shell_new (MetaPlugin *plugin)
 {
@@ -1590,6 +1641,11 @@ meta_layer_shell_new (MetaPlugin *plugin)
       return NULL;
     }
 
+  shell->ignore_idle_inhibit = load_ignore_idle_inhibit ();
+  if (shell->ignore_idle_inhibit)
+    meta_wayland_idle_inhibit_set_ignore_func (layer_shell_idle_inhibit_ignore,
+                                               shell);
+
   if (shell->policy == LAYER_SHELL_POLICY_RESTRICTED)
     meta_wayland_filter_manager_add_global (
       meta_wayland_compositor_get_filter_manager (shell->compositor),
@@ -1619,6 +1675,8 @@ meta_layer_shell_free (MetaLayerShell *shell)
   g_clear_signal_handler (&shell->monitors_changed_id, shell->monitor_manager);
   g_clear_signal_handler (&shell->focus_window_id, shell->display);
   g_clear_signal_handler (&shell->in_fullscreen_id, shell->display);
+  if (shell->ignore_idle_inhibit)
+    meta_wayland_idle_inhibit_set_ignore_func (NULL, NULL);
   if (shell->rearrange_later_id)
     {
       MetaCompositor *compositor = meta_display_get_compositor (shell->display);
