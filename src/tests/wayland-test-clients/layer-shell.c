@@ -1417,6 +1417,37 @@ test_stacking_set_layer (WaylandDisplay *display)
 }
 
 /*
+ * A fullscreen window covers the top layer, but not the overlay layer. The
+ * compositor side fullscreens the toplevel.
+ */
+static int
+test_stacking_fullscreen (WaylandDisplay *display)
+{
+  const SurfaceSpec overlay =
+    { ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, 0, 40, 40, 0, { 0, 0, 0, 0 } };
+  const SurfaceSpec top =
+    { ZWLR_LAYER_SHELL_V1_LAYER_TOP, 0, 30, 30, 0, { 0, 0, 0, 0 } };
+  g_autoptr (WaylandSurface) toplevel = NULL;
+  LayerClient *top_client;
+
+  toplevel = wayland_surface_new (display, "fullscreen", 100, 100, 0xff00ff00);
+  wl_surface_commit (toplevel->wl_surface);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+
+  map_surface (display, &overlay);
+  top_client = map_surface (display, &top);
+  map_with_interactivity (display, LAYER (TOP), 50, KB (EXCLUSIVE));
+  check_in_with_compositor (display, 0);
+
+  /* Committing again must not raise a covered surface. */
+  wl_surface_commit (top_client->surface);
+  assert_no_error (top_client);
+  check_in_with_compositor (display, 1);
+
+  return EXIT_SUCCESS;
+}
+
+/*
  * A surface mapped before a panel is reconfigured when the panel appears,
  * and again when the panel goes away (@destroy: by destroying it, otherwise
  * by unmapping it).
@@ -1616,6 +1647,7 @@ static const struct
   { "focus-change", test_focus_change },
   { "stacking-layers", test_stacking_layers },
   { "stacking-set-layer", test_stacking_set_layer },
+  { "stacking-fullscreen", test_stacking_fullscreen },
   { "geometry-exclusive-right", test_geometry_exclusive_right },
   { "geometry-exclusive-multiple", test_geometry_exclusive_multiple },
   { "geometry-zone-minus-one", test_geometry_zone_minus_one },

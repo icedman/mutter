@@ -2,7 +2,7 @@
 
 Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers and OSDs (DMS, waybar, gtk4-layer-shell clients) work. The protocol lives in the in-tree plugin; Mutter core only gained small generic hooks.
 
-**Status:** implemented and covered by an automated test suite (`meson test -C build wayland-layer-shell`, 63 cases). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
+**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 64 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
 
 ## Features
 
@@ -11,7 +11,7 @@ Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers an
 - Output selection: explicit `wl_output`, or the pointer's monitor (fallback primary) pinned at creation; monitor changes and removal handled.
 - Arrangement engine (anchors, margins, stretch, centering, exclusive zones `> 0`, `0`, `-1`) per monitor and layer.
 - Exclusive zones become Mutter work-area struts, so maximized/tiled windows avoid panels.
-- Stacking: background, bottom, top, overlay mapped to Mutter stack layers.
+- Stacking: background, bottom, top, overlay mapped to Mutter stack layers. A fullscreen window covers the top layer of its monitor; only overlay stays above it.
 - Keyboard interactivity `none` / `on_demand` / `exclusive`.
 - Popups: `get_popup` adopts an xdg popup (created with a NULL parent) onto a layer surface.
 - Exposure policy via `MUTTER_LAYER_SHELL`.
@@ -63,7 +63,7 @@ Core, generic hooks:
 | Output selection and hotplug/removal | tested | See Reference |
 | Arrangement (margins, anchors, stretch, centering, multi-surface) | tested | See Reference |
 | Exclusive zones / work-area struts | tested | Top, right, multiple, margin, zone `-1`, unmap, destroy |
-| Stacking layers | tested | `stacking-layers`, `stacking-set-layer` |
+| Stacking layers | tested | `stacking-layers`, `stacking-set-layer`, `stacking-fullscreen` (single monitor) |
 | Skip taskbar/pager, undecorated, sticky, not movable/resizable | tested | Follows from DOCK/DESKTOP typing; asserted in tests |
 | Keyboard `none` / `on_demand` / `exclusive` | tested | `focus-*` cases |
 | Popups: parent validation, placement, dismissal | partial | `popup-valid`, `popup-parent-unmapped`, `popup-already-parented` |
@@ -91,7 +91,7 @@ Runs on every commit/map/unmap/destroy and `monitors-changed`.
 The plugin sets one strut per mapped exclusive surface covering the band from the monitor edge to the new usable edge (margin-inclusive, includes earlier zones) via `meta_window_set_struts()`, and clears it on unmap, close and destroy. Layer windows are DOCK/DESKTOP typed so they are not constrained by their own strut. Maximize of a normal window is not tested directly (it uses the same work area).
 
 ### Stacking
-`meta_window_set_stack_layer_override()`: background = `META_LAYER_DESKTOP`, bottom = `META_LAYER_BOTTOM`, top = `META_LAYER_TOP`, overlay = `META_LAYER_TOP + 1`. The override is static, so `top` also stays above fullscreen windows (unlike wlroots/sway, where only overlay does). `set_layer` on a mapped surface restacks on commit.
+`meta_window_set_stack_layer_override()`: background = `META_LAYER_DESKTOP`, bottom = `META_LAYER_BOTTOM`, top = `META_LAYER_TOP`, overlay = `META_LAYER_TOP + 1`. While a monitor is in fullscreen (`meta_display_get_monitor_in_fullscreen()`), its `top` surfaces drop to `META_LAYER_BOTTOM`, as in sway; `overlay` stays above. `in-fullscreen-changed` triggers a re-arrange. `set_layer` on a mapped surface restacks on commit.
 
 ### Keyboard focus policy
 `meta_window_set_shell_focus_policy(window, focusable, focus_on_click)` sets `window->input`, lets dock-type windows take focus on click, and releases focus when a window becomes unfocusable.
@@ -99,6 +99,7 @@ The plugin sets one strut per mapped exclusive surface covering the band from th
 - `on_demand`: focusable and click-to-focus, never focused automatically.
 - `exclusive` on top/overlay: focused on map/commit and re-focused whenever focus moves elsewhere (`notify::focus-window`); highest layer, then newest surface wins.
 - `exclusive` on bottom/background behaves like `on_demand`.
+- A `top` surface covered by a fullscreen window is unfocusable, including `exclusive` ones; focus returns when fullscreen ends.
 - Unmapped surfaces are unfocusable, so closing an exclusive surface returns focus to the default window.
 - An exclusive surface blocks the user from focusing normal windows by click (focus is taken back). This matches the protocol; note it for shell UX.
 
@@ -121,6 +122,8 @@ Tests `hardening/surface-destroyed-first`, `hardening/abrupt-exit` (client vanis
 
 ## Known gaps
 
+- `meson test -C build wayland-layer-shell` fails at setup: `MUTTER_TEST_PLUGIN_PATH` points at `libdefault.so`, but `meta_layer_shell_new` is in `libmutterland.so`. The suite passes when run with that variable set to `build/src/compositor/mutterland/libmutterland.so`.
+- Fullscreen stacking is not tested with several monitors.
 - `get_popup` on an inert layer surface creates no `xdg_popup` resource.
 - No automated pointer test of explicit popup grabs, outside-click dismissal or nested popups.
 - Client-driven size changes after map are ignored (the compositor decides sizes); negative box sizes clamp to 0 rather than closing the surface.

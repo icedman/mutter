@@ -77,6 +77,7 @@ struct _MetaLayerShell
   MetaMonitorManager *monitor_manager;
   gulong monitors_changed_id;
   gulong focus_window_id;
+  gulong in_fullscreen_id;
   int policy;
   gboolean updating_focus;
 };
@@ -555,6 +556,24 @@ apply_exclusive_zone (LayerSurface       *layer_surface,
     }
 }
 
+/* A fullscreen window covers the top layer of its monitor; only the overlay
+ * layer stays above it. */
+static gboolean
+is_below_fullscreen (LayerSurface *layer_surface)
+{
+  int monitor;
+
+  if (layer_surface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
+      !layer_surface->shell)
+    return FALSE;
+
+  monitor = get_target_monitor (layer_surface);
+
+  return monitor >= 0 &&
+         meta_display_get_monitor_in_fullscreen (layer_surface->shell->display,
+                                                 monitor);
+}
+
 /* Shell surfaces are not normal windows: they are not constrained to the
  * work area (which they shape themselves), nor shown as applications. */
 static void
@@ -574,11 +593,12 @@ update_window_type (LayerSurface *layer_surface)
       stack_layer = META_LAYER_BOTTOM;
       break;
     case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
-      stack_layer = META_LAYER_TOP;
+      stack_layer = is_below_fullscreen (layer_surface) ?
+                    META_LAYER_BOTTOM : META_LAYER_TOP;
       break;
     case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
     default:
-      /* Above everything shell-owned, including fullscreen windows */
+      /* Above everything, including fullscreen windows */
       stack_layer = META_LAYER_TOP + 1;
       break;
     }
@@ -598,10 +618,11 @@ update_window_type (LayerSurface *layer_surface)
  * treated as on-demand, as other compositors do.
  */
 static gboolean
-is_exclusive_focus_holder (const LayerSurface *layer_surface)
+is_exclusive_focus_holder (LayerSurface *layer_surface)
 {
   return layer_surface->mapped && !layer_surface->closed &&
          layer_surface->window &&
+         !is_below_fullscreen (layer_surface) &&
          layer_surface->current.keyboard_interactivity ==
          ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
          (layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP ||
@@ -618,9 +639,10 @@ update_focus_policy (LayerSurface *layer_surface)
 
   none = layer_surface->current.keyboard_interactivity ==
          ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
-  /* An unmapped surface can't hold the focus either. */
+  /* An unmapped or covered surface can't hold the focus either. */
   meta_window_set_shell_focus_policy (layer_surface->window,
-                                      !none && layer_surface->mapped,
+                                      !none && layer_surface->mapped &&
+                                      !is_below_fullscreen (layer_surface),
                                       !none);
 }
 
@@ -957,6 +979,14 @@ on_monitors_changed (MetaMonitorManager *monitor_manager,
   g_list_free (surfaces);
 
   /* Sizes and positions follow the new layout. */
+  arrange_all (shell);
+}
+
+static void
+on_in_fullscreen_changed (MetaDisplay    *display,
+                          MetaLayerShell *shell)
+{
+  /* Restack the top layer and update who may hold the focus. */
   arrange_all (shell);
 }
 
@@ -1571,6 +1601,9 @@ meta_layer_shell_new (MetaPlugin *plugin)
   shell->focus_window_id =
     g_signal_connect (shell->display, "notify::focus-window",
                       G_CALLBACK (on_focus_window_changed), shell);
+  shell->in_fullscreen_id =
+    g_signal_connect (shell->display, "in-fullscreen-changed",
+                      G_CALLBACK (on_in_fullscreen_changed), shell);
 
   return shell;
 }
@@ -1585,6 +1618,7 @@ meta_layer_shell_free (MetaLayerShell *shell)
 
   g_clear_signal_handler (&shell->monitors_changed_id, shell->monitor_manager);
   g_clear_signal_handler (&shell->focus_window_id, shell->display);
+  g_clear_signal_handler (&shell->in_fullscreen_id, shell->display);
   if (shell->rearrange_later_id)
     {
       MetaCompositor *compositor = meta_display_get_compositor (shell->display);

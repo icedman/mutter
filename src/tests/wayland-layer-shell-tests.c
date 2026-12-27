@@ -634,6 +634,83 @@ layer_shell_stacking_set_layer (void)
   meta_wayland_test_client_finish (client);
 }
 
+static MetaWindow *find_window_with_width (int width);
+
+static MetaWindow *
+find_normal_window (void)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  g_autoptr (GSList) windows = NULL;
+  GSList *l;
+
+  windows = meta_display_list_windows (display, META_LIST_DEFAULT);
+  for (l = windows; l; l = l->next)
+    {
+      if (meta_window_get_window_type (l->data) == META_WINDOW_NORMAL)
+        return l->data;
+    }
+
+  g_error ("No normal window");
+}
+
+static void
+wait_for_fullscreen_state (gboolean in_fullscreen)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+
+  while (meta_display_get_monitor_in_fullscreen (display, 0) != in_fullscreen)
+    g_main_context_iteration (NULL, TRUE);
+  wait_for_two_paints (meta_context_get_backend (test_context));
+}
+
+static void
+assert_fullscreen_layers (MetaStackLayer top_layer)
+{
+  g_assert_cmpint (meta_window_get_layer (find_window_with_width (30)),
+                   ==, top_layer);
+  g_assert_cmpint (meta_window_get_layer (find_window_with_width (40)),
+                   ==, META_LAYER_TOP + 1);
+}
+
+static void
+layer_shell_stacking_fullscreen (void)
+{
+  MetaDisplay *display = meta_context_get_display (test_context);
+  MetaBackend *backend = meta_context_get_backend (test_context);
+  MetaWaylandTestClient *client;
+  MetaWindow *window;
+
+  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+                                                   "stacking-fullscreen", NULL);
+
+  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
+  wait_for_two_paints (backend);
+  window = find_normal_window ();
+  assert_fullscreen_layers (META_LAYER_TOP);
+  g_assert_true (meta_display_get_focus_window (display) ==
+                 find_window_with_width (50));
+
+  meta_window_make_fullscreen (window);
+  wait_for_fullscreen_state (TRUE);
+  assert_fullscreen_layers (META_LAYER_BOTTOM);
+  g_assert_true (meta_display_get_focus_window (display) == window);
+  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
+
+  meta_wayland_test_driver_wait_for_sync_point (test_driver, 1);
+  wait_for_two_paints (backend);
+  assert_fullscreen_layers (META_LAYER_BOTTOM);
+  g_assert_true (meta_display_get_focus_window (display) == window);
+
+  meta_window_unmake_fullscreen (window);
+  wait_for_fullscreen_state (FALSE);
+  assert_fullscreen_layers (META_LAYER_TOP);
+  g_assert_true (meta_display_get_focus_window (display) ==
+                 find_window_with_width (50));
+  meta_wayland_test_driver_emit_sync_event (test_driver, 1);
+
+  meta_wayland_test_client_finish (client);
+}
+
 /* @width is the width of the window that must have the focus, or 0 for none.
  * Also checks whether asking for focus on a window of that width works. */
 static void
@@ -994,6 +1071,8 @@ init_tests (void)
                    layer_shell_stacking_layers);
   g_test_add_func ("/wayland/layer-shell/stacking-set-layer",
                    layer_shell_stacking_set_layer);
+  g_test_add_func ("/wayland/layer-shell/stacking-fullscreen",
+                   layer_shell_stacking_fullscreen);
   g_test_add_func ("/wayland/layer-shell/focus-none",
                    layer_shell_focus_none);
   g_test_add_func ("/wayland/layer-shell/focus-on-demand",
