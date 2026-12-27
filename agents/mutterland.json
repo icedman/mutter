@@ -71,7 +71,7 @@
 
   "gestures": {
     "enabled": true,
-    "fingers": 3,
+    "fingers": 4,
     "natural_scroll": true,
     "begin_distance": 8,
     "threshold": 100,
