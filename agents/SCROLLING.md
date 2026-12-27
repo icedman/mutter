@@ -24,13 +24,13 @@ Mutter clamps windows back on-screen, so a mapped window cannot be parked off th
 
 ## Vertical workspaces
 
-While the monitor's active workspace is scrolling, workspaces are stacked top to bottom (as in niri), whatever `layout.workspace_axis` says:
+While any workspace of a monitor is scrolling, that monitor's workspaces are all stacked top to bottom (as in niri), whatever `layout.workspace_axis` says:
 
 - Up and Down (`focusWindowTop/Bottom`, `moveWindowTop/Bottom`) go to the previous or next workspace once the column has no window further that way. Left and Right stay on the strip.
 - The workspace slide runs vertically, and the touchpad workspace drag (`gestures.fingers`) follows vertical motion.
 - Arriving from above or below, a scrolling workspace keeps its own focused window.
 
-A slide takes its direction from the workspace it starts on, so with mixed modes, leaving a tiling workspace slides sideways.
+The choice is per monitor, so with mixed modes the tiling workspaces of that monitor are vertical too, and the way back is the way you came.
 
 ## Commands
 

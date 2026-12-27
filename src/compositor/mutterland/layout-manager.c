@@ -1610,28 +1610,37 @@ on_workareas_changed (MetaDisplay       *display,
 
 /* --- slide animation --------------------------------------------------- */
 
-/* Scrolling workspaces pan sideways, so they are stacked vertically: Up is the
- * previous workspace, Down the next. */
+/* Scrolling workspaces pan sideways, so a monitor that has one stacks all its
+ * workspaces vertically: Up is the previous workspace, Down the next. It is
+ * one choice per monitor, so that the way back is the way you came even when
+ * the workspaces differ in mode. */
 static gboolean
 monitor_is_vertical (MetaLayoutManager *self,
                      int                monitor)
 {
   LMonitor *mon = get_monitor (self, monitor);
-  LWorkspace *ws;
+  guint i;
 
   if (!mon)
     return FALSE;
 
-  ws = g_ptr_array_index (mon->workspaces, mon->active);
-  return ws->mode == META_LAYOUT_MODE_SCROLLING;
+  for (i = 0; i < mon->workspaces->len; i++)
+    {
+      LWorkspace *ws = g_ptr_array_index (mon->workspaces, i);
+
+      if (ws->mode == META_LAYOUT_MODE_SCROLLING)
+        return TRUE;
+    }
+
+  return FALSE;
 }
 
 static LayoutWorkspaceAxis
 workspace_axis (MetaLayoutManager *self,
-                const LWorkspace  *ws)
+                int                monitor)
 {
-  return ws->mode == META_LAYOUT_MODE_SCROLLING ? LAYOUT_WS_AXIS_VERTICAL
-                                                : self->ws_axis;
+  return monitor_is_vertical (self, monitor) ? LAYOUT_WS_AXIS_VERTICAL
+                                             : self->ws_axis;
 }
 
 /* The distance between two panels of the slide. */
@@ -2492,7 +2501,7 @@ meta_layout_manager_focus_direction (MetaLayoutManager *self,
     }
 
   if (!layout_focus_spill_target (dir,
-                                  workspace_axis (self, g_ptr_array_index (mon->workspaces, cur_ws)),
+                                  workspace_axis (self, monitor),
                                   cur_ws,
                                   mon->workspaces->len, self->wrap,
                                   self->spill_skip_empty, non_empty, &target_ws))
@@ -2841,7 +2850,7 @@ meta_layout_manager_move (MetaLayoutManager *self,
         }
 
       /* Past the edge: onto the neighbouring workspace. */
-      return layout_focus_spill_target (dir, workspace_axis (self, ws), lw->workspace,
+      return layout_focus_spill_target (dir, workspace_axis (self, lw->monitor), lw->workspace,
                                         mon->workspaces->len, self->wrap, FALSE,
                                         NULL, &target) &&
              meta_layout_manager_move_window_to_workspace (self, target, TRUE);
