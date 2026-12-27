@@ -392,6 +392,52 @@ test_role_conflict (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/*
+ * Shells keep the wl_surface of a popup, destroy the layer surface to close it
+ * and create a new one to open it again.
+ */
+static int
+test_surface_reuse (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+  int i;
+
+  for (i = 0; i < 3; i++)
+    {
+      layer_client_create_layer_surface (client);
+      layer_client_wait_for_configure (client);
+      layer_client_ack_configure (client);
+      layer_client_commit_buffer (client);
+      assert_no_error (client);
+
+      g_clear_pointer (&client->layer_surface, zwlr_layer_surface_v1_destroy);
+      layer_client_unmap (client);
+      assert_no_error (client);
+    }
+
+  return EXIT_SUCCESS;
+}
+
+/* Reuse is only allowed once the surface has no buffer anymore. */
+static int
+test_surface_reuse_mapped (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+
+  layer_client_create_layer_surface (client);
+  layer_client_wait_for_configure (client);
+  layer_client_ack_configure (client);
+  layer_client_commit_buffer (client);
+
+  g_clear_pointer (&client->layer_surface, zwlr_layer_surface_v1_destroy);
+  layer_client_create_layer_surface (client);
+  assert_protocol_error (client,
+                         &zwlr_layer_shell_v1_interface,
+                         ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED);
+
+  return EXIT_SUCCESS;
+}
+
 static int
 test_invalid_layer (WaylandDisplay *display)
 {
@@ -1631,6 +1677,8 @@ static const struct
   { "already-constructed-attached", test_already_constructed_attached },
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
+  { "surface-reuse", test_surface_reuse },
+  { "surface-reuse-mapped", test_surface_reuse_mapped },
   { "invalid-layer", test_invalid_layer },
   { "geometry-anchors", test_geometry_anchors },
   { "geometry-stretch", test_geometry_stretch },

@@ -35,6 +35,7 @@ struct _MetaWaylandExternalShellRole
   GDestroyNotify user_data_destroy;
 
   gboolean mapped;
+  gboolean released;
 };
 
 G_DEFINE_TYPE (MetaWaylandExternalShellRole,
@@ -125,7 +126,7 @@ meta_wayland_external_shell_role_dispose (GObject *object)
 
       role->vtable = NULL;
 
-      if (vtable->destroy)
+      if (!role->released && vtable->destroy)
         vtable->destroy (role);
     }
 
@@ -147,6 +148,10 @@ meta_wayland_external_shell_role_apply_state (MetaWaylandSurfaceRole  *surface_r
   gboolean mapped;
 
   surface_role_class->apply_state (surface_role, pending);
+
+  /* No shell object left to tell. */
+  if (role->released)
+    return;
 
   /* Like xdg-shell does: complete the window's pending configurations from
    * the client's acks and let the new buffer size and position take effect. */
@@ -205,7 +210,7 @@ meta_wayland_external_shell_role_configure (MetaWaylandShellSurface        *shel
   MetaWaylandExternalShellRole *role =
     META_WAYLAND_EXTERNAL_SHELL_ROLE (shell_surface);
 
-  if (role->vtable && role->vtable->configure)
+  if (!role->released && role->vtable && role->vtable->configure)
     role->vtable->configure (role, configuration);
 }
 
@@ -216,7 +221,7 @@ meta_wayland_external_shell_role_managed (MetaWaylandShellSurface *shell_surface
   MetaWaylandExternalShellRole *role =
     META_WAYLAND_EXTERNAL_SHELL_ROLE (shell_surface);
 
-  if (role->vtable && role->vtable->managed)
+  if (!role->released && role->vtable && role->vtable->managed)
     role->vtable->managed (role, window);
 }
 
@@ -227,7 +232,7 @@ meta_wayland_external_shell_role_ping (MetaWaylandShellSurface *shell_surface,
   MetaWaylandExternalShellRole *role =
     META_WAYLAND_EXTERNAL_SHELL_ROLE (shell_surface);
 
-  if (role->vtable && role->vtable->ping)
+  if (!role->released && role->vtable && role->vtable->ping)
     role->vtable->ping (role, serial);
   else
     /* No way to reach the client; never let the window be declared dead. */
@@ -240,7 +245,7 @@ meta_wayland_external_shell_role_close (MetaWaylandShellSurface *shell_surface)
   MetaWaylandExternalShellRole *role =
     META_WAYLAND_EXTERNAL_SHELL_ROLE (shell_surface);
 
-  if (role->vtable && role->vtable->close)
+  if (!role->released && role->vtable && role->vtable->close)
     role->vtable->close (role);
 }
 
@@ -289,6 +294,68 @@ meta_wayland_external_shell_role_class_init (MetaWaylandExternalShellRoleClass *
   g_object_class_install_properties (object_class, N_PROPS, obj_props);
 }
 
+/**
+ * meta_wayland_external_shell_role_can_assign:
+ * @surface: a surface
+ * @vtable: the vtable the role would be assigned with
+ *
+ * Whether meta_wayland_external_shell_role_assign() would succeed: the surface
+ * has no role yet, or had one with the same @vtable that has been released.
+ */
+gboolean
+meta_wayland_external_shell_role_can_assign (MetaWaylandSurface                       *surface,
+                                             const MetaWaylandExternalShellRoleVTable *vtable)
+{
+  MetaWaylandExternalShellRole *role;
+
+  g_return_val_if_fail (surface != NULL, FALSE);
+
+  if (!surface->role)
+    return TRUE;
+
+  if (!META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (surface->role))
+    return FALSE;
+
+  role = META_WAYLAND_EXTERNAL_SHELL_ROLE (surface->role);
+  return role->released && role->vtable == vtable;
+}
+
+/**
+ * meta_wayland_external_shell_role_release:
+ * @role: an external shell role
+ *
+ * Detaches @role from the shell object that owns it, destroying the window and
+ * the user data, without calling the vtable. A surface keeps its role for
+ * life, but the same kind of shell object may be created for it again.
+ */
+void
+meta_wayland_external_shell_role_release (MetaWaylandExternalShellRole *role)
+{
+  GDestroyNotify user_data_destroy;
+  gpointer user_data;
+
+  g_return_if_fail (META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (role));
+
+  if (role->released)
+    return;
+
+  role->released = TRUE;
+
+  meta_wayland_shell_surface_destroy_window (META_WAYLAND_SHELL_SURFACE (role));
+
+  if (role->mapped)
+    {
+      role->mapped = FALSE;
+      meta_wayland_surface_notify_unmapped (
+        meta_wayland_surface_role_get_surface (META_WAYLAND_SURFACE_ROLE (role)));
+    }
+
+  user_data = g_steal_pointer (&role->user_data);
+  user_data_destroy = role->user_data_destroy;
+  if (user_data && user_data_destroy)
+    user_data_destroy (user_data);
+}
+
 MetaWaylandExternalShellRole *
 meta_wayland_external_shell_role_assign (MetaWaylandSurface                       *surface,
                                          const MetaWaylandExternalShellRoleVTable *vtable,
@@ -297,6 +364,25 @@ meta_wayland_external_shell_role_assign (MetaWaylandSurface                     
 {
   g_return_val_if_fail (surface != NULL, NULL);
   g_return_val_if_fail (vtable != NULL, NULL);
+
+  if (!meta_wayland_external_shell_role_can_assign (surface, vtable))
+    return NULL;
+
+  if (surface->role)
+    {
+      MetaWaylandExternalShellRole *role =
+        META_WAYLAND_EXTERNAL_SHELL_ROLE (surface->role);
+
+      role->user_data = user_data;
+      role->user_data_destroy = user_data_destroy;
+      role->released = FALSE;
+
+      /* The properties are construct-only; only rerun the assigned hook. */
+      meta_wayland_surface_assign_role (surface,
+                                        META_TYPE_WAYLAND_EXTERNAL_SHELL_ROLE,
+                                        NULL);
+      return role;
+    }
 
   if (!meta_wayland_surface_assign_role (surface,
                                          META_TYPE_WAYLAND_EXTERNAL_SHELL_ROLE,

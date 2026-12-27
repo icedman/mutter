@@ -1336,10 +1336,12 @@ static void
 layer_surface_resource_destroy (struct wl_resource *resource)
 {
   LayerSurface *layer_surface = wl_resource_get_user_data (resource);
+  MetaLayerShell *shell;
 
   if (!layer_surface)
     return;
 
+  shell = layer_surface->shell;
   layer_surface->resource = NULL;
   layer_surface->closed = TRUE;
   layer_surface->mapped = FALSE;
@@ -1347,11 +1349,12 @@ layer_surface_resource_destroy (struct wl_resource *resource)
     layer_surface->shell->surfaces =
       g_list_remove (layer_surface->shell->surfaces, layer_surface);
 
+  /* Frees layer_surface. */
   if (layer_surface->role)
-    meta_wayland_external_shell_role_destroy_window (layer_surface->role);
+    meta_wayland_external_shell_role_release (layer_surface->role);
 
   /* Give back whatever the surface reserved. */
-  arrange_all (layer_surface->shell);
+  arrange_all (shell);
 }
 
 static void
@@ -1399,7 +1402,8 @@ layer_shell_get_layer_surface (struct wl_client   *client,
       return;
     }
 
-  if (surface->role)
+  /* A surface whose layer surface was destroyed may get another one. */
+  if (!meta_wayland_external_shell_role_can_assign (surface, &role_vtable))
     {
       wl_resource_post_error (resource,
                               ZWLR_LAYER_SHELL_V1_ERROR_ROLE,
@@ -1408,7 +1412,10 @@ layer_shell_get_layer_surface (struct wl_client   *client,
       return;
     }
 
-  if (meta_wayland_surface_has_ever_committed (surface) ||
+  /* A reused surface has been committed before, but must be unmapped. */
+  if ((surface->role ?
+       meta_wayland_surface_get_buffer (surface) != NULL :
+       meta_wayland_surface_has_ever_committed (surface)) ||
       meta_wayland_surface_has_pending_buffer_attached (surface))
     {
       wl_resource_post_error (resource,

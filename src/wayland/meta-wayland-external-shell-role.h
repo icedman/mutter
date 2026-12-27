@@ -52,6 +52,15 @@ meta_wayland_external_shell_role_assign (MetaWaylandSurface                     
                                          GDestroyNotify                              user_data_destroy);
 
 META_EXPORT
+gboolean
+meta_wayland_external_shell_role_can_assign (MetaWaylandSurface                         *surface,
+                                             const MetaWaylandExternalShellRoleVTable   *vtable);
+
+META_EXPORT
+void
+meta_wayland_external_shell_role_release (MetaWaylandExternalShellRole *role);
+
+META_EXPORT
 MetaWindow *
 meta_wayland_external_shell_role_create_window (MetaWaylandExternalShellRole *role);
 

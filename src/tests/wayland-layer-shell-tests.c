@@ -178,6 +178,18 @@ layer_shell_role_conflict (void)
 }
 
 static void
+layer_shell_surface_reuse (void)
+{
+  run_client_ok ("surface-reuse");
+}
+
+static void
+layer_shell_surface_reuse_mapped (void)
+{
+  run_client_protocol_error ("surface-reuse-mapped");
+}
+
+static void
 layer_shell_invalid_layer (void)
 {
   run_client_protocol_error ("invalid-layer");
@@ -1003,6 +1015,10 @@ init_tests (void)
                    layer_shell_already_constructed_empty_commit);
   g_test_add_func ("/wayland/layer-shell/role-conflict",
                    layer_shell_role_conflict);
+  g_test_add_func ("/wayland/layer-shell/surface-reuse",
+                   layer_shell_surface_reuse);
+  g_test_add_func ("/wayland/layer-shell/surface-reuse-mapped",
+                   layer_shell_surface_reuse_mapped);
   g_test_add_func ("/wayland/layer-shell/invalid-layer",
                    layer_shell_invalid_layer);
   g_test_add_func ("/wayland/layer-shell/valid-stretch",
