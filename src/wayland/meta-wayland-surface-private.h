@@ -325,7 +325,6 @@ void                meta_wayland_surface_apply_placement_ops (MetaWaylandSurface
 void                meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
                                                       MetaWaylandSurfaceState *state);
 
-META_EXPORT_TEST
 MetaWaylandSurfaceState *
                     meta_wayland_surface_get_pending_state (MetaWaylandSurface *surface);
 
@@ -337,20 +336,7 @@ gboolean            meta_wayland_surface_assign_role (MetaWaylandSurface *surfac
                                                       const char         *first_property_name,
                                                       ...);
 
-META_EXPORT_TEST
 MetaWaylandBuffer  *meta_wayland_surface_get_buffer (MetaWaylandSurface *surface);
-
-META_EXPORT_TEST
-gboolean            meta_wayland_surface_has_buffer (MetaWaylandSurface *surface);
-
-META_EXPORT_TEST
-gboolean            meta_wayland_surface_has_ever_committed (MetaWaylandSurface *surface);
-
-META_EXPORT_TEST
-gboolean            meta_wayland_surface_has_pending_buffer_attached (MetaWaylandSurface *surface);
-
-META_EXPORT_TEST
-gboolean            meta_wayland_surface_state_has_new_buffer (MetaWaylandSurfaceState *state);
 
 void                meta_wayland_surface_configure_notify (MetaWaylandSurface             *surface,
                                                            MetaWaylandWindowConfiguration *configuration);
@@ -372,7 +358,6 @@ void                meta_wayland_surface_drag_dest_update    (MetaWaylandSurface
 
 void                meta_wayland_surface_update_outputs (MetaWaylandSurface *surface);
 
-META_EXPORT_TEST
 MetaWaylandSurface *meta_wayland_surface_get_toplevel (MetaWaylandSurface *surface);
 
 gboolean            meta_wayland_surface_is_synchronized (MetaWaylandSurface *surface);

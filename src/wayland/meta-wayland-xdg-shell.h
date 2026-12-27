@@ -55,11 +55,9 @@ void meta_wayland_xdg_toplevel_set_hint_restored (MetaWaylandXdgToplevel *xdg_to
 META_EXPORT
 MetaWaylandSurface * meta_wayland_xdg_toplevel_resource_get_surface (struct wl_resource *toplevel_resource);
 
-META_EXPORT
 gboolean meta_wayland_xdg_popup_set_parent_surface (struct wl_resource  *popup_resource,
                                                     MetaWaylandSurface  *parent_surface);
 
-META_EXPORT
 gboolean meta_wayland_xdg_shell_ping_client (struct wl_client *client,
                                              uint32_t          serial);
 

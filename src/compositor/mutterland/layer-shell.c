@@ -9,7 +9,9 @@
 
 #include "config.h"
 
+#include "compositor/mutterland/surface-state.h"
 #include "compositor/mutterland/layer-shell.h"
+#include "compositor/mutterland/external-shell-role.h"
 #include "compositor/mutterland/plugin-config.h"
 #include "compositor/mutterland/session-lock.h"
 
@@ -29,8 +31,8 @@
 #include "meta/meta-monitor.h"
 #include "meta/meta-wayland-compositor.h"
 #include "meta/window.h"
+#include "wayland/meta-wayland-plugin-shell.h"
 #include "wayland/meta-wayland-client-private.h"
-#include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-filter-manager.h"
 #include "wayland/meta-wayland-idle-inhibit.h"
 #include "wayland/meta-wayland-outputs.h"
@@ -1009,7 +1011,7 @@ role_commit (MetaWaylandExternalShellRole *role,
 
   if (!layer_surface->configured)
     {
-      if (meta_wayland_surface_state_has_new_buffer (pending))
+      if (surface_state_has_new_buffer (pending))
         {
           wl_resource_post_error (layer_surface->resource,
                                   ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
@@ -1102,7 +1104,7 @@ role_ping (MetaWaylandExternalShellRole *role,
   if (layer_surface->resource)
     client = wl_resource_get_client (layer_surface->resource);
 
-  if (!client || !meta_wayland_xdg_shell_ping_client (client, serial))
+  if (!client || !meta_wayland_plugin_ping_client (client, serial))
     meta_wayland_external_shell_role_pong (role, serial);
 }
 
@@ -1235,7 +1237,7 @@ layer_surface_get_popup (struct wl_client   *client,
   MetaWaylandSurface *surface;
 
   surface = meta_wayland_external_shell_role_get_surface (layer_surface->role);
-  if (!meta_wayland_xdg_popup_set_parent_surface (popup, surface))
+  if (!meta_wayland_plugin_popup_set_parent_surface (popup, surface))
     {
       wl_resource_post_error (resource,
                               ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
@@ -1414,9 +1416,9 @@ layer_shell_get_layer_surface (struct wl_client   *client,
 
   /* A reused surface has been committed before, but must be unmapped. */
   if ((surface->role ?
-       meta_wayland_surface_get_buffer (surface) != NULL :
-       meta_wayland_surface_has_ever_committed (surface)) ||
-      meta_wayland_surface_has_pending_buffer_attached (surface))
+       surface_has_buffer (surface) :
+       surface_has_ever_committed (surface)) ||
+      surface_has_pending_buffer_attached (surface))
     {
       wl_resource_post_error (resource,
                               ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED,

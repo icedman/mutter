@@ -208,7 +208,7 @@ effect_set_blur_region (struct wl_client   *client,
         mtk_region_copy (meta_wayland_region_peek_region (region));
     }
 
-  pending = meta_wayland_surface_get_pending_state (fx->surface);
+  pending = fx->surface->pending_state;
   if (fx->pending_state != pending)
     {
       disconnect_pending (fx);

@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include "meta/common.h"
 #include "wayland/meta-wayland-shell-surface.h"
 
 G_BEGIN_DECLS
@@ -44,44 +43,35 @@ typedef struct _MetaWaylandExternalShellRoleVTable
   void (*close) (MetaWaylandExternalShellRole *role);
 } MetaWaylandExternalShellRoleVTable;
 
-META_EXPORT
 MetaWaylandExternalShellRole *
 meta_wayland_external_shell_role_assign (MetaWaylandSurface                         *surface,
                                          const MetaWaylandExternalShellRoleVTable   *vtable,
                                          gpointer                                    user_data,
                                          GDestroyNotify                              user_data_destroy);
 
-META_EXPORT
 gboolean
 meta_wayland_external_shell_role_can_assign (MetaWaylandSurface                         *surface,
                                              const MetaWaylandExternalShellRoleVTable   *vtable);
 
-META_EXPORT
 void
 meta_wayland_external_shell_role_release (MetaWaylandExternalShellRole *role);
 
-META_EXPORT
 MetaWindow *
 meta_wayland_external_shell_role_create_window (MetaWaylandExternalShellRole *role);
 
-META_EXPORT
 void
 meta_wayland_external_shell_role_destroy_window (MetaWaylandExternalShellRole *role);
 
-META_EXPORT
 MetaWaylandSurface *
 meta_wayland_external_shell_role_get_surface (MetaWaylandExternalShellRole *role);
 
-META_EXPORT
 gpointer
 meta_wayland_external_shell_role_get_user_data (MetaWaylandExternalShellRole *role);
 
-META_EXPORT
 void
 meta_wayland_external_shell_role_ack_configure (MetaWaylandExternalShellRole *role,
                                                 uint32_t                      serial);
 
-META_EXPORT
 void
 meta_wayland_external_shell_role_pong (MetaWaylandExternalShellRole *role,
                                        uint32_t                      serial);

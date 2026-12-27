@@ -32,9 +32,14 @@
 
 /*
  * The test context uses the test shell plugin, which doesn't implement
- * layer-shell. The protocol is implemented by the default plugin, so load it
+ * layer-shell. The protocol is implemented by the mutterland plugin, so load it
  * and instantiate only the layer-shell part of it on top of the test shell.
  */
+/* The client is built next to this test, while the test runner looks for
+ * clients in Mutter's own test directory; so give it the way from there. */
+#define LAYER_SHELL_CLIENT \
+  "../../compositor/mutterland/tests/wayland-test-clients/layer-shell"
+
 typedef struct _MetaLayerShell MetaLayerShell;
 typedef MetaLayerShell * (* LayerShellNewFunc) (MetaPlugin *plugin);
 typedef void (* LayerShellFreeFunc) (MetaLayerShell *shell);
@@ -101,7 +106,7 @@ run_client_ok (const char *test_case)
 
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             test_case,
                                             NULL);
   meta_wayland_test_client_finish (wayland_test_client);
@@ -118,7 +123,7 @@ run_client_protocol_error (const char *test_case)
 
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             test_case,
                                             NULL);
   g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING,
@@ -396,7 +401,7 @@ run_geometry_client (const char      *test_case,
 
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             test_case,
                                             NULL);
   for (i = 0; i < n_checks; i++)
@@ -524,7 +529,7 @@ run_work_area_client (const char         *test_case,
 
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             test_case,
                                             NULL);
   for (i = 0; i < n_checks; i++)
@@ -647,7 +652,7 @@ layer_shell_stacking_layers (void)
   };
   MetaWaylandTestClient *client;
 
-  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+  client = meta_wayland_test_client_new_with_args (test_context, LAYER_SHELL_CLIENT,
                                                    "stacking-layers", NULL);
   wait_and_check_layers (client, 0, widths, layers, 4);
   meta_wayland_test_client_finish (client);
@@ -661,7 +666,7 @@ layer_shell_stacking_set_layer (void)
   const MetaStackLayer after[] = { META_LAYER_TOP + 1 };
   MetaWaylandTestClient *client;
 
-  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+  client = meta_wayland_test_client_new_with_args (test_context, LAYER_SHELL_CLIENT,
                                                    "stacking-set-layer", NULL);
   wait_and_check_layers (client, 0, widths, before, 1);
   wait_and_check_layers (client, 1, widths, after, 1);
@@ -714,7 +719,7 @@ layer_shell_stacking_fullscreen (void)
   MetaWaylandTestClient *client;
   MetaWindow *window;
 
-  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+  client = meta_wayland_test_client_new_with_args (test_context, LAYER_SHELL_CLIENT,
                                                    "stacking-fullscreen", NULL);
 
   meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
@@ -795,7 +800,7 @@ run_focus_client (const char *test_case,
   MetaWaylandTestClient *client;
   int i;
 
-  client = meta_wayland_test_client_new_with_args (test_context, "layer-shell",
+  client = meta_wayland_test_client_new_with_args (test_context, LAYER_SHELL_CLIENT,
                                                    test_case, NULL);
   for (i = 0; i < n_sync_points; i++)
     {
@@ -988,7 +993,7 @@ layer_shell_output_removed (void)
   monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             "output-removed",
                                             NULL);
   meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
@@ -1007,7 +1012,7 @@ layer_shell_output_already_removed (void)
   monitor = meta_create_test_monitor (test_context, 800, 600, 60.0);
   wayland_test_client =
     meta_wayland_test_client_new_with_args (test_context,
-                                            "layer-shell",
+                                            LAYER_SHELL_CLIENT,
                                             "output-already-removed",
                                             NULL);
   meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);

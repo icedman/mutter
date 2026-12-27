@@ -29,7 +29,6 @@
 #include "core/meta-window-config-private.h"
 #include "core/window-private.h"
 #include "meta/meta-window-config.h"
-#include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-popup.h"
 #include "wayland/meta-wayland-private.h"
@@ -711,8 +710,8 @@ meta_wayland_xdg_popup_set_parent_surface (struct wl_resource *popup_resource,
     return FALSE;
 
   xdg_popup->setup.parent_surface = parent_surface;
-  xdg_popup->setup.external_parent =
-    META_IS_WAYLAND_EXTERNAL_SHELL_ROLE (parent_surface->role);
+  /* Only shells outside of xdg-shell hand popups a parent this way */
+  xdg_popup->setup.external_parent = TRUE;
 
   return TRUE;
 }

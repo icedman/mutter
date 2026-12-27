@@ -558,8 +558,6 @@ mutter_sources += [
   'wayland/meta-wayland-dma-buf.h',
   'wayland/meta-wayland-dnd-surface.c',
   'wayland/meta-wayland-dnd-surface.h',
-  'wayland/meta-wayland-external-shell-role.c',
-  'wayland/meta-wayland-external-shell-role.h',
   'wayland/meta-wayland-filter-manager.c',
   'wayland/meta-wayland-filter-manager.h',
   'wayland/meta-wayland-fixes.c',
@@ -587,6 +585,8 @@ mutter_sources += [
   'wayland/meta-wayland-linux-drm-syncobj.h',
   'wayland/meta-wayland-outputs.c',
   'wayland/meta-wayland-outputs.h',
+  'wayland/meta-wayland-plugin-shell.c',
+  'wayland/meta-wayland-plugin-shell.h',
   'wayland/meta-wayland-pointer.c',
   'wayland/meta-wayland-pointer-constraints.c',
   'wayland/meta-wayland-pointer-constraints.h',
@@ -1087,7 +1087,6 @@ wayland_protocols = [
   ['viewporter', 'stable', ],
   ['wlr-foreign-toplevel-management-unstable-v1', 'private', ],
   ['wlr-gamma-control-unstable-v1', 'private', ],
-  ['wlr-layer-shell-unstable-v1', 'private', ],
   ['wlr-output-management-unstable-v1', 'private', ],
   ['wlr-output-power-management-unstable-v1', 'private', ],
   ['wlr-screencopy-unstable-v1', 'private', ],
@@ -1288,4 +1287,6 @@ endif
 
 if have_tests
   subdir('tests')
+  # Needs the test libraries declared above
+  subdir('compositor/mutterland/tests')
 endif

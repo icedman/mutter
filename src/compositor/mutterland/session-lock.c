@@ -17,7 +17,9 @@
 
 #include "config.h"
 
+#include "compositor/mutterland/surface-state.h"
 #include "compositor/mutterland/session-lock.h"
+#include "compositor/mutterland/external-shell-role.h"
 #include "compositor/mutterland/session-lock-private.h"
 
 #include <wayland-server-core.h>
@@ -36,8 +38,8 @@
 #include "meta/meta-monitor.h"
 #include "meta/window.h"
 #include "meta/meta-wayland-compositor.h"
+#include "wayland/meta-wayland-plugin-shell.h"
 #include "wayland/meta-wayland-client-private.h"
-#include "wayland/meta-wayland-external-shell-role.h"
 #include "wayland/meta-wayland-input.h"
 #include "wayland/meta-wayland-outputs.h"
 #include "wayland/meta-wayland-private.h"
@@ -258,7 +260,7 @@ is_lock_surface (MetaSessionLock   *lock,
   if (!surface)
     return FALSE;
 
-  toplevel = meta_wayland_surface_get_toplevel (surface);
+  toplevel = meta_wayland_plugin_surface_get_toplevel (surface);
   for (l = lock->surfaces; l; l = l->next)
     {
       LockSurface *surf = l->data;
@@ -696,7 +698,7 @@ role_commit (MetaWaylandExternalShellRole *role,
 
   if (!surf->acked)
     {
-      if (meta_wayland_surface_state_has_new_buffer (pending))
+      if (surface_state_has_new_buffer (pending))
         surface_post_error (surf,
                             EXT_SESSION_LOCK_SURFACE_V1_ERROR_COMMIT_BEFORE_FIRST_ACK,
                             "buffer committed before the first ack_configure");
@@ -710,7 +712,7 @@ role_commit (MetaWaylandExternalShellRole *role,
       return;
     }
 
-  if (!meta_wayland_surface_get_buffer (surface))
+  if (!surface_has_buffer (surface))
     {
       surface_post_error (surf, EXT_SESSION_LOCK_SURFACE_V1_ERROR_NULL_BUFFER,
                           "commit without a buffer after the first ack");
@@ -781,7 +783,7 @@ role_ping (MetaWaylandExternalShellRole *role,
   if (surf->resource)
     client = wl_resource_get_client (surf->resource);
 
-  if (!client || !meta_wayland_xdg_shell_ping_client (client, serial))
+  if (!client || !meta_wayland_plugin_ping_client (client, serial))
     meta_wayland_external_shell_role_pong (role, serial);
 }
 
@@ -908,8 +910,8 @@ session_lock_get_lock_surface (struct wl_client   *client,
       return;
     }
 
-  if (meta_wayland_surface_has_ever_committed (surface) ||
-      meta_wayland_surface_has_pending_buffer_attached (surface))
+  if (surface_has_ever_committed (surface) ||
+      surface_has_pending_buffer_attached (surface))
     {
       wl_resource_post_error (resource,
                               EXT_SESSION_LOCK_V1_ERROR_ALREADY_CONSTRUCTED,

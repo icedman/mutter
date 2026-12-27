@@ -4,6 +4,11 @@ mutterland_c_args = [
   '-DGETTEXT_PACKAGE="@0@"'.format(meson.project_name()),
 ]
 
+layer_shell_protocol = wl_mod.scan_xml(
+  files('protocol/wlr-layer-shell-unstable-v1.xml'),
+  client: true,
+  server: true)
+
 mutterland_plugin = shared_module('mutterland',
   sources: [
     'autostart.c',
@@ -11,6 +16,8 @@ mutterland_plugin = shared_module('mutterland',
     'commands.c',
     'commands.h',
     'default.c',
+    'external-shell-role.c',
+    'external-shell-role.h',
     'gestures.c',
     'gestures.h',
     'ipc-core.c',
@@ -67,6 +74,7 @@ mutterland_plugin = shared_module('mutterland',
     'session-lock.h',
     'session-lock-logind.c',
     'session-lock-private.h',
+    'surface-state.h',
     'wallpaper.c',
     'wallpaper.h',
     'window-behavior.c',
@@ -78,6 +86,8 @@ mutterland_plugin = shared_module('mutterland',
     'idle-notify.h',
     'xdg-decoration.c',
     'xdg-decoration.h',
+    layer_shell_protocol[0],
+    layer_shell_protocol[2],
   ] + wayland_protocol_sources + wayland_protocol_server_headers,
   include_directories: mutter_includes,
   c_args: mutterland_c_args,

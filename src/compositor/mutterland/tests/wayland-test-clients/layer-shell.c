@@ -22,11 +22,14 @@
 #include <wayland-client.h>
 
 #include "wayland-test-client-utils.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #define ANCHOR_ALL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | \
                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | \
                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT)
+
+static struct zwlr_layer_shell_v1 *layer_shell;
 
 typedef struct _LayerClient
 {
@@ -77,7 +80,7 @@ layer_client_new (WaylandDisplay *display)
 {
   LayerClient *client = g_new0 (LayerClient, 1);
 
-  g_assert_nonnull (display->layer_shell);
+  g_assert_nonnull (layer_shell);
 
   client->display = display;
   client->surface = wl_compositor_create_surface (display->compositor);
@@ -94,7 +97,7 @@ static void
 layer_client_create_layer_surface (LayerClient *client)
 {
   client->layer_surface =
-    zwlr_layer_shell_v1_get_layer_surface (client->display->layer_shell,
+    zwlr_layer_shell_v1_get_layer_surface (layer_shell,
                                            client->surface,
                                            client->output,
                                            ZWLR_LAYER_SHELL_V1_LAYER_TOP,
@@ -496,7 +499,7 @@ test_invalid_layer (WaylandDisplay *display)
 {
   LayerClient *client = layer_client_new (display);
 
-  zwlr_layer_shell_v1_get_layer_surface (display->layer_shell,
+  zwlr_layer_shell_v1_get_layer_surface (layer_shell,
                                          client->surface,
                                          NULL,
                                          42,
@@ -1046,7 +1049,7 @@ map_surface (WaylandDisplay     *display,
   LayerClient *client = layer_client_new (display);
 
   client->layer_surface =
-    zwlr_layer_shell_v1_get_layer_surface (display->layer_shell,
+    zwlr_layer_shell_v1_get_layer_surface (layer_shell,
                                            client->surface,
                                            NULL,
                                            spec->layer,
@@ -1436,7 +1439,7 @@ test_popup_grab_mapped (WaylandDisplay *display)
 static int
 test_global_hidden (WaylandDisplay *display)
 {
-  g_assert_null (display->layer_shell);
+  g_assert_null (layer_shell);
 
   return EXIT_SUCCESS;
 }
@@ -1822,6 +1825,44 @@ static const struct
   { "invalid-layer-set", test_invalid_layer_set },
 };
 
+static void
+handle_layer_shell_global (void               *user_data,
+                           struct wl_registry *registry,
+                           uint32_t            id,
+                           const char         *interface,
+                           uint32_t            version)
+{
+  if (strcmp (interface, zwlr_layer_shell_v1_interface.name) == 0)
+    {
+      layer_shell = wl_registry_bind (registry, id,
+                                      &zwlr_layer_shell_v1_interface,
+                                      MIN (5, version));
+    }
+}
+
+static void
+handle_layer_shell_global_remove (void               *user_data,
+                                  struct wl_registry *registry,
+                                  uint32_t            id)
+{
+}
+
+static const struct wl_registry_listener layer_shell_registry_listener = {
+  handle_layer_shell_global,
+  handle_layer_shell_global_remove,
+};
+
+static void
+bind_layer_shell (WaylandDisplay *display)
+{
+  struct wl_registry *registry;
+
+  registry = wl_display_get_registry (display->display);
+  wl_registry_add_listener (registry, &layer_shell_registry_listener, NULL);
+  wl_display_roundtrip (display->display);
+  wl_registry_destroy (registry);
+}
+
 int
 main (int    argc,
       char **argv)
@@ -1833,6 +1874,7 @@ main (int    argc,
     return EXIT_FAILURE;
 
   display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
+  bind_layer_shell (display);
 
   for (i = 0; i < G_N_ELEMENTS (test_cases); i++)
     {

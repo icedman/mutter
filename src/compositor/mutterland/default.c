@@ -1634,3 +1634,14 @@ kill_window_effects (MetaPlugin      *plugin,
   if (apriv->tml_destroy)
     finish_timeline (apriv->tml_destroy);
 }
+
+/* The plugin defines static GTypes, some of which can outlive the plugin
+ * instance, so its code must never be unmapped. */
+G_MODULE_EXPORT const char *g_module_check_init (GModule *module);
+
+const char *
+g_module_check_init (GModule *module)
+{
+  g_module_make_resident (module);
+  return NULL;
+}

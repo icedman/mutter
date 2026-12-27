@@ -63,9 +63,6 @@ wayland_test_clients = [
     'name': 'invalid-xdg-shell-actions',
   },
   {
-    'name': 'layer-shell',
-  },
-  {
     'name': 'kms-cursor-hotplug-helper',
     'extra_deps': [
       wayland_cursor_dep,

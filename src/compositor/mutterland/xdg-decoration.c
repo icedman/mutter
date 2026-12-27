@@ -21,6 +21,7 @@
 
 #include "config.h"
 
+#include "compositor/mutterland/surface-state.h"
 #include "compositor/mutterland/xdg-decoration.h"
 
 #include <wayland-server-core.h>
@@ -231,7 +232,7 @@ manager_get_toplevel_decoration (struct wl_client   *client,
       return;
     }
 
-  if (surface->buffer || meta_wayland_surface_has_ever_committed (surface))
+  if (surface->buffer || surface_has_ever_committed (surface))
     {
       wl_resource_post_error (decoration->resource,
                               ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
