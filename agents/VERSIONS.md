@@ -142,9 +142,11 @@ Update when a line changes. "Verified" means evidence, not expectation.
 
 | Line | Upstream base | Build | Verified |
 |---|---|---|---|
-| `mutterland` (trunk) | 50.6 | builds | daily use on the dev machine |
-| `mutterland-g50` | 50.6 | builds (same commit as trunk) | not separately run |
+| `mutterland` (trunk) | 50.7 | builds | full test suite (2 failures, see note), headless fork scripts |
+| `mutterland-g50` | 50.7 | builds (same commit as trunk) | not separately run |
 | `mutterland-g51` | not started | n/a | n/a |
+
+50.7 test failures: `wayland-layer-shell` loads `plugins/libdefault.so`, which no longer holds layer-shell (all 69 cases pass against `libmutterland.so`); `cogl-test-offscreen-texture-formats-gl3` is off by one on NVIDIA.
 
 ## Agent notes
 
