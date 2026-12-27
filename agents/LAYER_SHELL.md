@@ -2,11 +2,11 @@
 
 Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers and OSDs (DMS, waybar, gtk4-layer-shell clients) work. The protocol lives in the in-tree plugin; Mutter core only gained small generic hooks.
 
-**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 69 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
+**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 69 cases). Run it with `meson test -C build wayland-layer-shell`. Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
 
 ## Features
 
-- Global `zwlr_layer_shell_v1` registered by the default plugin; all requests handled: `get_layer_surface`, `set_size`, `set_anchor`, `set_exclusive_zone`, `set_margin`, `set_keyboard_interactivity` (incl. `on_demand`, needs version >= 4), `set_layer`, `set_exclusive_edge` (v5), `get_popup`, `ack_configure`, `destroy`.
+- Global `zwlr_layer_shell_v1` registered by the mutterland plugin; all requests handled: `get_layer_surface`, `set_size`, `set_anchor`, `set_exclusive_zone`, `set_margin`, `set_keyboard_interactivity` (incl. `on_demand`, needs version >= 4), `set_layer`, `set_exclusive_edge` (v5), `get_popup`, `ack_configure`, `destroy`.
 - Lifecycle: empty initial commit, configure, `ack_configure`, then buffer; null-buffer unmap requires the full cycle again to remap.
 - Output selection: explicit `wl_output`, or the pointer's monitor (fallback primary) pinned at creation; monitor changes and removal handled.
 - Arrangement engine (anchors, margins, stretch, centering, exclusive zones `> 0`, `0`, `-1`) per monitor and layer.
@@ -30,20 +30,25 @@ No config-file keys. One environment variable, documented in [CONFIG.md](CONFIG.
 
 ## Source files
 
-Plugin:
-- `src/compositor/mutterland/layer-shell.c`, `layer-shell.h` (created from `default.c` via `meta_layer_shell_new()`; `meson.build` in the same directory)
+Plugin (`src/compositor/mutterland/`):
+- `layer-shell.c`, `layer-shell.h` (created from `default.c` via `meta_layer_shell_new()`)
+- `external-shell-role.c/.h`: `MetaWaylandExternalShellRole` (assign, create/destroy window, role callbacks for commit/map/unmap/configure/ping/close, `ack_configure`, `pong`); also used by `session-lock.c`
+- `surface-state.h`: surface state queries read from the private structs
+- `protocol/wlr-layer-shell-unstable-v1.xml` (private protocol)
+- `tests/`: test runner and client
+- `meson.build`
 
-Core, generic hooks:
-- `src/wayland/meta-wayland-external-shell-role.c/.h`: `MetaWaylandExternalShellRole` (assign, create/destroy window, role callbacks for commit/map/unmap/configure/ping/close, `ack_configure`, `pong`)
-- `src/wayland/meta-wayland-xdg-shell.c/.h`: `meta_wayland_xdg_popup_set_parent_surface()`, `meta_wayland_xdg_shell_ping_client()`
+Core:
+- `src/wayland/meta-wayland-plugin-shell.c/.h`: exported `meta_wayland_plugin_*` wrappers the role and layer-shell need
+- `src/wayland/meta-wayland-xdg-shell.c/.h`: `meta_wayland_xdg_popup_set_parent_surface()`, `meta_wayland_xdg_shell_ping_client()` (reached through the wrappers)
 - `src/wayland/meta-wayland-outputs.h`: `meta_wayland_output_from_resource()`, `meta_wayland_output_get_monitor()`
-- `src/wayland/meta-wayland-surface.c`: private helpers `meta_wayland_surface_has_buffer()`, `_has_ever_committed()`, `_has_pending_buffer_attached()`, `meta_wayland_surface_state_has_new_buffer()`
+- `src/wayland/meta-wayland-idle-inhibit.c/.h`: `meta_wayland_idle_inhibit_set_ignore_func()`
+- `src/wayland/meta-wayland-client-private.h`: `META_WAYLAND_CLIENT_CAPS_LAYER_SHELL`
 - `src/core/window-private.h`: `meta_window_set_struts()`, `meta_window_set_stack_layer_override()`, `meta_window_set_shell_focus_policy()`
-- `src/wayland/protocol/wlr-layer-shell-unstable-v1.xml` (private protocol), `src/meson.build`
 
 ## How to test
 
-- Automated: `meson test -C build wayland-layer-shell`. Runner `src/tests/wayland-layer-shell-tests.c` (loads the plugin's layer-shell on top of the test shell), client `src/tests/wayland-test-clients/layer-shell.c`. Cases cover: lifecycle, invalid requests (every error enum), geometry (`geometry-*`), outputs (`output-*`), work areas (`work-area-*`), stacking (`stacking-*`), focus (`focus-*`), popups (`popup-*`), exposure policy (`policy-*`) and hardening (`hardening/*`).
+- Automated: `meson test -C build wayland-layer-shell`. Runner `src/compositor/mutterland/tests/layer-shell-tests.c` (loads the plugin's layer-shell on top of the test shell), client `src/compositor/mutterland/tests/wayland-test-clients/layer-shell.c`. The suite is not part of the installed tests. Cases cover: lifecycle, invalid requests (every error enum), geometry (`geometry-*`), outputs (`output-*`), work areas (`work-area-*`), stacking (`stacking-*`), focus (`focus-*`), popups (`popup-*`), exposure policy (`policy-*`) and hardening (`hardening/*`).
 - Manual, nested: `agents/test-run.sh test-layer-shell-display`, then `WAYLAND_DISPLAY=test-layer-shell-display gtk4-layer-demo` (unset `GDK_DEBUG` first; see Agent notes). Check repeated clicks, dropdowns, keyboard.
 - Trace a real-session input failure: `TRACE=1 agents/test-run.sh <display>`, reproduce, inspect `/tmp/mutter-devkit-trace.log`.
 
@@ -105,16 +110,16 @@ The plugin sets one strut per mapped exclusive surface covering the band from th
 - An exclusive surface blocks the user from focusing normal windows by click (focus is taken back). This matches the protocol; note it for shell UX.
 
 ### Popups
-- `meta_wayland_xdg_popup_set_parent_surface()` rejects a popup that already has a parent or was already committed (layer surface gets `invalid_surface_state`); wrong-interface resources are rejected by libwayland.
+- `meta_wayland_xdg_popup_set_parent_surface()` (called through `meta_wayland_plugin_popup_set_parent_surface()`) rejects a popup that already has a parent or was already committed (layer surface gets `invalid_surface_state`); wrong-interface resources are rejected by libwayland.
 - Mutter accepts xdg popups with an initially NULL parent so layer-shell can adopt them; layer-parented popups are treated as external-parent popups (skip xdg-toplevel parent-overlap validation, null-parent paths guarded). Non-grab popups get `window->input = external_parent`.
 - External-shell roles emit the surface `unmapped` signal when their buffer is removed (the window stays alive). A popup with an external parent is dismissed with `popup_done` rather than the client getting `not_the_topmost_popup`; the handler is disconnected after firing (this fixed a teardown crash).
 - Placement relative to the layer window geometry is covered by `popup-valid`.
 
 ### Ping/pong
-Layer surfaces must answer Mutter's is-alive ping or pointer focus is withdrawn (see Agent notes). `role_ping` pings through the client's bound `xdg_wm_base` (`meta_wayland_xdg_shell_ping_client()`; the existing `xdg_wm_base.pong` handler completes it) and falls back to an immediate `meta_wayland_external_shell_role_pong()` if the client never bound it. Roles without a `ping` vtable entry now pong immediately.
+Layer surfaces must answer Mutter's is-alive ping or pointer focus is withdrawn (see Agent notes). `role_ping` pings through the client's bound `xdg_wm_base` (`meta_wayland_plugin_ping_client()`; the existing `xdg_wm_base.pong` handler completes it) and falls back to an immediate `meta_wayland_external_shell_role_pong()` if the client never bound it. Roles without a `ping` vtable entry now pong immediately.
 
-### Other core changes made for this
-- External role `apply_state` calls `meta_window_wayland_finish_move_resize()` for commits carrying an ack, like xdg-shell (without it windows stayed 0x0).
+### Related behaviour
+- External role `apply_state` calls `meta_wayland_plugin_surface_finish_configure()` for commits carrying an ack, like xdg-shell (without it windows stayed 0x0).
 - `meta_wayland_external_shell_role_ack_configure()` records the client's ack in pending state.
 - `meta_window_calculate_bounds()` ignores a main logical monitor no longer in the layout (crashed when a monitor holding a resized layer window was removed).
 
@@ -123,7 +128,6 @@ Tests `hardening/surface-destroyed-first`, `hardening/abrupt-exit` (client vanis
 
 ## Known gaps
 
-- `meson test -C build wayland-layer-shell` fails at setup: `MUTTER_TEST_PLUGIN_PATH` points at `libdefault.so`, but `meta_layer_shell_new` is in `libmutterland.so`. The suite passes when run with that variable set to `build/src/compositor/mutterland/libmutterland.so`.
 - Fullscreen stacking is not tested with several monitors.
 - `get_popup` on an inert layer surface creates no `xdg_popup` resource.
 - No automated pointer test of explicit popup grabs, outside-click dismissal or nested popups.
@@ -136,7 +140,7 @@ Tests `hardening/surface-destroyed-first`, `hardening/abrupt-exit` (client vanis
 ## Agent notes
 
 - **Upstream position (why this is a fork).** Mutter will not ship `zwlr_layer_shell_v1`. Upstream request [mutter#973](https://gitlab.gnome.org/GNOME/mutter/-/work_items/973) was closed by maintainer Jonas Ådahl on 2019-12-14: "For mutter, we don't want to support arbitrary third party panels etc, as that is not how GNOME is designed to work, so it's not the right place for this either." He added that libmutter users can implement their own Wayland protocols so a compositor can let users plug in whatever panel or notification provider they want. That is the route taken here: the protocol lives in the plugin, and the generic hooks in core are carried as fork patches (so this is not a drop-in plugin for stock Mutter). Do not propose these hooks upstream as "layer-shell support"; if upstreaming is ever tried, frame them as generic external-shell hooks.
-- **Design rationale.** Protocol logic stays in the plugin; core gets only generic hooks (external shell role, struts, stack-layer override, focus policy, output lookup) so they are useful beyond layer-shell. An earlier in-core implementation (commit `95c0f8f677`, on `gnome-50`) was deliberately not followed.
+- **Design rationale.** Protocol logic stays in the plugin; the external shell role is in the plugin too, and core gets only generic hooks (the plugin shell wrappers, struts, stack-layer override, focus policy, output lookup) so they are useful beyond layer-shell. An earlier in-core implementation (commit `95c0f8f677`, on `gnome-50`) was deliberately not followed.
 - **Pointer/focus wedge (root cause).** Symptom: clicks work for a few seconds, then stop; an open popup can never be dismissed. Cause: layer surfaces never answered the ping. `MetaWaylandExternalShellRole` forwarded pings to a missing `vtable->ping`, so they were dropped; after `check-alive-timeout` (5000 ms) `meta_display_ping_timeout()` marked the window dead and `meta_wayland_pointer_focus_surface()` refused it focus (`wl_pointer.leave`, never another `enter`). Fix as in Reference (ping via `xdg_wm_base`, as wlroots compositors do).
 - **Discarded workarounds** (all reverted once the cause was found): marking layer windows dock-like for pointer behavior (broke keyboard/Tab focus, since Mutter does not click-focus dock windows; DOCK typing is now used for other reasons and paired with `meta_window_set_shell_focus_policy()`), skip-taskbar/no-move-resize tweaks, speculative window-property changes in `layer-shell.c`. An early report that the wedge also happened without the plugin was a misattribution: the real-session trace showed the client was `gtk4-layer-demo` (layer surface `W0`/`W4` plus dropdown popups `W1`..`W9`).
 - **How it was diagnosed (2026-11-18).** Real-session trace: damage regions showed the dropdown opening/closing until popup `W9` was never dismissed; the `display` debug topic then showed `Ping ... on window W0 timed out` exactly 5000 ms after the first ping, followed by `wl_pointer.leave` without `enter`. The devkit viewer was ruled out (it forwarded all 327 motions and 62 button events and Mutter's EIS server dispatched exactly the same counts; automated A/B across host type, Xwayland, viewer resize and fractional scale passed). Headless repro (untracked `build/input-repro/driver-layer.py`, drives `gtk4-layer-demo` via `org.gnome.Mutter.RemoteDesktop`) wedged deterministically at click 9 before the fix; after: 0 ping timeouts, pings answered in ~1 ms, 30/30 clicks with 15 popups opened and dismissed; the immediate-pong fallback verified over 20 clicks. Regression app `driver-popup.py` (plain xdg-toplevel GTK4 dropdown): 10/10 clicks after outside-click, Escape, keyboard and pointer dismissal.

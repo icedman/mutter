@@ -4,7 +4,7 @@ Inventory of what the `mutterland` branch changes **outside** `src/compositor/mu
 
 - **Baseline:** tag `50.7` (the last upstream merge, `85828beb2b`). Compare with `git diff 50.7 -- . ':!src/compositor/mutterland' ':!agents' ':!PR.md'`.
 - **Size:** 41 files, +2539/-52. About 830 added lines are C code and headers (26 files), 1359 are protocol XML, 332 are fork packaging and 18 are build files. About 1900 lines are in new files (the plugin shell facade, five protocol XML files and fork packaging).
-- **State:** this describes the tree with the layer-shell move applied, which is staged but not committed. Layer-shell itself (role, protocol XML, tests) is now in the plugin.
+- **Layer-shell:** the role, protocol XML and tests are in the plugin, not core (commit `820643d8f1`).
 - **Caveat:** nothing here has been rebased onto upstream `main`. The base is GNOME 50.7 and upstream expects patches against `main`, so each patch needs a port. Upstream rejects "exports for an out-of-tree plugin" without an in-tree user. The patches below are ordered so that each one is useful alone, or ships with the in-tree consumer that justifies it.
 
 ## Summary
