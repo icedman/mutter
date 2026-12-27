@@ -9,10 +9,10 @@
 
 #include "config.h"
 
+#include <math.h>
+
 #include "compositor/mutterland/gestures.h"
 #include "compositor/mutterland/session-lock.h"
-
-#include <math.h>
 
 #include "clutter/clutter.h"
 #include "compositor/mutterland/commands.h"
@@ -34,6 +34,8 @@ typedef struct
 } SwipeBinding;
 
 #define VEL_SAMPLES 6
+/* Travel before a swipe that could be a drag or a command is told apart. */
+#define SHARED_DECIDE_DISTANCE 16.0
 
 typedef struct
 {
@@ -65,6 +67,7 @@ struct _MetaGestures
   guint32 samples_t[VEL_SAMPLES];
   guint n_samples;
   double bx, by;   /* total motion of a command swipe */
+  gboolean crosswise; /* drag fingers, but moving across the workspaces: a command */
 };
 
 static void
@@ -252,6 +255,7 @@ swipe_begin (MetaGestures *self,
   self->ax = self->ay = 0;
   self->bx = self->by = 0;
   self->fx = 0;
+  self->crosswise = FALSE;
   self->n_samples = 0;
 }
 
@@ -307,6 +311,7 @@ swipe_update (MetaGestures *self,
               guint32       time)
 {
   double along, across;
+  gboolean shared;
 
   if (self->grabbing)
     {
@@ -318,12 +323,10 @@ swipe_update (MetaGestures *self,
       return TRUE;
     }
 
-  if (self->fingers != self->config.fingers)
-    {
-      self->bx += dx;
-      self->by += dy;
-      return FALSE;
-    }
+  self->bx += dx;
+  self->by += dy;
+  if (self->fingers != self->config.fingers || self->crosswise)
+    return FALSE;
 
   self->ax += dx;
   self->ay += dy;
@@ -331,6 +334,20 @@ swipe_update (MetaGestures *self,
   self->vertical = meta_default_plugin_grab_is_vertical (self->plugin);
   along = self->vertical ? self->ay : self->ax;
   across = self->vertical ? self->ax : self->ay;
+
+  /* With swipe commands on the same fingers, the first real motion settles
+   * which one this is: the drag owns the workspace axis, the commands the
+   * other. */
+  shared = has_swipe_for (&self->config, self->fingers);
+  if (shared &&
+      hypot (along, across) < MAX (self->config.begin_distance,
+                                   SHARED_DECIDE_DISTANCE))
+    return FALSE;
+  if (shared && fabs (across) >= fabs (along))
+    {
+      self->crosswise = TRUE;
+      return FALSE;
+    }
 
   if (fabs (along) >= self->config.begin_distance &&
       fabs (along) > fabs (across) &&
@@ -357,7 +374,8 @@ swipe_end (MetaGestures *self,
 
   if (!self->grabbing)
     {
-      if (!cancelled && self->fingers != self->config.fingers &&
+      if (!cancelled &&
+          (self->fingers != self->config.fingers || self->crosswise) &&
           has_swipe_for (&self->config, self->fingers))
         {
           double ax = fabs (self->bx), ay = fabs (self->by);
@@ -365,6 +383,11 @@ swipe_end (MetaGestures *self,
           guint i;
 
           meta_display_get_size (meta_plugin_get_display (self->plugin), &width, &height);
+          /* A command swipe on the drag fingers must end up crosswise too,
+           * not turn onto the workspace axis. */
+          if (self->crosswise && (self->vertical ? ay >= ax : ax >= ay))
+            return FALSE;
+
           if (MAX (ax, ay) >= MAX (self->config.threshold,
                                    width * self->config.threshold_percent / 100.0))
             {

@@ -137,6 +137,8 @@ Touchpad swipes. Enabled by default; the object may be omitted entirely.
 
 `swipes[]` entries: `fingers` (3–5), `direction` (`"left"`, `"right"`, `"up"`, `"down"` — direction the fingers move), `command` (any known [command](#commands)). Entries with a bad direction or unknown command are dropped.
 
+Swipes may use the same finger count as the drag (`fingers`). The drag then keeps the workspace direction (up/down on a monitor with a scrolling workspace, left/right otherwise) and the swipes run for the other two; a swipe bound along the workspace direction is ignored there. The first 16 px of motion decide which it is.
+
 ## animations
 
 | Key | Type | Default | Range |

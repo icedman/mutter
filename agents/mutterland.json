@@ -30,7 +30,7 @@
 
   "layout": {
     "enabled": true,
-    "default": "tiling",
+    "default": "scrolling",
     "workspaces": 4,
     "wrap_workspaces": false,
     "workspace_axis": "horizontal",
@@ -71,7 +71,7 @@
 
   "gestures": {
     "enabled": true,
-    "fingers": 4,
+    "fingers": 3,
     "natural_scroll": true,
     "begin_distance": 8,
     "threshold": 100,
