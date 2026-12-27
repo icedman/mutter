@@ -438,6 +438,59 @@ test_surface_reuse_mapped (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+typedef struct
+{
+  uint32_t gamma_name;
+  int n_outputs;
+} GlobalOrder;
+
+static void
+global_order_global (void               *data,
+                     struct wl_registry *registry,
+                     uint32_t            name,
+                     const char         *interface,
+                     uint32_t            version)
+{
+  GlobalOrder *order = data;
+
+  if (g_str_equal (interface, "zwlr_gamma_control_manager_v1"))
+    order->gamma_name = name;
+
+  if (g_str_equal (interface, "wl_output"))
+    {
+      g_assert_cmpuint (order->gamma_name, !=, 0);
+      order->n_outputs++;
+    }
+}
+
+static void
+global_order_global_remove (void               *data,
+                            struct wl_registry *registry,
+                            uint32_t            name)
+{
+}
+
+static const struct wl_registry_listener global_order_listener = {
+  global_order_global,
+  global_order_global_remove,
+};
+
+/* The gamma manager is announced before the outputs, each listed once. */
+static int
+test_gamma_before_outputs (WaylandDisplay *display)
+{
+  struct wl_registry *registry;
+  GlobalOrder order = { 0 };
+
+  registry = wl_display_get_registry (display->display);
+  wl_registry_add_listener (registry, &global_order_listener, &order);
+  g_assert_cmpint (wl_display_roundtrip (display->display), !=, -1);
+  g_assert_cmpint (order.n_outputs, ==, 1);
+  wl_registry_destroy (registry);
+
+  return EXIT_SUCCESS;
+}
+
 static int
 test_invalid_layer (WaylandDisplay *display)
 {
@@ -1678,6 +1731,7 @@ static const struct
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
   { "surface-reuse", test_surface_reuse },
+  { "gamma-before-outputs", test_gamma_before_outputs },
   { "surface-reuse-mapped", test_surface_reuse_mapped },
   { "invalid-layer", test_invalid_layer },
   { "geometry-anchors", test_geometry_anchors },

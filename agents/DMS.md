@@ -2,7 +2,7 @@
 
 What DMS needs from the compositor, how to run it here, and known issues. DMS (`dms`, UI run by `qs`/quickshell) provides the bar, dock, launcher, lock screen and notifications.
 
-**Status:** `dms run` starts against this compositor and the Go backend and quickshell UI ran for 40 s headless without a crash (2026-12-16, `dms` v2.1.2). The bar has since been visually verified by the maintainer in a real session (2026-12-17, reported by the user; not an automated check). Protocols added after that test (screencopy, gamma, introspect) are not run-tested with DMS itself.
+**Status:** `dms` v2.2.1 runs on this compositor. Two problems were fixed on 2026-12-27 and verified headless only: reopening a popup killed the DMS UI, and night mode (gamma) failed to start. The bar was visually verified by the maintainer with v2.1.2 (2026-12-17, reported by the user).
 
 ## Running DMS
 
@@ -29,7 +29,7 @@ Sample keybindings for DMS: `exec dms screenshot`, `exec dms ipc call spotlight 
 | Workspaces (generic) | `ext_workspace_v1` | Supported, needs `ipc.wayland`; DMS itself does not use it | `ipc-wayland-workspace.c` |
 | Lock screen | `ext_session_lock_v1` | Supported | `session-lock.c` |
 | Idle and lock timeouts | `ext_idle_notifier_v1` (v2) | Supported (global on by default, `MUTTER_IDLE_NOTIFY=off` removes it) | `idle-notify.c` |
-| Night mode | `zwlr_gamma_control_manager_v1` | Supported (`protocols.gamma`, default on); hardware path untested | `gamma-control.c` |
+| Night mode | `zwlr_gamma_control_manager_v1` | Supported (`protocols.gamma`, default on). Enable, disable and killing DMS verified headless with a temporary fake gamma table; the colour change on real hardware is unverified | `gamma-control.c` |
 | Clipboard history | `ext_data_control_manager_v1` | Supported (`protocols.data_control`, default off). The older `zwlr_data_control` variant is not implemented | `data-control.c` |
 | Display settings, scale | `zwlr_output_manager_v1` | Supported (`protocols.output_management`, default on) | `output-management.c` |
 | Blur behind surfaces | `ext_background_effect_manager_v1` | Supported (`protocols.background_effect`, default on) | `background-effect.c`, `blur-effect.c` |
@@ -41,13 +41,13 @@ Sample keybindings for DMS: `exec dms screenshot`, `exec dms ipc call spotlight 
 
 ## Known issues
 
-- **DMS treats Mutterland as an unknown compositor.** It identifies the compositor through the `/proc/<pid>/comm` of the `$WAYLAND_DISPLAY` socket owner (whitelist: niri, hyprland, sway, scroll, mango, miracle-wm, labwc, umbriel, kwin_wayland), then env vars (`NIRI_SOCKET`, `SWAYSOCK`, ...). Ours is `mutter`, so by the code DMS falls back to `"unknown"`/generic mode. It does not refuse to start.
+- **DMS treats Mutterland as an unknown compositor.** It identifies the compositor through the `/proc/<pid>/comm` of the `$WAYLAND_DISPLAY` socket owner, then env vars (`NIRI_SOCKET`, `SWAYSOCK`, ...). Ours is `mutter`; v2.2.1 logs `Unrecognized Wayland socket owner: mutter` then `No compositor detected` (observed 2026-12-27). It does not refuse to start.
 - **Consequences of generic mode** (read from `CompositorService.qml`, not observed):
   - no workspace widget data in the bar (`hasWorkspaceIpc` false), no overview, window-rule, layout, input or display config pages, no smart dock;
   - minimize buttons are shown because DMS does not see a tiling compositor, but Mutterland hides windows of other workspaces by minimizing them. Treat that as a conflict;
   - the generic power backend calls `dms dpms list/on/off`, which uses `wlr-output-power-management` (now provided, see table).
 - **Workarounds and options:** for a workspace widget use a DMS plugin (`~/.config/DankMaterialShell/plugins`) against `org.mutterland.Compositor` ([IPC.md](IPC.md)). `XDG_CURRENT_DESKTOP` values such as `dwl` or `river` make `Compositor.qml` treat the session as tiling and hide minimize buttons, but that does not change `CompositorService`. The real fix is an upstream DMS entry for this compositor.
-- If the bar does not appear: another `dms` instance running (`pgrep -a dms`, `dms kill`), a `dms.service` unit racing with autostart, or `WAYLAND_DISPLAY` unset (autostart sets it).
+- If the bar does not appear: another `dms` instance running (`pgrep -a dms`, `dms kill`), a `dms.service` unit racing with autostart, or `WAYLAND_DISPLAY` unset (autostart sets it). Use either `dms.service` or the `autostart` entry, not both: with both, the autostarted copy was terminated.
 - The sample rule `{"app_id":"org.quickshell","floating":true}` only affects normal windows, not layer surfaces.
 
 ## Known gaps
@@ -72,7 +72,12 @@ Use `["dms","run","--log-level","debug"]` for backend and QML logs. A screenshot
 ## Agent notes
 
 - **Why `dms run` did not start at login (2026-12-16).** The autostart entry was `{ "command": ["dms run"] }`, so the compositor looked for a program literally named `dms run`: `autostart[0]: failed to run 'dms run': Failed to execute child process "dms run" (No such file or directory)`. It was not a compositor check. Fixed in `mutterland.json`.
-- **Test method.** `dms` v2.1.2 (`/usr/bin/dms`, UI in `/usr/share/quickshell/dms`) against the uninstalled build, headless, 40 s, using the recipe above. Only the sample config was used. The CompositorService detection log line never printed, so the "unknown compositor" behavior comes from reading the QML, not observation.
+- **Test method (2026-12-16).** `dms` v2.1.2 (`/usr/bin/dms`, UI in `/usr/share/quickshell/dms`) against the uninstalled build, headless, 40 s, using the recipe above. Only the sample config was used.
+- **Popup crash (fixed 2026-12-27).** DMS closes a popup by destroying the layer surface and committing a nil buffer, then reopens it with `get_layer_surface` on the same `wl_surface`. We answered `wl_surface@N already has a role assigned`. wlroots compositors allow the reuse; layer shell now does too (`meta_wayland_external_shell_role_release`). Session lock does not release its role.
+- **Night mode `no outputs` (fixed 2026-12-27).** DMS (v2.2.1 and upstream `main` on that date, `core/internal/server/wayland/manager.go`) only records a `wl_output` if the gamma manager global was announced before it. Plugin globals come after the core outputs, so the gamma control calls `meta_wayland_outputs_readvertise()`. Headless virtual outputs have no gamma LUT and still answer `failed`. To exercise the ramps headless, temporarily make `meta_crtc_virtual_get_gamma_lut_size()` return 256 and log in `meta_crtc_virtual_set_gamma_lut()`.
+- **Neutral table on release.** Mutter only rewrites the table after calibration if the color device has an assigned profile, so `gamma-control.c` loads a neutral one first.
+- **Quickshell segfault in headless tests.** Two startup segfaults, one traced to `libnvidia-eglcore`; pinning `__EGL_VENDOR_LIBRARY_FILENAMES` to Mesa's `50_mesa.json` was followed by clean runs.
+- **Debugging DMS disconnects.** Quickshell only logs `Protocol error`. Run the compositor with `WAYLAND_DEBUG=server` and search for `wl_display#1.error`. Give a test instance its own `HOME`, `XDG_RUNTIME_DIR` and PID namespace (`bwrap --unshare-pid`) so it cannot touch a running DMS, and drive popups with `dms ipc call spotlight toggle` from an autostart entry inside it.
 - **Evidence for the earlier gaps.** Before the implementations landed, DMS logged `compositor does not support gamma control`, `compositor does not support ext_data_control_manager_v1` and `outputs: []`. Since then: data control verified with `wl-copy`/`wl-paste --watch`; output management test/apply/disable/scale verified headless; blur verified by screenshot headless; gamma answers `failed` on headless virtual CRTCs (no LUT).
 - **Unverified claims.** The `wp_color_manager_v1` and idle rows came from `strings /usr/bin/dms` and source reading, not runtime tests. Commit 0b3ee8527c added screencopy and Introspect after the DMS test run, so the 2026-12-16 results predate them.
 - **Config location.** `~/.config/mutterland/config.json` is what is read. `agents/mutterland.json` is only a template.

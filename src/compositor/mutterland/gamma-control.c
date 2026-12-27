@@ -4,8 +4,8 @@
  * This is a thin bridge onto the color manager's existing "calibration"
  * mode: while a control is active the color device stops applying its
  * own LUT (profile and night light) and the client's ramps are loaded
- * instead. When the control goes away the color device regenerates its
- * LUT, so the previous state is restored without us saving anything.
+ * instead. When the control goes away a neutral LUT is loaded, then the color
+ * device regenerates its own if it has a profile.
  *
  *  - One control per monitor. A second request gets "failed".
  *  - Outputs with no gamma LUT (e.g. virtual monitors) get "failed".
@@ -55,11 +55,35 @@ typedef struct
   MetaGammaLut *last_lut;
 } Control;
 
+/* The color device only rewrites the LUT on stop if it has a profile, so drop
+ * the client's ramps first or they would stay on screen. */
+static void
+control_reset_lut (Control *control)
+{
+  g_autofree uint16_t *ramp = NULL;
+  g_autoptr (MetaGammaLut) lut = NULL;
+  size_t i;
+
+  if (!control->monitor || !meta_monitor_is_active (control->monitor) ||
+      control->size < 2)
+    return;
+
+  ramp = g_new (uint16_t, control->size);
+  for (i = 0; i < control->size; i++)
+    ramp[i] = i * UINT16_MAX / (control->size - 1);
+
+  lut = meta_gamma_lut_new (control->size, ramp, ramp, ramp);
+  meta_color_device_set_calibration_lut (control->device, lut);
+}
+
 static void
 control_stop (Control *control)
 {
   if (control->calibrating && control->device)
-    meta_color_device_stop_calibration (control->device);
+    {
+      control_reset_lut (control);
+      meta_color_device_stop_calibration (control->device);
+    }
   control->calibrating = FALSE;
 }
 
@@ -387,6 +411,9 @@ meta_gamma_control_new (MetaPlugin *plugin)
       g_free (self);
       return NULL;
     }
+
+  /* DMS only picks up outputs announced after the gamma manager. */
+  meta_wayland_outputs_readvertise (compositor);
 
   monitor_manager = meta_backend_get_monitor_manager (backend);
   self->monitors_changed_id =

@@ -39,6 +39,12 @@ typedef struct _MetaLayerShell MetaLayerShell;
 typedef MetaLayerShell * (* LayerShellNewFunc) (MetaPlugin *plugin);
 typedef void (* LayerShellFreeFunc) (MetaLayerShell *shell);
 
+typedef struct _MetaGammaControl MetaGammaControl;
+typedef MetaGammaControl * (* GammaControlNewFunc) (MetaPlugin *plugin);
+typedef void (* GammaControlFreeFunc) (MetaGammaControl *gamma_control);
+
+static MetaGammaControl *gamma_control;
+static GammaControlFreeFunc gamma_control_free;
 static MetaLayerShell *layer_shell;
 static LayerShellFreeFunc layer_shell_free;
 static LayerShellNewFunc layer_shell_new_func;
@@ -53,6 +59,7 @@ on_before_tests (MetaContext *context)
   const char *plugin_path = g_getenv ("MUTTER_TEST_PLUGIN_PATH");
   GModule *module;
   LayerShellNewFunc layer_shell_new;
+  GammaControlNewFunc gamma_control_new;
 
   g_assert_nonnull (plugin_path);
   module = g_module_open (plugin_path, G_MODULE_BIND_LAZY);
@@ -63,6 +70,14 @@ on_before_tests (MetaContext *context)
                                   (gpointer *) &layer_shell_new));
   g_assert_true (g_module_symbol (module, "meta_layer_shell_free",
                                   (gpointer *) &layer_shell_free));
+
+  g_assert_true (g_module_symbol (module, "meta_gamma_control_new",
+                                  (gpointer *) &gamma_control_new));
+  g_assert_true (g_module_symbol (module, "meta_gamma_control_free",
+                                  (gpointer *) &gamma_control_free));
+  gamma_control =
+    gamma_control_new (meta_plugin_manager_get_plugin (plugin_manager));
+  g_assert_nonnull (gamma_control);
 
   layer_shell_new_func = layer_shell_new;
   layer_shell =
@@ -76,6 +91,7 @@ on_after_tests (MetaContext *context)
   if (layer_shell)
     layer_shell_free (layer_shell);
   layer_shell = NULL;
+  g_clear_pointer (&gamma_control, gamma_control_free);
 }
 
 static void
@@ -187,6 +203,12 @@ static void
 layer_shell_surface_reuse_mapped (void)
 {
   run_client_protocol_error ("surface-reuse-mapped");
+}
+
+static void
+layer_shell_gamma_before_outputs (void)
+{
+  run_client_ok ("gamma-before-outputs");
 }
 
 static void
@@ -1017,6 +1039,8 @@ init_tests (void)
                    layer_shell_role_conflict);
   g_test_add_func ("/wayland/layer-shell/surface-reuse",
                    layer_shell_surface_reuse);
+  g_test_add_func ("/wayland/layer-shell/gamma-before-outputs",
+                   layer_shell_gamma_before_outputs);
   g_test_add_func ("/wayland/layer-shell/surface-reuse-mapped",
                    layer_shell_surface_reuse_mapped);
   g_test_add_func ("/wayland/layer-shell/invalid-layer",

@@ -43,3 +43,6 @@ MetaMonitorMode * meta_wayland_output_get_monitor_mode (MetaWaylandOutput *wayla
 void meta_wayland_outputs_finalize (MetaWaylandCompositor *compositor);
 
 void meta_wayland_outputs_init (MetaWaylandCompositor *compositor);
+
+META_EXPORT
+void meta_wayland_outputs_readvertise (MetaWaylandCompositor *compositor);

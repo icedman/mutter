@@ -2,7 +2,7 @@
 
 Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers and OSDs (DMS, waybar, gtk4-layer-shell clients) work. The protocol lives in the in-tree plugin; Mutter core only gained small generic hooks.
 
-**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 66 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
+**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 67 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
 
 ## Features
 

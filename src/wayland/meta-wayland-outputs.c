@@ -856,6 +856,38 @@ meta_wayland_outputs_finalize (MetaWaylandCompositor *compositor)
   g_hash_table_destroy (compositor->outputs);
 }
 
+/**
+ * meta_wayland_outputs_readvertise:
+ * @compositor: the Wayland compositor
+ *
+ * Moves the wl_output globals to the end of the registry, behind globals that
+ * were added after them. Some clients ignore outputs that are announced before
+ * the protocol they want to use with them.
+ */
+void
+meta_wayland_outputs_readvertise (MetaWaylandCompositor *compositor)
+{
+  GHashTableIter iter;
+  MetaWaylandOutput *wayland_output;
+
+  g_hash_table_iter_init (&iter, compositor->outputs);
+  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &wayland_output))
+    {
+      struct wl_global *old_global = wayland_output->global;
+
+      wayland_output->global =
+        wl_global_create (compositor->wayland_display,
+                          &wl_output_interface,
+                          META_WL_OUTPUT_VERSION,
+                          wayland_output, bind_output);
+
+      /* A client may still be about to bind the old one. */
+      wl_global_remove (old_global);
+      g_timeout_add_seconds_once (10, (GSourceOnceFunc) wl_global_destroy,
+                                  old_global);
+    }
+}
+
 void
 meta_wayland_outputs_init (MetaWaylandCompositor *compositor)
 {
