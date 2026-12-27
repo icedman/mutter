@@ -1574,6 +1574,7 @@ load_ignore_idle_inhibit (void)
 {
   g_autoptr (JsonParser) parser = meta_plugin_config_load ();
   JsonObject *root, *section;
+  JsonNode *node;
 
   if (!parser)
     return TRUE;
@@ -1585,9 +1586,19 @@ load_ignore_idle_inhibit (void)
     return TRUE;
 
   section = json_object_get_object_member (root, "idle_inhibit");
-  return json_object_get_boolean_member_with_default (section,
-                                                      "ignore_layer_shell",
-                                                      TRUE);
+  node = json_object_get_member (section, "ignore_layer_shell");
+  if (!node)
+    return TRUE;
+
+  /* json-glib reads a string such as "true" as FALSE, so check the type. */
+  if (!JSON_NODE_HOLDS_VALUE (node) ||
+      json_node_get_value_type (node) != G_TYPE_BOOLEAN)
+    {
+      g_warning ("idle_inhibit.ignore_layer_shell must be a boolean");
+      return TRUE;
+    }
+
+  return json_node_get_boolean (node);
 }
 
 static const char *

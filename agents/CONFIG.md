@@ -24,11 +24,11 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 | `background` | Re-read, and also hot-reloaded when the file changes |
 | `ipc.allow_exec` | Re-read |
 
-Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `window_behavior`, `protocols`, `autostart`, `session_lock`, and the other `ipc` keys.
+Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `window_behavior`, `protocols`, `autostart`, `session_lock`, `idle_inhibit`, and the other `ipc` keys.
 
 **All or nothing.** The file is checked before anything changes. If it is missing, is not valid JSON, has `layout` not an object, `rules` not an array, or any binding malformed or naming an unknown command, the reload is rejected, a message is logged and the current settings stay. An individual bad rule is skipped with a warning (as at startup). A key that cannot be grabbed (invalid or already taken) is skipped with a warning. Test: `agents/test-config-reload.sh`.
 
-Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
+Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [idle_inhibit](#idle_inhibit) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
 
 ---
 
@@ -205,6 +205,14 @@ Optional Wayland globals, each a boolean under `protocols`:
 ## session_lock
 
 `session_lock.command` (string, shell-style words) is the locker started when logind asks the session to lock (`loginctl lock-session`) or before sleep, e.g. `{ "session_lock": { "command": "swaylock -f" } }`. `MUTTER_SESSION_LOCK_COMMAND` overrides it. Without either, logind lock requests only set the locked hint. The compositor side of locking (`ext_session_lock_v1`) is always available; see [SESSION-LOCK.md](SESSION-LOCK.md).
+
+## idle_inhibit
+
+| key | type | default | notes |
+|---|---|---|---|
+| `ignore_layer_shell` | bool | `true` | ignore idle inhibitors (`zwp_idle_inhibit_manager_v1`) set on layer-shell surfaces |
+
+Layer surfaces, such as a shell's bar, usually inhibit only to mirror state that is tracked elsewhere, and can keep the session from ever idling. Each ignored inhibitor is logged once, with the surface's namespace (`Ignoring idle inhibitor from ...`). Inhibitors on normal windows are not affected. To honour layer surfaces too: `{ "idle_inhibit": { "ignore_layer_shell": false } }`. A value that is not a JSON boolean (such as `"false"` in quotes) is warned about and ignored.
 
 ## ipc
 Control/query interface for shells, bars and scripts; see [IPC.md](IPC.md). `dbus`, `socket`, `i3` and `wayland` are read at startup (restart to change); `allow_exec` is also re-read by the `ReloadConfig` IPC method.
