@@ -1393,6 +1393,45 @@ test_popup_already_parented (WaylandDisplay *display)
   return EXIT_SUCCESS;
 }
 
+/*
+ * Quickshell grabs right after creating the popup, before handing it to the
+ * layer surface. There's no real input serial here, so the grab itself may be
+ * refused with popup_done, but it must not be a protocol error.
+ */
+static int
+test_popup_grab_before_parent (WaylandDisplay *display)
+{
+  const SurfaceSpec spec = { TOP_LAYER, T | L, 100, 100, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+  PopupClient *popup = popup_client_new (display);
+
+  xdg_popup_grab (popup->xdg_popup, display->wl_seat, 0);
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  popup_client_map (display, popup);
+  assert_no_error (client);
+
+  return EXIT_SUCCESS;
+}
+
+/* Grabbing a mapped popup is still an error. */
+static int
+test_popup_grab_mapped (WaylandDisplay *display)
+{
+  const SurfaceSpec spec = { TOP_LAYER, T | L, 100, 100, 0, { 0, 0, 0, 0 } };
+  LayerClient *client = map_surface (display, &spec);
+  PopupClient *popup = popup_client_new (display);
+
+  zwlr_layer_surface_v1_get_popup (client->layer_surface, popup->xdg_popup);
+  popup_client_map (display, popup);
+  assert_no_error (client);
+
+  xdg_popup_grab (popup->xdg_popup, display->wl_seat, 0);
+  assert_protocol_error (client, &xdg_popup_interface,
+                         XDG_POPUP_ERROR_INVALID_GRAB);
+
+  return EXIT_SUCCESS;
+}
+
 /* The global isn't advertised to this client (policy off or restricted). */
 static int
 test_global_hidden (WaylandDisplay *display)
@@ -1741,6 +1780,8 @@ static const struct
   { "popup-valid", test_popup_valid },
   { "popup-parent-unmapped", test_popup_parent_unmapped },
   { "popup-already-parented", test_popup_already_parented },
+  { "popup-grab-before-parent", test_popup_grab_before_parent },
+  { "popup-grab-mapped", test_popup_grab_mapped },
   { "focus-none", test_focus_none },
   { "focus-on-demand", test_focus_on_demand },
   { "focus-exclusive", test_focus_exclusive },

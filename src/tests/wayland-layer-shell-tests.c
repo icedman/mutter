@@ -898,6 +898,18 @@ layer_shell_popup_already_parented (void)
   run_client_protocol_error ("popup-already-parented");
 }
 
+static void
+layer_shell_popup_grab_before_parent (void)
+{
+  run_client_ok ("popup-grab-before-parent");
+}
+
+static void
+layer_shell_popup_grab_mapped (void)
+{
+  run_client_protocol_error ("popup-grab-mapped");
+}
+
 /* Recreates the shell under the given MUTTER_LAYER_SHELL policy and checks
  * a client doesn't see the global. Passing NULL restores the default. */
 static void
@@ -1131,6 +1143,10 @@ init_tests (void)
                    layer_shell_popup_parent_unmapped);
   g_test_add_func ("/wayland/layer-shell/popup-already-parented",
                    layer_shell_popup_already_parented);
+  g_test_add_func ("/wayland/layer-shell/popup-grab-before-parent",
+                   layer_shell_popup_grab_before_parent);
+  g_test_add_func ("/wayland/layer-shell/popup-grab-mapped",
+                   layer_shell_popup_grab_mapped);
   g_test_add_func ("/wayland/layer-shell/hardening/surface-destroyed-first",
                    layer_shell_work_area_surface_destroyed_first);
   g_test_add_func ("/wayland/layer-shell/hardening/abrupt-exit",

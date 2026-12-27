@@ -2,7 +2,7 @@
 
 Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers and OSDs (DMS, waybar, gtk4-layer-shell clients) work. The protocol lives in the in-tree plugin; Mutter core only gained small generic hooks.
 
-**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 67 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
+**Status:** implemented and covered by an automated test suite (`wayland-layer-shell`, 69 cases). `meson test` currently fails at setup, see [Known gaps](#known-gaps). Not run-tested by a human in a real session after the last popup/input changes: the manual `gtk4-layer-demo` retest (repeated clicks, dropdowns, outside-click dismissal) is still pending confirmation. Real pointer/keyboard input on layer surfaces and nested popups have no automated test.
 
 ## Features
 
@@ -14,7 +14,7 @@ Native `wlr-layer-shell-unstable-v1` v5 so bars, docks, wallpapers, launchers an
 - Stacking: background, bottom, top, overlay mapped to Mutter stack layers. A fullscreen window covers the top layer of its monitor; only overlay stays above it.
 - Keyboard interactivity `none` / `on_demand` / `exclusive`.
 - A `wl_surface` can get a new layer surface after the old one is destroyed, once it has no buffer (DMS reopens popups this way).
-- Popups: `get_popup` adopts an xdg popup (created with a NULL parent) onto a layer surface.
+- Popups: `get_popup` adopts an xdg popup (created with a NULL parent) onto a layer surface. A grab sent before `get_popup` is accepted (Quickshell does this).
 - Exposure policy via `MUTTER_LAYER_SHELL`.
 
 ## Config keys

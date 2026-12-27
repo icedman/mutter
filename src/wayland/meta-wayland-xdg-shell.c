@@ -631,10 +631,10 @@ xdg_popup_grab (struct wl_client   *client,
   MetaWaylandXdgPopup *xdg_popup =
     META_WAYLAND_XDG_POPUP (wl_resource_get_user_data (resource));
   MetaWaylandSeat *seat = wl_resource_get_user_data (seat_resource);
-  MetaWaylandSurface *parent_surface;
 
-  parent_surface = xdg_popup->setup.parent_surface;
-  if (!parent_surface)
+  /* A popup created without a parent may grab before another protocol (e.g.
+   * layer-shell) gives it one, so only reject popups that are set up. */
+  if (!xdg_popup->setup.parent_surface && xdg_popup->parent_surface)
     {
       wl_resource_post_error (resource,
                               XDG_POPUP_ERROR_INVALID_GRAB,
