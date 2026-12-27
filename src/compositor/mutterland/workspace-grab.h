@@ -12,13 +12,17 @@
 #include "meta/meta-plugin.h"
 
 /* Interactive workspace switch implemented by the default plugin. The
- * previous, current and next workspaces are laid out side by side and slid
- * by the caller until the gesture ends. */
+ * previous, current and next workspaces are laid out side by side (or stacked,
+ * see grab_is_vertical) and slid by the caller until the gesture ends. */
+
+/* Whether workspaces are currently arranged top to bottom. */
+gboolean meta_default_plugin_grab_is_vertical (MetaPlugin *plugin);
+
 
 /* Returns FALSE if a switch is already in progress. */
 gboolean meta_default_plugin_grab_begin  (MetaPlugin *plugin);
 
-/* Horizontal offset in pixels; positive reveals the previous workspace. */
+/* Offset in pixels along the slide axis; positive reveals the previous workspace. */
 void     meta_default_plugin_grab_update (MetaPlugin *plugin,
                                           float       offset);
 

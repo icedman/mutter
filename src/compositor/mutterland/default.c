@@ -700,6 +700,14 @@ grab_run (MetaPlugin *plugin,
 }
 
 gboolean
+meta_default_plugin_grab_is_vertical (MetaPlugin *plugin)
+{
+  MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;
+
+  return priv->layout && meta_layout_manager_grab_is_vertical (priv->layout);
+}
+
+gboolean
 meta_default_plugin_grab_begin (MetaPlugin *plugin)
 {
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (plugin)->priv;

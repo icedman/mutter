@@ -48,6 +48,13 @@ struct _LayoutTree
   gboolean scrolling;
   double default_frac;
   int scroll_x;       /* strip coordinate shown at the left of the view */
+
+  /* The window the view is tied to (the last one scrolled to). When its column
+   * moves on the strip, because of changes to its left, the view moves along,
+   * so it stays where it is on screen. */
+  gpointer anchor;
+  int anchor_x;          /* its column's strip coordinate at the last arrange */
+  gboolean anchor_bound; /* FALSE: take anchor_x anew, the view stays put */
 };
 
 static Node *
@@ -373,23 +380,27 @@ column_width (LayoutTree *tree,
 int
 layout_scroll_offset (int      col_x,
                       int      col_w,
-                      int      total,
                       int      view_w,
                       int      old_offset,
                       gboolean centre)
 {
-  int off;
+  int right = col_x + col_w;
+
+  /* A column that does not fit shows its left side. */
+  if (col_w >= view_w)
+    return col_x;
 
   if (centre)
-    off = col_x + col_w / 2 - view_w / 2;
-  else if (col_x < old_offset)
-    off = col_x;
-  else if (col_x + col_w > old_offset + view_w)
-    off = col_x + col_w - view_w;
-  else
-    off = old_offset;
+    return col_x - (view_w - col_w) / 2;
 
-  return CLAMP (off, 0, MAX (total - view_w, 0));
+  if (old_offset <= col_x && right <= old_offset + view_w)
+    return old_offset;
+
+  /* Whichever alignment moves the view less. */
+  if (ABS (old_offset - col_x) <= ABS (old_offset + view_w - right))
+    return col_x;
+
+  return right - view_w;
 }
 
 /* x of each column on the strip (without offset) and the strip's length. */
@@ -426,7 +437,23 @@ arrange_scrolling (LayoutTree *tree,
   int total = strip_metrics (tree, r.width, xs, ws);
   LayoutRect strip = r;
 
-  tree->scroll_x = CLAMP (tree->scroll_x, 0, MAX (total - r.width, 0));
+  if (tree->anchor)
+    {
+      Node *leaf = g_hash_table_lookup (tree->leaves, tree->anchor);
+      int idx = leaf ? column_index (tree, column_of (tree, leaf)) : -1;
+
+      if (idx >= 0)
+        {
+          if (tree->anchor_bound)
+            tree->scroll_x += xs[idx] - tree->anchor_x;
+          tree->anchor_x = xs[idx];
+          tree->anchor_bound = TRUE;
+          /* Moves only if the column is no longer fully in view. */
+          tree->scroll_x = layout_scroll_offset (xs[idx], ws[idx], r.width,
+                                                 tree->scroll_x, FALSE);
+        }
+    }
+
   strip.x = r.x - tree->scroll_x;
   strip.width = total;
   tree->root->rect = strip;
@@ -584,9 +611,9 @@ layout_tree_insert (LayoutTree        *tree,
   return TRUE;
 }
 
-gboolean
-layout_tree_remove (LayoutTree *tree,
-                    gpointer    window)
+static gboolean
+remove_window (LayoutTree *tree,
+               gpointer    window)
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
   Node *parent;
@@ -755,8 +782,8 @@ node_replace_window (Node     *n,
     n->window = repl;
 }
 
-gboolean
-layout_tree_swap (LayoutTree *tree,
+static gboolean
+swap_windows (LayoutTree *tree,
                   gpointer    a,
                   gpointer    b)
 {
@@ -789,8 +816,8 @@ layout_tree_swap (LayoutTree *tree,
   return TRUE;
 }
 
-gboolean
-layout_tree_toggle_orientation (LayoutTree *tree,
+static gboolean
+toggle_split (LayoutTree *tree,
                                 gpointer    window)
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
@@ -1042,8 +1069,8 @@ normalize_tree (LayoutTree *tree)
   tree->dirty = TRUE;
 }
 
-gboolean
-layout_tree_rotate (LayoutTree *tree,
+static gboolean
+rotate_split (LayoutTree *tree,
                     gpointer    window,
                     gboolean    reverse)
 {
@@ -1086,8 +1113,8 @@ static void attach_tab (LayoutTree *tree, Node *stack, gpointer window);
 static gboolean move_tab_out (LayoutTree *tree, Node *leaf, gpointer window,
                               LayoutDirection dir, Node *s);
 
-gboolean
-layout_tree_move (LayoutTree      *tree,
+static gboolean
+move_leaf (LayoutTree      *tree,
                   gpointer         window,
                   LayoutDirection  dir)
 {
@@ -1128,7 +1155,7 @@ layout_tree_move (LayoutTree      *tree,
   if (!s->is_split && s->tabs)
     {
       /* Onto a stack: become one of its tabs. s outlives the removal. */
-      layout_tree_remove (tree, window);
+      remove_window (tree, window);
       attach_tab (tree, s, window);
       return TRUE;
     }
@@ -1280,7 +1307,7 @@ tab_to_tile (LayoutTree        *tree,
   if (!has_room (tree, stack, orientation))
     return FALSE;
 
-  layout_tree_remove (tree, window);
+  remove_window (tree, window);
   anchor = stack->window;
   if (!layout_tree_insert (tree, window, anchor, orientation))
     {
@@ -1315,7 +1342,7 @@ move_tab_out (LayoutTree      *tree,
   if (!s->is_split && s->tabs)
     {
       /* Neighbouring stack: change stacks. */
-      layout_tree_remove (tree, window);
+      remove_window (tree, window);
       attach_tab (tree, s, window);
       return TRUE;
     }
@@ -1323,8 +1350,8 @@ move_tab_out (LayoutTree      *tree,
   return tab_to_tile (tree, leaf, window, axis, !dir_is_positive (dir));
 }
 
-gboolean
-layout_tree_stack (LayoutTree *tree,
+static gboolean
+stack_windows (LayoutTree *tree,
                    gpointer    window,
                    gpointer    target)
 {
@@ -1334,7 +1361,7 @@ layout_tree_stack (LayoutTree *tree,
   if (!nw || !nt || nw == nt)
     return FALSE;
 
-  layout_tree_remove (tree, window);
+  remove_window (tree, window);
   attach_tab (tree, nt, window);
   return TRUE;
 }
@@ -1366,8 +1393,8 @@ layout_tree_unstack (LayoutTree        *tree,
   return tab_to_tile (tree, n, window, orientation, FALSE);
 }
 
-gboolean
-layout_tree_toggle_stack (LayoutTree *tree,
+static gboolean
+toggle_tile_stack (LayoutTree *tree,
                           gpointer    window)
 {
   Node *n = g_hash_table_lookup (tree->leaves, window);
@@ -1534,7 +1561,11 @@ layout_tree_set_scrolling (LayoutTree *tree,
   tree->scrolling = scrolling;
   tree->default_frac = default_frac;
   if (!scrolling)
-    tree->scroll_x = 0;
+    {
+      tree->scroll_x = 0;
+      tree->anchor = NULL;
+      tree->anchor_bound = FALSE;
+    }
 }
 
 gboolean
@@ -1544,23 +1575,30 @@ layout_tree_scroll_to (LayoutTree *tree,
 {
   Node *leaf = g_hash_table_lookup (tree->leaves, window);
   guint n;
-  int view_w, total, idx, old = tree->scroll_x;
+  int view_w, idx, old;
   g_autofree int *xs = NULL;
   g_autofree int *ws = NULL;
 
   if (!tree->scrolling || !leaf)
     return FALSE;
 
+  /* Settle pending tree changes first, against the previous anchor. */
+  ensure_arranged (tree);
+  old = tree->scroll_x;
+
   n = n_columns (tree);
   xs = g_new (int, n);
   ws = g_new (int, n);
   view_w = MAX (tree->area.width - 2 * tree->outer_gap, 0);
-  total = strip_metrics (tree, view_w, xs, ws);
+  strip_metrics (tree, view_w, xs, ws);
   idx = column_index (tree, column_of (tree, leaf));
   if (idx < 0)
     return FALSE;
 
-  tree->scroll_x = layout_scroll_offset (xs[idx], ws[idx], total, view_w,
+  tree->anchor = window;
+  tree->anchor_x = xs[idx];
+  tree->anchor_bound = TRUE;
+  tree->scroll_x = layout_scroll_offset (xs[idx], ws[idx], view_w,
                                          tree->scroll_x, centre);
   if (tree->scroll_x != old)
     tree->dirty = TRUE;
@@ -1707,7 +1745,7 @@ layout_tree_consume (LayoutTree *tree,
     window = bottom->window;
   }
 
-  layout_tree_remove (tree, other);
+  remove_window (tree, other);
   if (!layout_tree_insert (tree, other, window, LAYOUT_ORIENT_VERTICAL))
     {
       /* Column too short for another window: put it back as a column. */
@@ -1741,8 +1779,17 @@ layout_tree_expel (LayoutTree *tree,
         other = g_ptr_array_index (other->children, 0);
     }
 
-  layout_tree_remove (tree, window);
-  layout_tree_insert_column (tree, window, other->window);
+  ensure_arranged (tree);
+  {
+    gpointer near = other->window;
+
+    remove_window (tree, window);
+    layout_tree_insert_column (tree, window, near);
+  }
+  /* The old column stays put; the view follows the expelled window only as far
+   * as it has to. */
+  tree->anchor = window;
+  tree->anchor_bound = FALSE;
   return TRUE;
 }
 
@@ -1774,6 +1821,9 @@ layout_tree_move_column (LayoutTree *tree,
   if (idx < 0 || to < 0 || to >= (int) n_columns (tree))
     return FALSE;
 
+  ensure_arranged (tree);
+  tree->anchor_bound = FALSE;
+
   {
     GPtrArray *c = tree->root->children;
     gpointer tmp = g_ptr_array_index (c, idx);
@@ -1783,4 +1833,103 @@ layout_tree_move_column (LayoutTree *tree,
   }
   tree->dirty = TRUE;
   return TRUE;
+}
+
+/* --- changes that have to know about the view --------------------------- */
+
+gboolean
+layout_tree_remove (LayoutTree *tree,
+                    gpointer    window)
+{
+  Node *leaf = g_hash_table_lookup (tree->leaves, window);
+  int idx = -1;
+
+  if (tree->scrolling && leaf && tree->anchor == window)
+    {
+      ensure_arranged (tree);
+      idx = column_index (tree, column_of (tree, leaf));
+    }
+
+  if (!remove_window (tree, window))
+    return FALSE;
+
+  if (tree->anchor == window)
+    tree->anchor = NULL;
+
+  /* niri: the column that takes the removed one's place (the next one, or the
+   * last) is where the view now stays. */
+  if (idx >= 0 && tree->root)
+    {
+      Node *n = column_at (tree, MIN (idx, (int) n_columns (tree) - 1));
+
+      while (n->is_split)
+        n = g_ptr_array_index (n->children, 0);
+      tree->anchor = n->window;
+      tree->anchor_bound = FALSE;
+    }
+
+  return TRUE;
+}
+
+/* The user rearranging windows: the view stays where it is (and then only moves
+ * to keep the anchor visible) rather than following the anchor's column. */
+static gboolean
+keep_view (LayoutTree *tree,
+           gboolean    changed)
+{
+  if (changed)
+    tree->anchor_bound = FALSE;
+  return changed;
+}
+
+gboolean
+layout_tree_swap (LayoutTree *tree,
+                  gpointer    a,
+                  gpointer    b)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, swap_windows (tree, a, b));
+}
+
+gboolean
+layout_tree_toggle_orientation (LayoutTree *tree,
+                                gpointer    window)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, toggle_split (tree, window));
+}
+
+gboolean
+layout_tree_rotate (LayoutTree *tree,
+                    gpointer    window,
+                    gboolean    reverse)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, rotate_split (tree, window, reverse));
+}
+
+gboolean
+layout_tree_move (LayoutTree      *tree,
+                  gpointer         window,
+                  LayoutDirection  dir)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, move_leaf (tree, window, dir));
+}
+
+gboolean
+layout_tree_stack (LayoutTree *tree,
+                   gpointer    window,
+                   gpointer    target)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, stack_windows (tree, window, target));
+}
+
+gboolean
+layout_tree_toggle_stack (LayoutTree *tree,
+                          gpointer    window)
+{
+  ensure_arranged (tree);
+  return keep_view (tree, toggle_tile_stack (tree, window));
 }

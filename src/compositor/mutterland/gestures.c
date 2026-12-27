@@ -59,7 +59,8 @@ struct _MetaGestures
   gboolean swallow; /* whole gesture is ours; clients never see it */
   double ax, ay;   /* motion before the grab begins */
   gboolean grabbing;
-  double fx;       /* motion since the grab began */
+  gboolean vertical; /* the running grab follows y instead of x */
+  double fx;       /* motion since the grab began, along the slide axis */
   double samples_dx[VEL_SAMPLES]; /* recent offset deltas with event times (ms) */
   guint32 samples_t[VEL_SAMPLES];
   guint n_samples;
@@ -305,10 +306,14 @@ swipe_update (MetaGestures *self,
               double        dy,
               guint32       time)
 {
+  double along, across;
+
   if (self->grabbing)
     {
-      self->fx += dx;
-      add_sample (self, dx, time);
+      double d = self->vertical ? dy : dx;
+
+      self->fx += d;
+      add_sample (self, d, time);
       meta_default_plugin_grab_update (self->plugin, (float) offset_for (self));
       return TRUE;
     }
@@ -323,13 +328,17 @@ swipe_update (MetaGestures *self,
   self->ax += dx;
   self->ay += dy;
 
-  if (fabs (self->ax) >= self->config.begin_distance &&
-      fabs (self->ax) > fabs (self->ay) &&
+  self->vertical = meta_default_plugin_grab_is_vertical (self->plugin);
+  along = self->vertical ? self->ay : self->ax;
+  across = self->vertical ? self->ax : self->ay;
+
+  if (fabs (along) >= self->config.begin_distance &&
+      fabs (along) > fabs (across) &&
       meta_default_plugin_grab_begin (self->plugin))
     {
       self->grabbing = TRUE;
-      self->fx = self->ax;
-      add_sample (self, dx, time);
+      self->fx = along;
+      add_sample (self, self->vertical ? dy : dx, time);
       meta_default_plugin_grab_update (self->plugin, (float) offset_for (self));
       return TRUE;
     }
@@ -384,7 +393,8 @@ swipe_end (MetaGestures *self,
   meta_display_get_size (display, &width, &height);
 
   threshold = MAX (self->config.threshold,
-                   width * self->config.threshold_percent / 100.0);
+                   (self->vertical ? height : width) *
+                   self->config.threshold_percent / 100.0);
   off = offset_for (self);
   travel = fabs (off);
   velocity = current_velocity (self);

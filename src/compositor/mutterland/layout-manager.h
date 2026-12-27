@@ -78,6 +78,9 @@ gboolean meta_layout_manager_set_wrap (MetaLayoutManager *manager,
  * the travel; the slide continues from the current offset at that pace. Calling
  * grab_begin while a slide runs continues from where it visually is. */
 gboolean meta_layout_manager_grab_begin  (MetaLayoutManager *manager);
+/* Whether a slide started now runs vertically (scrolling workspaces): the
+ * offsets of grab_update() are then along y. */
+gboolean meta_layout_manager_grab_is_vertical (MetaLayoutManager *manager);
 void     meta_layout_manager_grab_update (MetaLayoutManager *manager,
                                           float              offset);
 void     meta_layout_manager_grab_end    (MetaLayoutManager *manager,

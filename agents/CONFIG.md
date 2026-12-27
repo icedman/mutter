@@ -69,7 +69,7 @@ Tiling/workspace manager. **Disabled unless `layout.enabled` is `true`.**
 | `default` | string | `"floating"` | `"floating"`, `"tiling"`, `"scrolling"` (initial mode of each workspace; anything else = floating) |
 | `workspaces` | int | `4` | per-monitor workspace count (clamped by the manager) |
 | `wrap_workspaces` | bool | `false` | wrap at first/last workspace for next/previous and focus spill |
-| `workspace_axis` | string | `"horizontal"` | `"horizontal"`, `"vertical"`, `"both"` — which directions spill to a neighbouring workspace |
+| `workspace_axis` | string | `"horizontal"` | `"horizontal"`, `"vertical"`, `"both"` — which directions spill to a neighbouring workspace. Scrolling workspaces are always vertical ([SCROLLING.md](SCROLLING.md#vertical-workspaces)) |
 | `spill_skip_empty` | bool | `false` | skip empty workspaces when spilling focus |
 | `gap` | int px | `8` | 0–200, space between windows |
 | `outer_gap` | int px | `8` | 0–200, space to the work-area edge |

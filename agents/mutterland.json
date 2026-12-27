@@ -189,6 +189,7 @@
     { "keys": "<Super><Alt><Shift>Right", "dispatch": "moveColumnRight" },
     { "keys": "<Super><Shift>w",   "dispatch": "layoutSet tiling" },
     { "keys": "<Super><Alt>w",   "dispatch": "layoutSet scrolling" },
+    { "keys": "<Super><Ctrl>w",   "dispatch": "layoutSet floating" },
 
     { "keys": "<Super>1", "dispatch": "workspace 1" },
     { "keys": "<Super>2", "dispatch": "workspace 2" },

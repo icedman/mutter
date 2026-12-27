@@ -994,15 +994,16 @@ static void
 test_scroll_offset_pure (void)
 {
   /* strip 2536, view 1264: keep when visible, align edges, centre, clamp */
-  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 0, FALSE), ==, 0);
-  g_assert_cmpint (layout_scroll_offset (636, 628, 2536, 1264, 0, FALSE), ==, 0);
-  g_assert_cmpint (layout_scroll_offset (1272, 628, 2536, 1264, 0, FALSE), ==, 636);
-  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 900, FALSE), ==, 0);
-  g_assert_cmpint (layout_scroll_offset (1908, 628, 2536, 1264, 0, FALSE), ==, 1272);
-  g_assert_cmpint (layout_scroll_offset (636, 628, 2536, 1264, 0, TRUE), ==, 318);
-  g_assert_cmpint (layout_scroll_offset (0, 628, 2536, 1264, 0, TRUE), ==, 0);
-  /* strip shorter than the view: never scrolls */
-  g_assert_cmpint (layout_scroll_offset (0, 600, 600, 1264, 50, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (0, 628, 1264, 0, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (636, 628, 1264, 0, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (1272, 628, 1264, 0, FALSE), ==, 636);
+  g_assert_cmpint (layout_scroll_offset (0, 628, 1264, 900, FALSE), ==, 0);
+  g_assert_cmpint (layout_scroll_offset (1908, 628, 1264, 0, FALSE), ==, 1272);
+  g_assert_cmpint (layout_scroll_offset (636, 628, 1264, 0, TRUE), ==, 318);
+  /* centring is not limited to the strip's ends */
+  g_assert_cmpint (layout_scroll_offset (0, 628, 1264, 0, TRUE), ==, -318);
+  /* in view, nothing moves, even with the view left of the strip */
+  g_assert_cmpint (layout_scroll_offset (0, 600, 1264, -50, FALSE), ==, -50);
 }
 
 static void
@@ -1164,24 +1165,81 @@ test_scroll_random (void)
 static void
 test_scroll_offset_edges (void)
 {
-  /* centre clamps at both ends */
-  g_assert_cmpint (layout_scroll_offset (0, 100, 2000, 1000, 500, TRUE), ==, 0);
-  g_assert_cmpint (layout_scroll_offset (1900, 100, 2000, 1000, 0, TRUE), ==, 1000);
-  g_assert_cmpint (layout_scroll_offset (1000, 100, 2000, 1000, 0, TRUE), ==, 550);
-  /* left of the view: align the left edge; right of it: align the right */
-  g_assert_cmpint (layout_scroll_offset (200, 100, 2000, 1000, 600, FALSE), ==, 200);
-  g_assert_cmpint (layout_scroll_offset (1500, 100, 2000, 1000, 100, FALSE), ==, 600);
-  /* partially visible at either edge is not "in view" */
-  g_assert_cmpint (layout_scroll_offset (1050, 100, 2000, 1000, 100, FALSE), ==, 150);
-  g_assert_cmpint (layout_scroll_offset (150, 100, 2000, 1000, 200, FALSE), ==, 150);
-  /* wider than the view: scrolling left of it aligns the left edge, still clamped */
-  g_assert_cmpint (layout_scroll_offset (100, 1500, 2000, 1000, 300, FALSE), ==, 100);
-  g_assert_cmpint (layout_scroll_offset (1000, 1500, 2000, 1000, 0, FALSE), ==, 1000);
-  /* strip exactly the view or shorter: always 0 */
-  g_assert_cmpint (layout_scroll_offset (0, 1000, 1000, 1000, 0, TRUE), ==, 0);
-  g_assert_cmpint (layout_scroll_offset (0, 500, 500, 1000, 300, TRUE), ==, 0);
-  /* a stale offset beyond the end is pulled back when the column is in view */
-  g_assert_cmpint (layout_scroll_offset (1900, 100, 2000, 1000, 5000, FALSE), ==, 1000);
+  g_assert_cmpint (layout_scroll_offset (0, 100, 1000, 500, TRUE), ==, -450);
+  g_assert_cmpint (layout_scroll_offset (1900, 100, 1000, 0, TRUE), ==, 1450);
+  /* left of the view: align the left edge; right of it: the right edge */
+  g_assert_cmpint (layout_scroll_offset (200, 100, 1000, 600, FALSE), ==, 200);
+  g_assert_cmpint (layout_scroll_offset (1500, 100, 1000, 100, FALSE), ==, 600);
+  /* partly visible counts as not visible */
+  g_assert_cmpint (layout_scroll_offset (1050, 100, 1000, 100, FALSE), ==, 150);
+  g_assert_cmpint (layout_scroll_offset (150, 100, 1000, 200, FALSE), ==, 150);
+  /* as wide as the view or wider: always left-aligned, even when centring */
+  g_assert_cmpint (layout_scroll_offset (100, 1500, 1000, 0, FALSE), ==, 100);
+  g_assert_cmpint (layout_scroll_offset (100, 1500, 1000, 700, TRUE), ==, 100);
+  g_assert_cmpint (layout_scroll_offset (300, 1000, 1000, 0, FALSE), ==, 300);
+}
+
+/* The focused window does not move on screen when things change to its left. */
+static void
+test_scroll_view_stability (void)
+{
+  LayoutTree *t = four_columns ();
+
+  layout_tree_scroll_to (t, W (3), FALSE);
+  assert_rect (t, 3, 644, 8, 628, 704);
+
+  /* closing a column on the left, even past the strip's start */
+  layout_tree_remove (t, W (1));
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_remove (t, W (2));
+  assert_rect (t, 3, 644, 8, 628, 704);
+  /* opening one on the left */
+  layout_tree_insert_column (t, W (5), W (3));
+  layout_tree_move_column (t, W (5), -1);
+  assert_dump (t, "(H 5 3 4)");
+  layout_tree_free (t);
+
+  /* resizing a column on the left */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (3), FALSE);
+  layout_tree_set_column_width (t, W (1), 1.0);
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_resize (t, W (2), LAYOUT_DIR_RIGHT, -200);
+  assert_rect (t, 3, 644, 8, 628, 704);
+  /* a column opened on the right changes nothing either */
+  layout_tree_insert_column (t, W (5), W (3));
+  assert_rect (t, 3, 644, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* closing the anchor: the next column takes its place */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (2), FALSE);
+  layout_tree_scroll_to (t, W (3), FALSE);
+  layout_tree_remove (t, W (3));
+  assert_rect (t, 4, 644, 8, 628, 704);
+  assert_rect (t, 2, 8, 8, 628, 704);
+  /* closing the last one: the view comes back to what is left */
+  layout_tree_remove (t, W (4));
+  g_assert_false (layout_tree_is_offscreen (t, W (2)));
+  layout_tree_free (t);
+
+  /* a window leaving the anchor's column keeps the column in place */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (3), FALSE);
+  layout_tree_consume (t, W (3));
+  assert_rect (t, 3, 644, 8, 628, 348);
+  layout_tree_remove (t, W (3));
+  assert_rect (t, 4, 644, 8, 628, 704);
+  layout_tree_free (t);
+
+  /* moving the focused column moves it on screen, not the others */
+  t = four_columns ();
+  layout_tree_scroll_to (t, W (2), FALSE);
+  layout_tree_move_column (t, W (2), -1);
+  assert_dump (t, "(H 2 1 3 4)");
+  assert_rect (t, 2, 8, 8, 628, 704);
+  assert_rect (t, 1, 644, 8, 628, 704);
+  layout_tree_free (t);
 }
 
 static void
@@ -1199,12 +1257,11 @@ test_scroll_to_variants (void)
   assert_rect (t, 2, 8 + 636 - 318 - 0, 8, 628, 704);
   g_assert_false (layout_tree_scroll_to (t, W (2), TRUE));
 
-  /* centring the last column clamps at the end */
+  /* the ends of the strip are centred too */
   layout_tree_scroll_to (t, W (4), TRUE);
-  assert_rect (t, 4, 644, 8, 628, 704);
-  /* centring the first column clamps at 0 */
+  assert_rect (t, 4, 326, 8, 628, 704);
   layout_tree_scroll_to (t, W (1), TRUE);
-  assert_rect (t, 1, 8, 8, 628, 704);
+  assert_rect (t, 1, 326, 8, 628, 704);
   layout_tree_free (t);
 
   /* a window inside a V column scrolls its whole column into view */
@@ -1297,38 +1354,25 @@ test_scroll_geometry (void)
   LayoutRect small = { 0, 0, 800, 600 };
   LayoutRect area = { 0, 0, 1280, 720 };
 
-  /* scroll to the end, then remove the last column: the offset re-clamps */
+  /* remove the focused last column: the view stays, the previous column is
+   * already in it */
   layout_tree_scroll_to (t, W (4), FALSE);
   assert_rect (t, 4, 644, 8, 628, 704);
   layout_tree_remove (t, W (4));
   assert_dump (t, "(H 1 2 3)");
+  assert_rect (t, 3, 8, 8, 628, 704);
+  g_assert_true (layout_tree_is_offscreen (t, W (2)));
+  layout_tree_scroll_to (t, W (2), FALSE);
+  assert_rect (t, 2, 8, 8, 628, 704);
   assert_rect (t, 3, 644, 8, 628, 704);
+
+  /* the area shrinks: widths follow it and the anchor stays in view */
+  layout_tree_set_geometry (t, &small, 8, 8);
+  assert_rect (t, 2, 8, 8, 388, 584);
+  assert_rect (t, 3, 404, 8, 388, 584);
+  layout_tree_scroll_to (t, W (3), FALSE);
+  layout_tree_set_geometry (t, &area, 8, 8);
   g_assert_false (layout_tree_is_offscreen (t, W (3)));
-  g_assert_false (layout_tree_is_offscreen (t, W (2)));
-  g_assert_true (layout_tree_is_offscreen (t, W (1)));
-
-  /* down to two columns: everything fits, offset 0 */
-  layout_tree_remove (t, W (3));
-  assert_rect (t, 1, 8, 8, 628, 704);
-  assert_rect (t, 2, 644, 8, 628, 704);
-
-  /* the area shrinks: widths follow the new view, flags are recomputed */
-  layout_tree_set_geometry (t, &small, 8, 8);
-  assert_rect (t, 1, 8, 8, 388, 584);
-  assert_rect (t, 2, 404, 8, 388, 584);
-  layout_tree_insert_column (t, W (5), W (2));
-  g_assert_true (layout_tree_is_offscreen (t, W (5)));
-  layout_tree_scroll_to (t, W (5), FALSE);
-  g_assert_true (layout_tree_is_offscreen (t, W (1)));
-  /* the offset is kept when the area grows while it is still valid */
-  layout_tree_set_geometry (t, &area, 8, 8);
-  assert_rect (t, 1, 8 - 396, 8, 628, 704);
-  layout_tree_set_geometry (t, &small, 8, 8);
-  /* and a stale offset is clamped once the columns fit again */
-  layout_tree_remove (t, W (5));
-  layout_tree_set_geometry (t, &area, 8, 8);
-  assert_rect (t, 1, 8, 8, 628, 704);
-  assert_rect (t, 2, 644, 8, 628, 704);
   layout_tree_free (t);
 
   /* no gaps at all */
@@ -1875,6 +1919,7 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/scroll/consume-expel", test_scroll_consume_expel);
   g_test_add_func ("/layout/scroll/random", test_scroll_random);
   g_test_add_func ("/layout/scroll/offset-edges", test_scroll_offset_edges);
+  g_test_add_func ("/layout/scroll/view-stability", test_scroll_view_stability);
   g_test_add_func ("/layout/scroll/scroll-to", test_scroll_to_variants);
   g_test_add_func ("/layout/scroll/column-widths", test_scroll_column_widths);
   g_test_add_func ("/layout/scroll/geometry", test_scroll_geometry);

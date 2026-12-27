@@ -79,6 +79,7 @@ Each document starts with a status line and ends with an **Agent notes** section
 | [ROADMAP.md](ROADMAP.md) | Plan | What exists, what is planned, proposed layout and visual work, compositor comparison |
 | [STACKS.md](STACKS.md) | Implemented | Tabbed groups |
 | [SCROLLING.md](SCROLLING.md) | Implemented (v1) | Scrolling workspace mode |
+| [SCROLLING_NIRI.md](SCROLLING_NIRI.md) | Reference | How niri scrolls, and our gaps against it |
 | [ANIMATION.md](ANIMATION.md) | Reference | Animation system and config |
 | [XDG-DECORATION.md](XDG-DECORATION.md) | Reference | `xdg-decoration` and border decoration |
 | [LAYER_SHELL.md](LAYER_SHELL.md) | Reference and compliance tracker | `wlr-layer-shell` v5 |

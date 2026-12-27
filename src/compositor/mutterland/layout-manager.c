@@ -140,11 +140,14 @@ struct _LWin
 
 /* Interactive / animated slide between the virtual workspaces of one monitor:
  * clones of the windows of the previous, current and next workspace live in
- * three panels, one monitor-width apart, inside a clipped container. */
+ * three panels, one monitor-width apart (one monitor-height, stacked top to
+ * bottom, when the slide starts on a scrolling workspace), inside a clipped
+ * container. */
 typedef struct
 {
   gboolean active;
   int monitor;
+  gboolean vertical;
   MtkRectangle rect;
   ClutterActor *clip;
   ClutterActor *panels[GRAB_PANELS];
@@ -1607,6 +1610,59 @@ on_workareas_changed (MetaDisplay       *display,
 
 /* --- slide animation --------------------------------------------------- */
 
+/* Scrolling workspaces pan sideways, so they are stacked vertically: Up is the
+ * previous workspace, Down the next. */
+static gboolean
+monitor_is_vertical (MetaLayoutManager *self,
+                     int                monitor)
+{
+  LMonitor *mon = get_monitor (self, monitor);
+  LWorkspace *ws;
+
+  if (!mon)
+    return FALSE;
+
+  ws = g_ptr_array_index (mon->workspaces, mon->active);
+  return ws->mode == META_LAYOUT_MODE_SCROLLING;
+}
+
+static LayoutWorkspaceAxis
+workspace_axis (MetaLayoutManager *self,
+                const LWorkspace  *ws)
+{
+  return ws->mode == META_LAYOUT_MODE_SCROLLING ? LAYOUT_WS_AXIS_VERTICAL
+                                                : self->ws_axis;
+}
+
+/* The distance between two panels of the slide. */
+static float
+grab_span (const LGrab *g)
+{
+  return g->vertical ? g->rect.height : g->rect.width;
+}
+
+static void
+grab_place_panel (LGrab *g,
+                  int    i,
+                  float  offset)
+{
+  float pos = (i - 1) * grab_span (g) + offset;
+
+  clutter_actor_set_translation (g->panels[i],
+                                 g->vertical ? 0 : pos,
+                                 g->vertical ? pos : 0, 0);
+}
+
+static void
+grab_read_offset (LGrab *g,
+                  float *offset)
+{
+  float x = 0, y = 0;
+
+  clutter_actor_get_translation (g->panels[1], &x, &y, NULL);
+  *offset = g->vertical ? y : x;
+}
+
 static gboolean
 resolve_step (MetaLayoutManager *self,
               int                monitor,
@@ -1726,7 +1782,7 @@ slide_run (MetaLayoutManager *self,
   LGrab *g = &self->grab;
   LMonitor *mon = get_monitor (self, g->monitor);
   int direction = 0, i;
-  float width = g->rect.width, final_offset, remaining;
+  float width = grab_span (g), final_offset, remaining;
   unsigned int duration;
 
   if (target >= 0 && g->force_dir != 0)
@@ -1769,7 +1825,8 @@ slide_run (MetaLayoutManager *self,
                             direction != 0 ? CLUTTER_EASE_OUT_CUBIC : CLUTTER_EASE_OUT_QUAD,
                             duration,
                             p == 1 ? on_slide_done : NULL, self,
-                            "translation-x", (p - 1) * width + final_offset,
+                            g->vertical ? "translation-y" : "translation-x",
+                            (p - 1) * width + final_offset,
                             NULL);
     }
   layout_anim_spring_no_overshoot (FALSE);
@@ -1797,12 +1854,12 @@ grab_begin_internal (MetaLayoutManager *self,
        * pick the content up where it visually is, so nothing snaps. */
       float live = 0;
       int pending = g->target, d = g->direction;
-      float width = g->rect.width;
+      float width = grab_span (g);
 
       if (!g->running)
         return FALSE;
 
-      clutter_actor_get_translation (g->panels[1], &live, NULL, NULL);
+      grab_read_offset (g, &live);
       g->running = FALSE;
       grab_finish (self);
       if (pending >= 0)
@@ -1821,6 +1878,7 @@ grab_begin_internal (MetaLayoutManager *self,
   memset (g, 0, sizeof (*g));
   g->active = TRUE;
   g->monitor = monitor;
+  g->vertical = monitor_is_vertical (self, monitor);
   g->target = -1;
   g->focus_dir = -1;
   g->base = carry;
@@ -1846,8 +1904,7 @@ grab_begin_internal (MetaLayoutManager *self,
 
       g->panels[i] = clutter_actor_new ();
       clutter_actor_set_size (g->panels[i], g->rect.width, g->rect.height);
-      clutter_actor_set_translation (g->panels[i],
-                                     step * (float) g->rect.width + carry, 0, 0);
+      grab_place_panel (g, i, carry);
       clutter_actor_add_child (g->clip, g->panels[i]);
     }
 
@@ -1888,16 +1945,26 @@ grab_begin_internal (MetaLayoutManager *self,
   return TRUE;
 }
 
+static int
+pointer_monitor (MetaLayoutManager *self)
+{
+  return CLAMP (meta_display_get_current_monitor (self->display),
+                0, (int) self->monitors->len - 1);
+}
+
+gboolean
+meta_layout_manager_grab_is_vertical (MetaLayoutManager *self)
+{
+  return monitor_is_vertical (self, pointer_monitor (self));
+}
+
 gboolean
 meta_layout_manager_grab_begin (MetaLayoutManager *self)
 {
   /* A swipe acts on the monitor the pointer is on, not on where keyboard
    * focus happens to be: with an empty workspace there, Mutter focuses a
    * window of another monitor, which must not be the one that slides. */
-  int monitor = CLAMP (meta_display_get_current_monitor (self->display),
-                       0, (int) self->monitors->len - 1);
-
-  return grab_begin_internal (self, monitor, -1, 0);
+  return grab_begin_internal (self, pointer_monitor (self), -1, 0);
 }
 
 /* Animated slide to @target (any workspace of the focused monitor) on the
@@ -1935,8 +2002,7 @@ meta_layout_manager_grab_update (MetaLayoutManager *self,
 
   g->offset = offset;
   for (i = 0; i < GRAB_PANELS; i++)
-    clutter_actor_set_translation (g->panels[i],
-                                   (i - 1) * (float) g->rect.width + offset, 0, 0);
+    grab_place_panel (g, i, offset);
 }
 
 void
@@ -2317,6 +2383,12 @@ workspace_entry (MetaLayoutManager *self,
 {
   LWin *lw = NULL;
 
+  /* Coming from above or below, a scrolling workspace keeps its own column
+   * (switching already focused it). */
+  if (ws->mode == META_LAYOUT_MODE_SCROLLING &&
+      (dir == LAYOUT_DIR_UP || dir == LAYOUT_DIR_DOWN))
+    return NULL;
+
   if (ws_uses_tree (ws) &&
       layout_tree_get_n_windows (ws->tree) > 0)
     {
@@ -2419,7 +2491,9 @@ meta_layout_manager_focus_direction (MetaLayoutManager *self,
         }
     }
 
-  if (!layout_focus_spill_target (dir, self->ws_axis, cur_ws,
+  if (!layout_focus_spill_target (dir,
+                                  workspace_axis (self, g_ptr_array_index (mon->workspaces, cur_ws)),
+                                  cur_ws,
                                   mon->workspaces->len, self->wrap,
                                   self->spill_skip_empty, non_empty, &target_ws))
     {
@@ -2767,7 +2841,7 @@ meta_layout_manager_move (MetaLayoutManager *self,
         }
 
       /* Past the edge: onto the neighbouring workspace. */
-      return layout_focus_spill_target (dir, self->ws_axis, lw->workspace,
+      return layout_focus_spill_target (dir, workspace_axis (self, ws), lw->workspace,
                                         mon->workspaces->len, self->wrap, FALSE,
                                         NULL, &target) &&
              meta_layout_manager_move_window_to_workspace (self, target, TRUE);

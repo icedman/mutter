@@ -151,7 +151,7 @@ Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it 
 ## Known gaps
 
 - Stacks / tabbed groups: [STACKS.md](STACKS.md).
-- Scrolling workspace mode: [SCROLLING.md](SCROLLING.md).
+- Scrolling workspace mode: [SCROLLING.md](SCROLLING.md); gaps against niri: [SCROLLING_NIRI.md](SCROLLING_NIRI.md).
 - Interactive swap mode (only `swapWindow*` commands).
 - Xwayland untested. **Deferred** (Phase 0 decision, [ROADMAP.md](ROADMAP.md)): to close it, run the `test-layout*.sh` scripts with an X11 client (`xterm`/`xeyes`) against a headless mutter with Xwayland, and check mapping, tiling, hiding by minimize, FLIP and the border. Expect risks in synchronous X11 resizes (FLIP flash) and initial placement.
 - Dragging a tiled window snaps it back on the next arrange. Decision (Phase 0, [ROADMAP.md](ROADMAP.md)): intentional for now; use `moveWindow*`/`swapWindow*` or `toggleFloating` to rearrange. Re-inserting on drop is a possible later feature.

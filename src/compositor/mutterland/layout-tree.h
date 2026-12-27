@@ -207,11 +207,12 @@ gpointer layout_tree_entry_leaf  (LayoutTree      *tree,
 
 void layout_tree_set_scrolling (LayoutTree *tree, gboolean scrolling, double default_frac);
 
-/* Pure: the new scroll offset that shows the column [col_x, col_x + col_w) of
- * a strip of length @total in a view of @view_w. Keeps @old_offset when the
- * column is already fully in view (unless @centre), always clamped to the
- * strip. */
-int layout_scroll_offset (int col_x, int col_w, int total, int view_w,
+/* Pure: the new scroll offset that shows the column [col_x, col_x + col_w) in
+ * a view of @view_w (niri's rules). Keeps @old_offset when the column is
+ * already fully in view (unless @centre), otherwise aligns whichever edge
+ * moves less; a column as wide as the view is left-aligned. Not limited to the
+ * strip's ends, so that windows need not move when others close. */
+int layout_scroll_offset (int col_x, int col_w, int view_w,
                           int old_offset, gboolean centre);
 
 /* Pans so the column of @window is fully in view (or centred). TRUE if the
