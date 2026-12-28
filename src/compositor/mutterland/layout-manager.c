@@ -21,12 +21,15 @@
 #include "compositor/mutterland/layout-pan.h"
 #include "compositor/mutterland/plugin-config.h"
 #include "compositor/mutterland/plugin-events.h"
+#include "compositor/mutterland/session-lock.h"
 #include "compositor/mutterland/layout-tree.h"
 #include "compositor/mutterland/layout-focus.h"
 #include "compositor/mutterland/layout-tabbar.h"
 #include "clutter/clutter.h"
 #include "meta/compositor.h"
 #include "meta/display.h"
+#include "meta/meta-background-actor.h"
+#include "meta/meta-background-group.h"
 #include "meta/meta-window-actor.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
@@ -206,6 +209,9 @@ struct _MetaLayoutManager
   LGrab grab;
 
   int explicit_monitor;      /* focused monitor while no window has focus, or -1 */
+  int restore_monitor;       /* explicit_monitor to return to, or -1 */
+  gulong captured_id;
+  ClutterActor *stage;
 
   gulong focus_id;
   gulong restacked_id;
@@ -1448,6 +1454,40 @@ ws_sync_stacks (LWorkspace *ws,
 
 /* --- switching --------------------------------------------------------- */
 
+/* Focus @monitor without a window, so that commands continue from there. */
+static void
+focus_windowless (MetaLayoutManager *self,
+                  int                monitor)
+{
+  meta_display_unset_input_focus (self->display,
+                                  meta_display_get_current_time_roundtrip (self->display));
+  self->explicit_monitor = monitor;
+}
+
+/* TRUE if the focused window is one shown on @monitor, managed or not (a
+ * dialog, say). */
+static gboolean
+focus_is_on (MetaLayoutManager *self,
+             int                monitor)
+{
+  MetaWindow *focus = meta_display_get_focus_window (self->display);
+  LMonitor *mon = get_monitor (self, monitor);
+  LWin *lw;
+
+  if (!focus || !mon ||
+      meta_window_get_window_type (focus) == META_WINDOW_DESKTOP)
+    return FALSE;
+
+  lw = g_hash_table_lookup (self->windows, focus);
+  if (lw)
+    return lw->monitor == monitor && lw->workspace == mon->active;
+
+  return meta_window_get_monitor (focus) == monitor;
+}
+
+/* Gives the focus to the active workspace of @mon. If there is nothing to
+ * focus there the monitor keeps it, rather than whatever Mutter picked from
+ * another one. */
 static void
 focus_workspace_window (MetaLayoutManager *self,
                         LMonitor          *mon)
@@ -1459,14 +1499,25 @@ focus_workspace_window (MetaLayoutManager *self,
     {
       LWin *lw = l->data;
 
-      if (!lw->user_minimized && !lw->hidden_by_stack && !lw->hidden_by_view)
+      if (!lw->closing && !lw->user_minimized &&
+          !lw->hidden_by_stack && !lw->hidden_by_view)
         {
+          self->explicit_monitor = -1;
           meta_window_activate (lw->window,
                                 meta_display_get_current_time_roundtrip (self->display));
           return;
         }
     }
+
+  for (guint i = 0; i < self->monitors->len; i++)
+    {
+      if (g_ptr_array_index (self->monitors, i) == mon)
+        focus_windowless (self, i);
+    }
 }
+
+static int focused_monitor (MetaLayoutManager *self);
+static gboolean workspace_has_focusable (LWorkspace *ws);
 
 static gboolean
 switch_workspace (MetaLayoutManager *self,
@@ -1475,6 +1526,7 @@ switch_workspace (MetaLayoutManager *self,
 {
   LMonitor *mon = get_monitor (self, monitor);
   LWorkspace *old_ws, *new_ws;
+  gboolean had_focus;
   GList *l;
 
   meta_plugin_events_emit (META_PLUGIN_EVENT_LAYOUT_CHANGED);
@@ -1484,6 +1536,9 @@ switch_workspace (MetaLayoutManager *self,
 
   if (index == mon->active)
     return TRUE;
+
+  /* Ask before hiding: Mutter moves the focus off a hidden window. */
+  had_focus = focused_monitor (self) == monitor;
 
   pan_finish (self, monitor);
   old_ws = g_ptr_array_index (mon->workspaces, mon->active);
@@ -1505,7 +1560,9 @@ switch_workspace (MetaLayoutManager *self,
   self->anim_suppress++;
   arrange_workspace (self, monitor, index);
   self->anim_suppress--;
-  focus_workspace_window (self, mon);
+  /* Switching another monitor to an empty workspace leaves the focus alone. */
+  if (had_focus || workspace_has_focusable (new_ws))
+    focus_workspace_window (self, mon);
   return TRUE;
 }
 
@@ -1672,10 +1729,20 @@ on_minimized_changed (MetaWindow *window,
   if (minimized)
     {
       LWorkspace *ws = lwin_workspace (self, lw);
+      LMonitor *mon = get_monitor (self, lw->monitor);
+      MetaWindow *focus = meta_display_get_focus_window (self->display);
+      /* Mutter only moves the focus once it hides the window, so it is still
+       * on the window (or its dialog) here. */
+      gboolean had_focus = mon && lw->workspace == mon->active && focus &&
+        (focus == window ||
+         meta_window_is_ancestor_of_transient (window, focus));
 
       lw->user_minimized = TRUE;
       if (layout_tree_remove (ws->tree, lw))
         arrange_workspace (self, lw->monitor, lw->workspace);
+      /* Choose before Mutter does: it could pick another monitor's window. */
+      if (had_focus)
+        focus_workspace_window (self, mon);
       return;
     }
 
@@ -1736,18 +1803,28 @@ on_window_unmanaged (MetaWindow *window,
   MetaLayoutManager *self = lw->manager;
   LWin *next = NULL;
   gboolean closing_focus = self->closing_focus == lw;
+  gboolean scrolling = lwin_tiled (self, lw) &&
+    lwin_workspace (self, lw)->mode == META_LAYOUT_MODE_SCROLLING;
+  int monitor = lw->monitor;
 
   self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
   if (closing_focus)
     self->closing_focus = NULL;
-  lwin_detach (self, lw, closing_focus ? &next : NULL);
+  lwin_detach (self, lw,
+               closing_focus && scrolling ? &next : NULL);
   watchdog_kick (self);
   g_hash_table_remove (self->windows, window);
 
   if (closing_focus)
     {
+      LMonitor *mon = get_monitor (self, monitor);
+
+      /* The focus stays on this monitor, whatever Mutter picked. */
       if (next)
         activate_lwin (self, next);
+      else if (mon && !focus_is_on (self, monitor))
+        focus_workspace_window (self, mon);
+
       /* No notify if Mutter had picked the same window: record it anyway. */
       on_focus_window_changed (self->display, NULL, self);
     }
@@ -1763,11 +1840,9 @@ on_window_unmanaging (MetaWindow *window,
 
   lw->closing = TRUE;
 
-  /* Mutter is about to hand the focus to the most recently used window. On a
-   * scrolling workspace we choose instead, once this one has left. */
-  if (window == meta_display_get_focus_window (lw->manager->display) &&
-      lwin_tiled (lw->manager, lw) &&
-      lwin_workspace (lw->manager, lw)->mode == META_LAYOUT_MODE_SCROLLING)
+  /* Mutter is about to hand the focus to the most recently used window, on
+   * any monitor. We choose instead, once this one has left. */
+  if (window == meta_display_get_focus_window (lw->manager->display))
     lw->manager->closing_focus = lw;
 
   /* The destroy effect needs the real window. */
@@ -1798,6 +1873,9 @@ lwin_free (LWin *lw)
   g_free (lw);
 }
 
+static void on_other_unmanaging (MetaWindow *window, MetaLayoutManager *self);
+static void on_other_unmanaged (MetaWindow *window, MetaLayoutManager *self);
+
 void
 meta_layout_manager_window_mapped (MetaLayoutManager *self,
                                    MetaWindow        *window)
@@ -1805,8 +1883,21 @@ meta_layout_manager_window_mapped (MetaLayoutManager *self,
   LWin *lw;
   int monitor;
 
-  if (g_hash_table_contains (self->windows, window) || !is_eligible (window))
+  if (g_hash_table_contains (self->windows, window))
     return;
+
+  if (!is_eligible (window))
+    {
+      if (!g_signal_handler_find (window, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
+                                  on_other_unmanaging, NULL))
+        {
+          g_signal_connect (window, "unmanaging",
+                            G_CALLBACK (on_other_unmanaging), self);
+          g_signal_connect (window, "unmanaged",
+                            G_CALLBACK (on_other_unmanaged), self);
+        }
+      return;
+    }
 
   monitor = CLAMP (meta_window_get_monitor (window), 0, (int) self->monitors->len - 1);
 
@@ -3049,26 +3140,93 @@ meta_layout_manager_focus_monitor (MetaLayoutManager *self,
                                    const char        *spec)
 {
   int target = resolve_monitor (self, focused_monitor (self), spec);
-  LMonitor *mon;
 
   if (target < 0)
     return FALSE;
 
-  mon = get_monitor (self, target);
-  if (workspace_has_focusable (g_ptr_array_index (mon->workspaces, mon->active)))
+  focus_workspace_window (self, get_monitor (self, target));
+  return TRUE;
+}
+
+/* The desktop: nothing, the wallpaper, or a desktop-like (background layer)
+ * surface. */
+static gboolean
+actor_is_desktop (ClutterActor *stage,
+                  ClutterActor *actor)
+{
+  if (!actor || actor == stage ||
+      META_IS_BACKGROUND_ACTOR (actor) || META_IS_BACKGROUND_GROUP (actor))
+    return TRUE;
+
+  for (; actor; actor = clutter_actor_get_parent (actor))
     {
-      self->explicit_monitor = -1;
-      focus_workspace_window (self, mon);
-    }
-  else
-    {
-      /* Nothing to focus there: the monitor is focused without a window. */
-      meta_display_unset_input_focus (self->display,
-                                      meta_display_get_current_time_roundtrip (self->display));
-      self->explicit_monitor = target;
+      if (META_IS_WINDOW_ACTOR (actor))
+        {
+          MetaWindow *window =
+            meta_window_actor_get_meta_window (META_WINDOW_ACTOR (actor));
+
+          return window &&
+                 meta_window_get_window_type (window) == META_WINDOW_DESKTOP;
+        }
     }
 
-  return TRUE;
+  return FALSE;
+}
+
+/* A click on an empty desktop focuses that monitor. */
+static gboolean
+on_stage_captured_event (ClutterActor      *stage,
+                         ClutterEvent      *event,
+                         MetaLayoutManager *self)
+{
+  ClutterEventType type = clutter_event_type (event);
+  MtkRectangle at;
+  float x, y;
+  int monitor;
+
+  if ((type != CLUTTER_BUTTON_PRESS && type != CLUTTER_TOUCH_BEGIN) ||
+      meta_session_lock_is_active ())
+    return CLUTTER_EVENT_PROPAGATE;
+
+  if (!actor_is_desktop (stage,
+                         clutter_stage_get_event_actor (CLUTTER_STAGE (stage),
+                                                        event)))
+    return CLUTTER_EVENT_PROPAGATE;
+
+  clutter_event_get_coords (event, &x, &y);
+  at = (MtkRectangle) { (int) x, (int) y, 1, 1 };
+  monitor = meta_display_get_monitor_index_for_rect (self->display, &at);
+  if (!get_monitor (self, monitor))
+    return CLUTTER_EVENT_PROPAGATE;
+
+  /* Nothing to do if the focus is here already (e.g. a click in a gap). */
+  if (!focus_is_on (self, monitor))
+    focus_workspace_window (self, get_monitor (self, monitor));
+
+  return CLUTTER_EVENT_PROPAGATE;
+}
+
+/* A window we don't manage (a launcher, say) closing while its monitor is
+ * focused without a window: Mutter hands the focus to a window elsewhere,
+ * take it back. */
+static void
+on_other_unmanaging (MetaWindow        *window,
+                     MetaLayoutManager *self)
+{
+  if (window == meta_display_get_focus_window (self->display))
+    self->restore_monitor = self->explicit_monitor;
+}
+
+static void
+on_other_unmanaged (MetaWindow        *window,
+                    MetaLayoutManager *self)
+{
+  int monitor = self->restore_monitor;
+  LMonitor *mon = get_monitor (self, monitor);
+
+  self->restore_monitor = -1;
+  if (mon && !focus_is_on (self, monitor))
+    focus_workspace_window (self, mon);
 }
 
 gboolean
@@ -4017,6 +4175,11 @@ meta_layout_manager_new (MetaPlugin *plugin)
   self->restacked_id =
     g_signal_connect_swapped (self->display, "restacked",
                               G_CALLBACK (peeks_restack), self);
+  self->restore_monitor = -1;
+  self->stage = meta_backend_get_stage (backend);
+  g_object_add_weak_pointer (G_OBJECT (self->stage), (gpointer *) &self->stage);
+  self->captured_id = g_signal_connect (self->stage, "captured-event",
+                                        G_CALLBACK (on_stage_captured_event), self);
   self->focus_id = g_signal_connect (self->display, "notify::focus-window",
                                      G_CALLBACK (on_focus_window_changed), self);
   self->entered_monitor_id = g_signal_connect (self->display, "window-entered-monitor",
@@ -4055,6 +4218,19 @@ meta_layout_manager_free (MetaLayoutManager *self)
   if (self->events_id)
     meta_plugin_events_disconnect (self->events_id);
   g_clear_signal_handler (&self->focus_id, self->display);
+  if (self->stage)
+    {
+      g_clear_signal_handler (&self->captured_id, self->stage);
+      g_object_remove_weak_pointer (G_OBJECT (self->stage),
+                                    (gpointer *) &self->stage);
+    }
+  {
+    GList *all = meta_display_list_all_windows (self->display), *l;
+
+    for (l = all; l; l = l->next)
+      g_signal_handlers_disconnect_by_data (l->data, self);
+    g_list_free (all);
+  }
   g_clear_signal_handler (&self->restacked_id, self->display);
   g_clear_signal_handler (&self->entered_monitor_id, self->display);
   g_clear_signal_handler (&self->monitors_changed_id, self->monitor_manager);

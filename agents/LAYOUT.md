@@ -8,7 +8,7 @@ Per-monitor virtual workspaces with tiling (split tree) and floating modes, dire
 
 - **Model:** monitors own workspaces; workspaces own windows. Each workspace has a mode, `tiling` or `floating`, switchable at runtime. Focus is remembered per workspace.
 - **Virtual workspaces:** per monitor, independent switching (see Reference: why virtual).
-- **Directional focus** (`focusWindow{Left,Right,Top,Bottom}`): when the focused window is already at the edge, focus spills to the previous/next workspace, optionally wrapping. Focus never crosses monitors implicitly; only explicit commands do (key binding, gesture, D-Bus, all through `meta_commands_dispatch`).
+- **Directional focus** (`focusWindow{Left,Right,Top,Bottom}`): when the focused window is already at the edge, focus spills to the previous/next workspace, optionally wrapping. Focus never crosses monitors implicitly; only explicit commands (key binding, gesture, D-Bus, all through `meta_commands_dispatch`) and clicks do.
 - **Tiling tree** with per-node orientation, weights, gaps, swap/move/resize/rotate; floating windows inside tiling workspaces (`toggleFloating`).
 - **Window rules** evaluated at first map.
 - **Animations** for geometry changes, map/destroy and workspace slides ([ANIMATION.md](ANIMATION.md)).
@@ -128,6 +128,8 @@ Nodes are LEAF (window) or SPLIT (orientation, children, weights). Invariants: a
 - `LayoutWorkspace.focus` follows focus changes of owned windows. Activating a workspace focuses its remembered window (fallback: MRU, else the monitor becomes focused without a window).
 - **Focus without a window:** landing on an empty workspace/monitor unsets input focus and remembers the monitor (`explicit_monitor`) until a window is focused; directional/monitor commands continue from there.
 - Hidden workspaces are never focus candidates.
+- **Monitor focus is sticky:** closing or minimizing the focused window, emptying a workspace (switch, `moveWindowToWorkspace`, `moveWindowToMonitor`) or closing a launcher on an empty monitor keeps the focus on that monitor, with or without a window, whatever Mutter would have picked.
+- A click or touch on an empty desktop (stage, wallpaper, desktop-type surface, gaps) focuses that monitor.
 - **Spill algorithm** (`focusWindow*`):
   1. Find the best neighbour in the current workspace: tiling is tree-aware (walk up to the nearest SPLIT whose orientation matches, step to the sibling, descend towards the cross-axis position); floating uses the geometric score. If found, focus it.
   2. Edge reached: map the direction to the workspace axis (`horizontal`: Left previous, Right next; `vertical`: Top previous, Bottom next; `both`: Left/Top previous, Right/Bottom next). A direction with no spill returns without action.
