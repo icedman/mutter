@@ -13,12 +13,12 @@
   },
 
   "autostart": [
-    { "command": ["dms", "run"] },
+    { "-command": ["dms", "run"] },
     { "-command": ["waybar"] },
     { "-command": ["swayidle", "-w", "timeout", "120", "swaylock -f", "before-sleep", "swaylock -f"] }
   ],
 
-  "ipc": { "wayland": true },
+  "ipc": { "wayland": true, "niri": false },
 
   "protocols": {
     "output_management": true,
@@ -45,7 +45,7 @@
     "tab_height": 28,
     "stack_new_windows": false,
     "scroll_column_width": 0.5,
-    "center_single_column": false
+    "center_single_column": true
   },
 
   "rules": [
