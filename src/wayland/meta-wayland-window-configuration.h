@@ -47,6 +47,10 @@ struct _MetaWaylandWindowConfiguration
   int width;
   int height;
 
+  /* Titlebar height in logical pixels included in @height, not sent to the
+   * client. */
+  int decoration_height;
+
   int scale;
   MetaGravity gravity;
   MetaMoveResizeFlags flags;

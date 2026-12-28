@@ -73,6 +73,7 @@ struct _MetaWindowWayland
 
   GList *pending_configurations;
   gboolean has_pending_state_change;
+  gboolean has_new_decoration_height;
 
   MetaWaylandWindowConfiguration *last_sent_configuration;
   MetaWaylandWindowConfiguration *last_acked_configuration;
@@ -259,6 +260,8 @@ surface_state_changed (MetaWindow *window)
     meta_wayland_window_configuration_new_from_other (last_sent_configuration);
   configuration->flags = META_MOVE_RESIZE_STATE_CHANGED;
   configuration->is_suspended = wl_window->is_suspended;
+  configuration->decoration_height =
+    meta_window_is_fullscreen (window) ? 0 : window->decoration_height_requested;
 
   last_acked_configuration = wl_window->last_acked_configuration;
 
@@ -304,6 +307,16 @@ surface_state_changed (MetaWindow *window)
     }
 
   meta_window_wayland_configure (wl_window, configuration);
+}
+
+void
+meta_window_wayland_decoration_changed (MetaWindow *window)
+{
+  MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
+
+  /* Before the first configure the new height is picked up by it. */
+  if (wl_window->last_sent_configuration)
+    surface_state_changed (window);
 }
 
 static void
@@ -482,12 +495,21 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
         }
 
       frame_rect = meta_window_config_get_rect (window->config);
+
+      /* The buffer changes even if the frame keeps its size. */
+      if (wl_window->has_new_decoration_height)
+        {
+          *result |= META_MOVE_RESIZE_RESULT_RESIZED;
+          wl_window->has_new_decoration_height = FALSE;
+        }
+
       window->buffer_rect.width =
         frame_rect.width +
         window->custom_frame_extents.left +
         window->custom_frame_extents.right;
       window->buffer_rect.height =
-        frame_rect.height +
+        frame_rect.height -
+        meta_window_get_decoration_height (window) +
         window->custom_frame_extents.top +
         window->custom_frame_extents.bottom;
 
@@ -642,7 +664,8 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
     }
 
   new_buffer_x = new_x - window->custom_frame_extents.left;
-  new_buffer_y = new_y - window->custom_frame_extents.top;
+  new_buffer_y = (new_y + meta_window_get_decoration_height (window) -
+                  window->custom_frame_extents.top);
 
   if (new_buffer_x != window->buffer_rect.x ||
       new_buffer_y != window->buffer_rect.y)
@@ -838,7 +861,8 @@ meta_window_wayland_main_monitor_changed (MetaWindow               *window,
   window->buffer_rect.x =
     frame_rect.x - window->custom_frame_extents.left;
   window->buffer_rect.y =
-    frame_rect.y - window->custom_frame_extents.top;
+    frame_rect.y + window->decoration_height_applied * geometry_scale -
+    window->custom_frame_extents.top;
 
   meta_compositor_sync_window_geometry (window->display->compositor,
                                         window,
@@ -1632,6 +1656,17 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
   acked_configuration = acquire_acked_configuration (wl_window, pending,
                                                      &is_client_resize);
 
+  if (acked_configuration &&
+      acked_configuration->decoration_height !=
+      window->decoration_height_applied)
+    {
+      window->decoration_height_applied = acked_configuration->decoration_height;
+      wl_window->has_new_decoration_height = TRUE;
+    }
+
+  /* From here on the geometry is that of the frame, titlebar included. */
+  new_geom.height += meta_window_get_decoration_height (window);
+
   if (meta_is_topic_enabled (META_DEBUG_WAYLAND))
     {
       g_autoptr (GString) string = NULL;
@@ -1690,7 +1725,7 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
               MtkRectangle parent_rect;
 
               parent = meta_window_get_transient_for (window);
-              parent_rect = meta_window_config_get_rect (parent->config);
+              meta_window_get_client_content_rect (parent, &parent_rect);
               rect.x = parent_rect.x + acked_configuration->rel_x;
               rect.y = parent_rect.y + acked_configuration->rel_y;
             }

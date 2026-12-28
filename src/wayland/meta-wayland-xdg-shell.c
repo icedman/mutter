@@ -895,6 +895,7 @@ static void
 meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_toplevel,
                                           MetaWaylandWindowConfiguration *configuration)
 {
+  int height;
   MetaWaylandXdgSurface *xdg_surface = META_WAYLAND_XDG_SURFACE (xdg_toplevel);
   MetaWaylandXdgSurfacePrivate *xdg_surface_priv =
     meta_wayland_xdg_surface_get_instance_private (xdg_surface);
@@ -937,11 +938,14 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
       configuration->bounds_width > 0 &&
       configuration->bounds_height > 0)
     {
+      int bounds_height = configuration->bounds_height / configuration->scale;
+
       xdg_toplevel_send_configure_bounds (xdg_toplevel->resource,
                                           (configuration->bounds_width /
                                            configuration->scale),
-                                          (configuration->bounds_height /
-                                           configuration->scale));
+                                          MAX (bounds_height -
+                                               configuration->decoration_height,
+                                               1));
     }
 
   if (!xdg_surface_priv->configure_sent &&
@@ -963,9 +967,13 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
       wl_array_release (&wm_capabilities);
     }
 
+  height = configuration->height / configuration->scale;
+  if (height > 0)
+    height = MAX (height - configuration->decoration_height, 1);
+
   xdg_toplevel_send_configure (xdg_toplevel->resource,
                                configuration->width / configuration->scale,
-                               configuration->height / configuration->scale,
+                               height,
                                &states);
   wl_array_release (&states);
 
@@ -2592,7 +2600,8 @@ meta_wayland_xdg_positioner_to_placement (MetaWaylandXdgPositioner *xdg_position
 {
   MtkRectangle parent_rect;
 
-  meta_window_get_frame_rect (parent_window, &parent_rect);
+  /* Popup positions are relative to the window geometry, below any titlebar. */
+  meta_window_get_client_content_rect (parent_window, &parent_rect);
 
   if (xdg_positioner->acked_parent_configure)
     {
@@ -2611,14 +2620,17 @@ meta_wayland_xdg_positioner_to_placement (MetaWaylandXdgPositioner *xdg_position
               if (configuration->has_position)
                 {
                   parent_rect.x = configuration->x;
-                  parent_rect.y = configuration->y;
+                  parent_rect.y = (configuration->y +
+                                   configuration->decoration_height *
+                                   configuration->scale);
                 }
               if (configuration->has_size)
                 {
                   parent_rect.width =
                     configuration->width / configuration->scale;
                   parent_rect.height =
-                    configuration->height / configuration->scale;
+                    configuration->height / configuration->scale -
+                    configuration->decoration_height;
                 }
             }
           else if (xdg_positioner->has_parent_size)

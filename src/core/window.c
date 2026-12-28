@@ -189,6 +189,8 @@ typedef struct _MetaWindowPrivate
   GHashTable *external_constraints;
 } MetaWindowPrivate;
 
+static int get_requested_decoration_height (MetaWindow *window);
+
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (MetaWindow, meta_window, G_TYPE_OBJECT,
                                   G_ADD_PRIVATE (MetaWindow)
                                   G_IMPLEMENT_INTERFACE (G_TYPE_INITABLE,
@@ -4740,6 +4742,49 @@ meta_window_get_buffer_rect (const MetaWindow *window,
   *rect = window->buffer_rect;
 }
 
+static int
+get_requested_decoration_height (MetaWindow *window)
+{
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
+      window->decoration_height_requested > 0 &&
+      !meta_window_is_fullscreen (window))
+    {
+      return (window->decoration_height_requested *
+              meta_window_wayland_get_geometry_scale (window));
+    }
+
+  return 0;
+}
+
+int
+meta_window_get_decoration_height (MetaWindow *window)
+{
+  if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
+      window->decoration_height_applied > 0)
+    {
+      return (window->decoration_height_applied *
+              meta_window_wayland_get_geometry_scale (window));
+    }
+
+  return 0;
+}
+
+void
+meta_window_set_decoration_height (MetaWindow *window,
+                                   int         height)
+{
+  g_return_if_fail (META_IS_WINDOW (window));
+  g_return_if_fail (height >= 0);
+
+  if (window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND ||
+      window->decoration_height_requested == height)
+    return;
+
+  window->decoration_height_requested = height;
+
+  meta_window_wayland_decoration_changed (window);
+}
+
 /**
  * meta_window_client_rect_to_frame_rect:
  * @window: a #MetaWindow
@@ -4782,13 +4827,19 @@ meta_window_client_rect_to_frame_rect (MetaWindow   *window,
 #endif
   {
     const MetaFrameBorder *extents = &window->custom_frame_extents;
+    int decoration = get_requested_decoration_height (window);
 
     frame_rect->x += extents->left;
-    frame_rect->y += extents->top;
+    frame_rect->y += extents->top - decoration;
     if (frame_rect->width != G_MAXINT)
       frame_rect->width -= extents->left + extents->right;
     if (frame_rect->height != G_MAXINT)
-      frame_rect->height -= extents->top + extents->bottom;
+      {
+        /* A height of 0 means unset, keep it that way. */
+        if (frame_rect->height == 0)
+          decoration = 0;
+        frame_rect->height -= extents->top + extents->bottom - decoration;
+      }
   }
 }
 
@@ -4828,11 +4879,12 @@ meta_window_frame_rect_to_client_rect (MetaWindow   *window,
 #endif
   {
     const MetaFrameBorder *extents = &window->custom_frame_extents;
+    int decoration = get_requested_decoration_height (window);
 
     client_rect->x -= extents->left;
-    client_rect->y -= extents->top;
+    client_rect->y -= extents->top - decoration;
     client_rect->width += extents->left + extents->right;
-    client_rect->height += extents->top + extents->bottom;
+    client_rect->height += extents->top + extents->bottom - decoration;
   }
 }
 
@@ -8748,6 +8800,9 @@ meta_window_get_client_content_rect (MetaWindow   *window,
       meta_window_x11_is_ssd (window))
     meta_window_frame_rect_to_client_rect (window, rect, rect);
 #endif
+
+  rect->y += meta_window_get_decoration_height (window);
+  rect->height -= meta_window_get_decoration_height (window);
 }
 
 void

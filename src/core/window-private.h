@@ -331,6 +331,12 @@ struct _MetaWindow
 
   MetaFrameBorder custom_frame_extents;
 
+  /* Height of a compositor drawn titlebar at the top of the frame rect, in
+   * logical pixels. "Requested" goes into new configurations; "applied" is what
+   * the client has acknowledged and committed. Wayland only. */
+  int decoration_height_requested;
+  int decoration_height_applied;
+
   /* The rectangles here are in "frame rect" coordinates. See the
    * comment at the top of meta_window_move_resize_internal() for more
    * information. */

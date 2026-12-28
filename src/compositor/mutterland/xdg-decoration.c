@@ -10,8 +10,10 @@
 /*
  * xdg-decoration-unstable-v1 for the default plugin.
  *
- * The compositor always decides the mode (client preference is advisory):
+ * The compositor decides the mode. With titlebars enabled an explicit request
+ * for client-side decoration is honoured; otherwise preference is ignored:
  *  MUTTER_XDG_DECORATION=server (default) -> SERVER_SIDE
+ *  (unset, with "ssd": false configured)  -> CLIENT_SIDE
  *  MUTTER_XDG_DECORATION=client           -> CLIENT_SIDE
  *  MUTTER_XDG_DECORATION=off              -> global not advertised
  *
@@ -22,6 +24,7 @@
 #include "config.h"
 
 #include "compositor/mutterland/surface-state.h"
+#include "compositor/mutterland/titlebar.h"
 #include "compositor/mutterland/xdg-decoration.h"
 
 #include <wayland-server-core.h>
@@ -52,6 +55,7 @@ typedef struct _ToplevelDecoration
   struct wl_resource *resource;
   MetaWaylandSurface *surface;        /* NULL once the wl_surface is gone */
   uint32_t mode;                      /* last mode sent to the client */
+  uint32_t client_mode;               /* requested, 0 for no preference */
 } ToplevelDecoration;
 
 static GQuark quark_toplevel_decoration = 0;
@@ -88,6 +92,13 @@ static void
 send_mode (ToplevelDecoration *decoration)
 {
   decoration->mode = policy_mode (current_policy);
+  /* "ssd": false in the config, unless the environment says otherwise. */
+  if (meta_titlebar_ssd_disabled () && !g_getenv ("MUTTER_XDG_DECORATION"))
+    decoration->mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+  /* A client asking for this usually draws its own bar: don't add one. */
+  if (meta_titlebar_enabled () &&
+      decoration->client_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE)
+    decoration->mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
   zxdg_toplevel_decoration_v1_send_configure (decoration->resource,
                                               decoration->mode);
 }
@@ -117,6 +128,19 @@ queue_toplevel_configure (ToplevelDecoration *decoration)
 }
 
 static void
+update_titlebar (MetaWaylandSurface *surface)
+{
+  MetaWindow *window;
+
+  if (!surface)
+    return;
+
+  window = meta_wayland_surface_get_window (surface);
+  if (window)
+    meta_titlebar_update (window);
+}
+
+static void
 toplevel_decoration_destructor (struct wl_resource *resource)
 {
   ToplevelDecoration *decoration = wl_resource_get_user_data (resource);
@@ -141,7 +165,13 @@ static void
 toplevel_decoration_destroy (struct wl_client   *client,
                              struct wl_resource *resource)
 {
+  ToplevelDecoration *decoration = wl_resource_get_user_data (resource);
+  MetaWaylandSurface *surface = decoration->surface;
+
   wl_resource_destroy (resource);
+  /* Back to no server-side decoration. Only for this request: on disconnect
+   * the toplevel may be half destroyed already. */
+  update_titlebar (surface);
 }
 
 static void
@@ -163,7 +193,10 @@ toplevel_decoration_set_mode (struct wl_client   *client,
       return;
     }
 
+  decoration->client_mode = mode;
   send_mode (decoration);
+  /* The height first, so that no configure carries the old one. */
+  update_titlebar (decoration->surface);
   queue_toplevel_configure (decoration);
 }
 
@@ -173,7 +206,9 @@ toplevel_decoration_unset_mode (struct wl_client   *client,
 {
   ToplevelDecoration *decoration = wl_resource_get_user_data (resource);
 
+  decoration->client_mode = 0;
   send_mode (decoration);
+  update_titlebar (decoration->surface);
   queue_toplevel_configure (decoration);
 }
 
@@ -249,6 +284,7 @@ manager_get_toplevel_decoration (struct wl_client   *client,
 
   /* Followed by the toplevel's first xdg_surface.configure. */
   send_mode (decoration);
+  update_titlebar (surface);
 }
 
 static const struct zxdg_decoration_manager_v1_interface manager_interface =

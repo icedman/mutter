@@ -24,11 +24,11 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 | `background` | Re-read, and also hot-reloaded when the file changes |
 | `ipc.allow_exec` | Re-read |
 
-Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `window_behavior`, `protocols`, `autostart`, `session_lock`, `idle_inhibit`, and the other `ipc` keys.
+Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `ssd`, `titlebar`, `window_behavior`, `protocols`, `autostart`, `session_lock`, `idle_inhibit`, and the other `ipc` keys.
 
 **All or nothing.** The file is checked before anything changes. If it is missing, is not valid JSON, has `layout` not an object, `rules` not an array, or any binding malformed or naming an unknown command, the reload is rejected, a message is logged and the current settings stay. An individual bad rule is skipped with a warning (as at startup). A key that cannot be grabbed (invalid or already taken) is skipped with a warning. Test: `agents/test-config-reload.sh`.
 
-Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [idle_inhibit](#idle_inhibit) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
+Sections: [autostart](#autostart--environment) · [layout](#layout) · [rules](#rules) · [bindings / vars](#bindings--vars) · [gestures](#gestures) · [animations](#animations) · [border](#border) · [ssd and titlebar](#ssd-and-titlebar) · [window behavior](#window-behavior) · [protocols](#protocols) · [session_lock](#session_lock) · [idle_inhibit](#idle_inhibit) · [ipc](#ipc) · [background](#background) · [environment variables](#environment-variables) · [commands](#commands)
 
 ---
 
@@ -170,6 +170,33 @@ Server-side window border (`border` object). Env `MUTTER_BORDER` (`key=value,key
 
 Values may be given as JSON strings, numbers or booleans.
 
+## ssd and titlebar
+
+Top-level `ssd` (bool, not set by default) switches server-side decoration:
+
+| `ssd` | Apps using `xdg-decoration` are told | Titlebar |
+|---|---|---|
+| `true` | server-side; an explicit request for client-side is honoured | yes |
+| `false` | client-side, so they draw their own | no |
+| not set | server-side | no (border only) |
+
+`MUTTER_XDG_DECORATION`, when set, overrides what apps are told. The `titlebar` object styles the bar. The bar shows the title and window buttons ([XDG-DECORATION.md](XDG-DECORATION.md#plan-titlebars)). Read once at start. Corners follow `border.radius`.
+
+| Key | Type | Default | Values / range |
+|---|---|---|---|
+| `height` | integer, px | `30` | 8–128 |
+| `floating`, `tiled`, `maximized` | bool | `true` | which window states get a bar |
+| `color`, `color_unfocused` | color | `#3b4252`, `#2e3440` | `#rrggbb` or `#rrggbbaa` |
+| `shading` | string | `"solid"` | `"solid"`, `"vertical"`, `"horizontal"`, as for `background` |
+| `color2`, `color2_unfocused` | color | same as `color` | gradient end, when `shading` is not solid |
+| `text_color`, `text_color_unfocused` | color | `#eceff4`, `#9aa4b8` | title and button glyphs |
+| `font` | string | `"Sans Bold 10"` | title font |
+| `buttons` | string | `":minimize,maximize,close"` | left of the `:` goes left, right of it right; names `minimize`, `maximize`, `close`; `""` for none |
+
+Stacked tiles (with tab bars) and fullscreen windows never get a titlebar.
+
+Drag the bar (or touch it) to move. Buttons act on release, so slide off to cancel. Double, middle and right click follow `org.gnome.desktop.wm.preferences` `action-{double,middle,right}-click-titlebar` (toggle maximize, minimize and lower; there is no window menu), and `maximize_on_double_click: false` turns the double click off. Buttons the window cannot use are hidden.
+
 ### GSettings keybindings are ignored
 
 When the config has a `bindings` array, every key in
@@ -252,7 +279,7 @@ When `background` is absent the GSettings background is used. This is the only s
 | Variable | Values | Default |
 |---|---|---|
 | `MUTTER_BORDER` | `thickness=3,radius=10,color=#88c0d0,...` (same keys as [border](#border)) | unset |
-| `MUTTER_XDG_DECORATION` | `server`, `client`, `off` (no global advertised) | `server` |
+| `MUTTER_XDG_DECORATION` | `server`, `client`, `off` (no global advertised) | `server`, or `client` with [`"ssd": false`](#ssd-and-titlebar) |
 | `MUTTER_LAYER_SHELL` | `1` (all clients), `restricted` (compositor-launched clients only), `0` (off) | `1` |
 | `MUTTER_SESSION_LOCK` | `on` (all clients see `ext_session_lock_manager_v1`), `restricted` (compositor-launched clients only), `off` (no global); see [SESSION-LOCK.md](SESSION-LOCK.md) | `on` |
 | `MUTTER_SESSION_LOCK_COMMAND` | locker command run on logind `Lock` / before sleep (overrides config `session_lock.command`) | unset |

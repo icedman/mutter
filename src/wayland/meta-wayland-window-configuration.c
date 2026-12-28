@@ -72,6 +72,8 @@ meta_wayland_window_configuration_new (MetaWindow          *window,
     meta_window_wayland_is_resize (wl_window, rect.width, rect.height);
   configuration->width = rect.width;
   configuration->height = rect.height;
+  if (!meta_window_config_get_is_fullscreen (configuration->config))
+    configuration->decoration_height = window->decoration_height_requested;
 
   return configuration;
 }
@@ -128,6 +130,7 @@ meta_wayland_window_configuration_new_from_other (MetaWaylandWindowConfiguration
     .is_resizing = other->is_resizing,
     .width = other->width,
     .height = other->height,
+    .decoration_height = other->decoration_height,
     .scale = other->scale,
     .gravity = other->gravity,
     .flags = other->flags,
@@ -177,6 +180,7 @@ meta_wayland_window_configuration_is_equivalent (MetaWaylandWindowConfiguration 
           configuration->is_resizing == other->is_resizing &&
           configuration->width == other->width &&
           configuration->height == other->height &&
+          configuration->decoration_height == other->decoration_height &&
           configuration->scale == other->scale &&
           configuration->gravity == other->gravity &&
           configuration->flags == other->flags &&

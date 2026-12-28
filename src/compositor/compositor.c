@@ -1453,7 +1453,8 @@ meta_compositor_flash_window (MetaCompositor *compositor,
   clutter_actor_set_size (flash, width, height);
   clutter_actor_set_position (flash,
                               window->custom_frame_extents.left,
-                              window->custom_frame_extents.top);
+                              window->custom_frame_extents.top -
+                              meta_window_get_decoration_height (window));
   clutter_actor_set_opacity (flash, 0);
   clutter_actor_add_child (window_actor, flash);
 

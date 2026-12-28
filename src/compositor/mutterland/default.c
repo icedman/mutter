@@ -60,6 +60,7 @@
 #include "compositor/mutterland/layout-manager.h"
 #include "compositor/mutterland/workspace-grab.h"
 #include "compositor/mutterland/session-lock.h"
+#include "compositor/mutterland/titlebar.h"
 #include "compositor/mutterland/xdg-decoration.h"
 #include "compositor/mutterland/idle-notify.h"
 
@@ -171,6 +172,7 @@ struct _MetaDefaultPluginPrivate
   MetaIpc *ipc;
   MetaAutostart *autostart;
   MetaXdgDecoration *xdg_decoration;
+  MetaTitlebar *titlebar;
   MetaIdleNotify *idle_notify;
   MetaOutputManagement *output_management;
   MetaGammaControl *gamma_control;
@@ -249,6 +251,7 @@ meta_default_plugin_finalize (GObject *object)
   g_clear_pointer (&priv->output_management, meta_output_management_free);
   g_clear_pointer (&priv->idle_notify, meta_idle_notify_free);
   g_clear_pointer (&priv->xdg_decoration, meta_xdg_decoration_free);
+  g_clear_pointer (&priv->titlebar, meta_titlebar_free);
   g_clear_pointer (&priv->keymap_description, meta_keymap_description_unref);
 
   G_OBJECT_CLASS (meta_default_plugin_parent_class)->finalize (object);
@@ -564,6 +567,7 @@ start (MetaPlugin *plugin)
   init_keymap (self, backend);
 
   self->priv->layer_shell = meta_layer_shell_new (plugin);
+  self->priv->titlebar = meta_titlebar_new (plugin);
   self->priv->xdg_decoration = meta_xdg_decoration_new (plugin);
   self->priv->idle_notify = meta_idle_notify_new (plugin);
   self->priv->output_management = meta_output_management_new (plugin);
@@ -1398,6 +1402,8 @@ map (MetaPlugin *plugin, MetaWindowActor *window_actor)
 
   /* Before the border: the blur effect must be first in the effect list. */
   meta_background_effect_window_mapped (priv->background_effect, meta_window);
+  /* Before the border, so that it sees the bar. */
+  meta_titlebar_window_mapped (window_actor);
   meta_window_border_attach (window_actor, &priv->border_style);
 
   if (priv->layout)

@@ -4259,6 +4259,26 @@ meta_layout_manager_free (MetaLayoutManager *self)
   g_free (self);
 }
 
+MetaLayoutPlacement
+meta_layout_manager_window_placement (MetaLayoutManager *self,
+                                      MetaWindow        *window)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+  LWorkspace *ws;
+
+  if (!lw || lw->floating)
+    return META_LAYOUT_PLACEMENT_FLOATING;
+
+  ws = lwin_workspace (self, lw);
+  if (!ws || !ws_uses_tree (ws) || !layout_tree_contains (ws->tree, lw))
+    return META_LAYOUT_PLACEMENT_FLOATING;
+
+  if (self->tab_height > 0 && layout_tree_is_stacked (ws->tree, lw))
+    return META_LAYOUT_PLACEMENT_STACKED;
+
+  return META_LAYOUT_PLACEMENT_TILED;
+}
+
 MetaLayoutManager *
 meta_layout_manager_get (void)
 {

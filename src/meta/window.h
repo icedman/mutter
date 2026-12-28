@@ -119,6 +119,29 @@ META_EXPORT
 void meta_window_get_buffer_rect (const MetaWindow *window,
                                   MtkRectangle     *rect);
 
+/**
+ * meta_window_set_decoration_height:
+ * @window: a Wayland #MetaWindow
+ * @height: titlebar height in logical pixels, 0 for none
+ *
+ * Reserves space at the top of the frame rect for a titlebar drawn by the
+ * compositor. The client is configured that much shorter than the frame, and
+ * the change applies once it has committed the new size.
+ */
+META_EXPORT
+void meta_window_set_decoration_height (MetaWindow *window,
+                                        int         height);
+
+/**
+ * meta_window_get_decoration_height:
+ * @window: a #MetaWindow
+ *
+ * Returns: the height in stage pixels currently reserved at the top of the
+ * frame rect.
+ */
+META_EXPORT
+int meta_window_get_decoration_height (MetaWindow *window);
+
 META_EXPORT
 void meta_window_get_frame_rect (const MetaWindow *window,
                                 MtkRectangle      *rect);

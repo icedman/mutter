@@ -950,7 +950,8 @@ constrain_custom_rule (MetaWindow         *window,
     return TRUE;
 
   parent = meta_window_get_transient_for (window);
-  parent_rect = meta_window_config_get_rect (parent->config);
+  /* Popups are placed relative to the window geometry, below any titlebar. */
+  meta_window_get_client_content_rect (parent, &parent_rect);
   if (window->placement.state == META_PLACEMENT_STATE_CONSTRAINED_FINISHED)
     {
       placement_rule->parent_rect.x = parent_rect.x;
@@ -1990,6 +1991,12 @@ constrain_titlebar_visible (MetaWindow         *window,
       vert_amount_onscreen = borders.visible.top;
     }
 #endif
+  if (meta_window_get_decoration_height (window) > 0)
+    {
+      bottom_amount =
+        info->current.height - meta_window_get_decoration_height (window);
+      vert_amount_onscreen = meta_window_get_decoration_height (window);
+    }
 
   /* Extend the region, have a helper function handle the constraint,
    * then return the region to its original size.
@@ -2072,6 +2079,12 @@ constrain_partially_onscreen (MetaWindow         *window,
       vert_amount_onscreen = borders.visible.top;
     }
 #endif
+  if (meta_window_get_decoration_height (window) > 0)
+    {
+      bottom_amount =
+        info->current.height - meta_window_get_decoration_height (window);
+      vert_amount_onscreen = meta_window_get_decoration_height (window);
+    }
 
   /* Extend the region, have a helper function handle the constraint,
    * then return the region to its original size.

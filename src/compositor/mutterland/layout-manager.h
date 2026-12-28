@@ -44,6 +44,17 @@ gboolean        meta_layout_mode_from_name (const char *name, MetaLayoutMode *ou
 MetaLayoutManager * meta_layout_manager_new  (MetaPlugin *plugin);
 void                meta_layout_manager_free (MetaLayoutManager *manager);
 
+typedef enum
+{
+  META_LAYOUT_PLACEMENT_FLOATING,
+  META_LAYOUT_PLACEMENT_TILED,
+  META_LAYOUT_PLACEMENT_STACKED, /* shares a tile, under a tab bar */
+} MetaLayoutPlacement;
+
+/* How the layout places @window now. */
+MetaLayoutPlacement meta_layout_manager_window_placement (MetaLayoutManager *manager,
+                                                          MetaWindow        *window);
+
 /* The active manager, or NULL if the layout system is disabled. */
 MetaLayoutManager * meta_layout_manager_get (void);
 

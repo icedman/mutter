@@ -85,7 +85,7 @@ update_uniforms (ClutterOffscreenEffect *offscreen_effect,
     clutter_actor_meta_get_actor (CLUTTER_ACTOR_META (effect));
   MetaWindow *window;
   MtkRectangle frame_rect, buffer_rect;
-  float tex_w, tex_h, scale, off_x, off_y;
+  float tex_w, tex_h, scale, off_x, off_y, top = 0.0f;
   const float *rgba;
   float tex_size[2], frame[4], params[2], color[4];
 
@@ -114,8 +114,11 @@ update_uniforms (ClutterOffscreenEffect *offscreen_effect,
     clutter_actor_get_allocation_box (actor, &ab);
     w = ab.x2 - ab.x1;
     h = ab.y2 - ab.y1;
+    /* A titlebar reaching above the actor extends the paint volume. */
+    if (meta_window_get_decoration_height (window) > 0)
+      top = MIN (0.0f, (float) (frame_rect.y - buffer_rect.y));
     off_x = (float) (int) (ceilf (w + 0.75f) - nearbyintf (w) - 3.0f);
-    off_y = (float) (int) (ceilf (h + 0.75f) - nearbyintf (h) - 3.0f);
+    off_y = (float) (int) (ceilf (h + 0.75f) - nearbyintf (h - top) - 3.0f);
   }
 
   tex_size[0] = tex_w;
@@ -243,6 +246,11 @@ static gboolean
 window_is_eligible (MetaWindow            *window,
                     const MetaBorderStyle *style)
 {
+  /* Titlebar and content are rounded together, dialogs too. */
+  if (meta_window_get_decoration_height (window) > 0 &&
+      !meta_window_is_fullscreen (window))
+    return style->thickness > 0.0f || style->radius > 0.0f;
+
   if (style->thickness <= 0.0f)
     return FALSE;
   if (meta_window_get_client_type (window) != META_WINDOW_CLIENT_TYPE_WAYLAND)
@@ -453,6 +461,9 @@ layout_handles (MetaWindowActor       *window_actor,
           /* Drag strip directly below the top resize edge. */
           hy = y + g;
           hh = MIN (style->drag_height, MAX (h - 2 * g, 0));
+          /* The titlebar replaces the strip. */
+          if (meta_window_get_decoration_height (window) > 0)
+            hh = 0;
           clutter_actor_set_reactive (set->handle[i], hh > 0);
         }
       else if (i == H_N || i == H_S)
@@ -603,7 +614,10 @@ meta_window_border_detach (MetaWindowActor *window_actor)
   remove_handles (window_actor);
   /* Style data stays; handlers become no-ops via sync on a detached style. */
   if (get_style_data (window_actor))
-    get_style_data (window_actor)->thickness = 0.0f;
+    {
+      get_style_data (window_actor)->thickness = 0.0f;
+      get_style_data (window_actor)->radius = 0.0f;
+    }
 }
 
 /* ---- style parsing ---- */
