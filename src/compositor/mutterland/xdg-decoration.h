@@ -19,3 +19,6 @@ void                meta_xdg_decoration_free (MetaXdgDecoration *decoration);
 
 /* TRUE if the client of @window negotiated server-side decoration. */
 gboolean            meta_xdg_decoration_window_is_ssd (MetaWindow *window);
+
+/* Sends the new mode to toplevels for which a config change altered it. */
+void meta_xdg_decoration_reload (void);

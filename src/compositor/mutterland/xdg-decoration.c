@@ -35,6 +35,7 @@
 #include "meta/meta-wayland-surface.h"
 #include "wayland/meta-wayland-surface-private.h"
 #include "wayland/meta-wayland-xdg-shell.h"
+#include "wayland/meta-window-wayland.h"
 
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 
@@ -61,6 +62,8 @@ typedef struct _ToplevelDecoration
 static GQuark quark_toplevel_decoration = 0;
 /* Resources outlive the plugin's MetaXdgDecoration, so don't point at it. */
 static DecorationPolicy current_policy = DECORATION_POLICY_OFF;
+/* All decoration objects, to tell them about a new "ssd". */
+static GList *decorations;
 
 static DecorationPolicy
 get_policy (void)
@@ -88,43 +91,46 @@ policy_mode (DecorationPolicy policy)
     : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 }
 
-static void
-send_mode (ToplevelDecoration *decoration)
+static uint32_t
+decide_mode (ToplevelDecoration *decoration)
 {
-  decoration->mode = policy_mode (current_policy);
+  uint32_t mode = policy_mode (current_policy);
+
   /* "ssd": false in the config, unless the environment says otherwise. */
   if (meta_titlebar_ssd_disabled () && !g_getenv ("MUTTER_XDG_DECORATION"))
-    decoration->mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
   /* A client asking for this usually draws its own bar: don't add one. */
   if (meta_titlebar_enabled () &&
       decoration->client_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE)
-    decoration->mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+
+  return mode;
+}
+
+static void
+send_mode (ToplevelDecoration *decoration)
+{
+  decoration->mode = decide_mode (decoration);
   zxdg_toplevel_decoration_v1_send_configure (decoration->resource,
                                               decoration->mode);
 }
 
 /*
- * Make the client see an xdg_surface.configure after a decoration configure.
- * For the initial negotiation the first configure follows the first commit
- * anyway; for later requests re-apply the current frame rect so that Mutter
- * emits a configure with a new serial.
+ * A decoration configure takes effect with an xdg_surface.configure. For the
+ * initial negotiation the first one follows the first commit anyway; later
+ * changes need one even if the window stays as it is.
  */
 static void
 queue_toplevel_configure (ToplevelDecoration *decoration)
 {
   MetaWindow *window;
-  MtkRectangle rect;
 
   if (!decoration->surface)
     return;
 
   window = meta_wayland_surface_get_window (decoration->surface);
-  if (!window)
-    return;
-
-  meta_window_get_frame_rect (window, &rect);
-  meta_window_move_resize_frame (window, FALSE,
-                                 rect.x, rect.y, rect.width, rect.height);
+  if (window)
+    meta_window_wayland_reconfigure (window);
 }
 
 static void
@@ -151,6 +157,7 @@ toplevel_decoration_destructor (struct wl_resource *resource)
                             quark_toplevel_decoration);
     }
 
+  decorations = g_list_remove (decorations, decoration);
   g_free (decoration);
 }
 
@@ -254,6 +261,7 @@ manager_get_toplevel_decoration (struct wl_client   *client,
                                   &toplevel_decoration_interface,
                                   decoration,
                                   toplevel_decoration_destructor);
+  decorations = g_list_prepend (decorations, decoration);
 
   /* Toplevel already destroyed: leave an inert object behind. */
   if (!surface)
@@ -352,6 +360,24 @@ meta_xdg_decoration_free (MetaXdgDecoration *decoration)
 
   g_clear_pointer (&decoration->global, wl_global_destroy);
   g_free (decoration);
+}
+
+void
+meta_xdg_decoration_reload (void)
+{
+  GList *l;
+
+  for (l = decorations; l; l = l->next)
+    {
+      ToplevelDecoration *decoration = l->data;
+
+      if (!decoration->surface || decide_mode (decoration) == decoration->mode)
+        continue;
+
+      send_mode (decoration);
+      update_titlebar (decoration->surface);
+      queue_toplevel_configure (decoration);
+    }
 }
 
 gboolean

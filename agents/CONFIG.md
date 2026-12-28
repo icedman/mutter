@@ -7,7 +7,7 @@ Every config key, environment variable and command of Mutterland.
 File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/config.json`). A ready-to-copy sample is `agents/mutterland.json`.
 
 - Top level must be a JSON object. Unknown keys are ignored; invalid values are warned about and ignored (defaults kept).
-- Each feature reads the file independently, **once at plugin start** (autostart included), so restart the compositor to apply changes, except for [reloading](#reloading) and [background](#background), which is also watched and hot-reloaded on file change (about 200 ms).
+- Each feature reads the file independently, **once at plugin start** (autostart included), so restart the compositor to apply changes, except for [reloading](#reloading). [background](#background), `border`, `ssd` and `titlebar` are also watched and hot-reloaded on file change (about 200 ms).
 - Precedence where an env var exists: defaults < config file < env var.
 - Colors are `#RRGGBB` or `#RRGGBBAA`.
 
@@ -23,8 +23,9 @@ File: `$XDG_CONFIG_HOME/mutterland/config.json` (usually `~/.config/mutterland/c
 | `animations` | Re-read |
 | `background` | Re-read, and also hot-reloaded when the file changes |
 | `ipc.allow_exec` | Re-read |
+| `border`, `ssd`, `titlebar` | Applied to open windows, and also hot-reloaded when the file changes. A missing or invalid file changes nothing. A rejected reload (below) does not stop these. |
 
-Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `border`, `ssd`, `titlebar`, `window_behavior`, `protocols`, `autostart`, `session_lock`, `idle_inhibit`, and the other `ipc` keys.
+Not reloaded (restart needed): `layout.enabled`, `layout.workspaces`, `layout.default`, `gestures`, `window_behavior`, `protocols`, `autostart`, `session_lock`, `idle_inhibit`, and the other `ipc` keys.
 
 **All or nothing.** The file is checked before anything changes. If it is missing, is not valid JSON, has `layout` not an object, `rules` not an array, or any binding malformed or naming an unknown command, the reload is rejected, a message is logged and the current settings stay. An individual bad rule is skipped with a warning (as at startup). A key that cannot be grabbed (invalid or already taken) is skipped with a warning. Test: `agents/test-config-reload.sh`.
 
@@ -180,7 +181,7 @@ Top-level `ssd` (bool, not set by default) switches server-side decoration:
 | `false` | client-side, so they draw their own | no, and no border or drag strip either; edges still resize (1 px) |
 | not set | server-side | no (border only) |
 
-`MUTTER_XDG_DECORATION`, when set, overrides what apps are told. The `titlebar` object styles the bar. The bar shows the title and window buttons ([XDG-DECORATION.md](XDG-DECORATION.md#plan-titlebars)). Read once at start. Corners follow `border.radius`.
+`MUTTER_XDG_DECORATION`, when set, overrides what apps are told. The `titlebar` object styles the bar. The bar shows the title and window buttons ([XDG-DECORATION.md](XDG-DECORATION.md#plan-titlebars)). Changes apply to open windows. Corners follow `border.radius`.
 
 | Key | Type | Default | Values / range |
 |---|---|---|---|
@@ -191,9 +192,12 @@ Top-level `ssd` (bool, not set by default) switches server-side decoration:
 | `color2`, `color2_unfocused` | color | same as `color` | gradient end, when `shading` is not solid |
 | `text_color`, `text_color_unfocused` | color | `#eceff4`, `#9aa4b8` | title and button glyphs |
 | `font` | string | `"Sans Bold 10"` | title font |
+| `gtk_colors` | bool | `false` | take the bar colours from the GTK stylesheet, see below |
 | `buttons` | string | `":minimize,maximize,close"` | left of the `:` goes left, right of it right; names `minimize`, `maximize`, `close`; `""` for none |
 
 Stacked tiles (with tab bars) and fullscreen windows never get a titlebar.
+
+With `gtk_colors`, the `@define-color` values of `gtk-3.0/gtk.css` and then `gtk-4.0/gtk.css` in the config directory (4.0 wins), including `@import`ed files, give `color` (`headerbar_bg_color`), `color_unfocused` (`headerbar_backdrop_color`) and `text_color` (`headerbar_fg_color`), with the GTK 3 `theme_*` names as fallback. The unfocused text is dimmed. A colour key set in `titlebar` wins over the theme. Functions such as `shade()` or `mix()` are not evaluated and leave the default. Changes to `.css` files in those two directories apply live; a stylesheet linked from elsewhere is only re-read with the next reload.
 
 Drag the bar (or touch it) to move. Buttons act on release, so slide off to cancel. Double, middle and right click follow `org.gnome.desktop.wm.preferences` `action-{double,middle,right}-click-titlebar` (toggle maximize, minimize and lower; there is no window menu), and `maximize_on_double_click: false` turns the double click off. Buttons the window cannot use are hidden.
 
@@ -272,7 +276,7 @@ Any process on the session bus (or, with `socket`, any process of the same user)
 | `shading` | string | `"solid"` | `"solid"`, `"vertical"`, `"horizontal"` |
 | `vignette` | bool | `false` | |
 
-When `background` is absent the GSettings background is used. This is the only section that hot-reloads; saving the file re-applies it without a restart.
+When `background` is absent the GSettings background is used. Like `border`, `ssd` and `titlebar`, it hot-reloads; saving the file re-applies it without a restart.
 
 ## environment variables
 

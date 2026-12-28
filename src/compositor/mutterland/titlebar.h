@@ -27,6 +27,9 @@ void           meta_titlebar_free (MetaTitlebar *titlebar);
 /* "ssd": true, draw titlebars. */
 gboolean meta_titlebar_enabled (void);
 
+/* "titlebar": { "gtk_colors": true }. */
+gboolean meta_titlebar_uses_gtk_colors (void);
+
 /* "ssd": false, clients are told to draw their own. */
 gboolean meta_titlebar_ssd_disabled (void);
 
@@ -34,3 +37,9 @@ gboolean meta_titlebar_ssd_disabled (void);
 void meta_titlebar_update (MetaWindow *window);
 
 void meta_titlebar_window_mapped (MetaWindowActor *window_actor);
+
+/* Reads the config again. Follow with meta_titlebar_update() on all windows and
+ * meta_titlebar_window_reload() on their actors. */
+void meta_titlebar_reload (MetaTitlebar *titlebar);
+
+void meta_titlebar_window_reload (MetaWindowActor *window_actor);

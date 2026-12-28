@@ -24,9 +24,13 @@
 #include "compositor/mutterland/titlebar.h"
 #include "compositor/mutterland/window-behavior.h"
 #include "compositor/mutterland/xdg-decoration.h"
+#include "meta/compositor.h"
+#include "meta/display.h"
+#include "meta/meta-later.h"
 #include "meta/window.h"
 
 #define BORDER_EFFECT_NAME "meta-window-border"
+#define RELAYOUT_PENDING "-meta-window-border-relayout"
 
 static const char *border_glsl_declarations =
   "uniform vec2 border_tex_size;\n"
@@ -306,28 +310,26 @@ window_has_border (MetaWindow            *window,
   return style->thickness > 0.0f;
 }
 
+static GQuark
+style_quark (void)
+{
+  return g_quark_from_static_string ("-meta-window-border-style");
+}
+
 static MetaBorderStyle *
 get_style_data (MetaWindowActor *window_actor)
 {
-  static GQuark quark = 0;
-
-  if (!quark)
-    quark = g_quark_from_static_string ("-meta-window-border-style");
-
-  return g_object_get_qdata (G_OBJECT (window_actor), quark);
+  return g_object_get_qdata (G_OBJECT (window_actor), style_quark ());
 }
 
+/* NULL @style forgets it. */
 static void
 set_style_data (MetaWindowActor       *window_actor,
                 const MetaBorderStyle *style)
 {
-  static GQuark quark = 0;
-
-  if (!quark)
-    quark = g_quark_from_static_string ("-meta-window-border-style");
-
-  g_object_set_qdata_full (G_OBJECT (window_actor), quark,
-                           g_memdup2 (style, sizeof (*style)), g_free);
+  g_object_set_qdata_full (G_OBJECT (window_actor), style_quark (),
+                           style ? g_memdup2 (style, sizeof (*style)) : NULL,
+                           g_free);
 }
 
 /* ---- resize handles ----
@@ -620,6 +622,46 @@ sync_effect (MetaWindowActor *window_actor)
     remove_handles (window_actor);
 }
 
+static gboolean
+relayout_handles_later (gpointer user_data)
+{
+  MetaWindowActor *window_actor = user_data;
+  MetaBorderStyle *style;
+
+  g_object_set_data (G_OBJECT (window_actor), RELAYOUT_PENDING, NULL);
+
+  style = get_style_data (window_actor);
+  if (style)
+    layout_handles (window_actor, style);
+
+  return G_SOURCE_REMOVE;
+}
+
+/*
+ * The handles are placed relative to the surface, which can move inside an
+ * unchanged frame: a client switching decoration modes, or changing its
+ * shadow. Deferred, as this is called while the stage allocates.
+ */
+static void
+on_actor_allocation_changed (MetaWindowActor *window_actor)
+{
+  MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
+  MetaDisplay *display;
+  MetaLaters *laters;
+
+  if (!window ||
+      g_object_get_data (G_OBJECT (window_actor), RELAYOUT_PENDING))
+    return;
+
+  display = meta_window_get_display (window);
+  laters = meta_compositor_get_laters (meta_display_get_compositor (display));
+  g_object_set_data (G_OBJECT (window_actor), RELAYOUT_PENDING,
+                     GINT_TO_POINTER (TRUE));
+  meta_laters_add (laters, META_LATER_BEFORE_REDRAW,
+                   relayout_handles_later,
+                   g_object_ref (window_actor), g_object_unref);
+}
+
 static void
 on_window_state_changed (GObject         *object,
                          GParamSpec      *pspec,
@@ -662,8 +704,22 @@ meta_window_border_attach (MetaWindowActor       *window_actor,
       g_signal_connect_object (window, "size-changed",
                                G_CALLBACK (on_window_size_changed),
                                window_actor, 0);
+      g_signal_connect (window_actor, "notify::allocation",
+                        G_CALLBACK (on_actor_allocation_changed), NULL);
     }
 
+  sync_effect (window_actor);
+}
+
+void
+meta_window_border_update (MetaWindowActor       *window_actor,
+                           const MetaBorderStyle *style)
+{
+  /* Never attached, or detached already. */
+  if (!get_style_data (window_actor))
+    return;
+
+  set_style_data (window_actor, style);
   sync_effect (window_actor);
 }
 
@@ -676,13 +732,8 @@ meta_window_border_detach (MetaWindowActor *window_actor)
   if (effect)
     clutter_actor_remove_effect (actor, effect);
   remove_handles (window_actor);
-  /* Style data stays; handlers become no-ops via sync on a detached style. */
-  if (get_style_data (window_actor))
-    {
-      get_style_data (window_actor)->thickness = 0.0f;
-      get_style_data (window_actor)->radius = 0.0f;
-      get_style_data (window_actor)->resize_handles = FALSE;
-    }
+  /* Without a style the signal handlers do nothing. */
+  set_style_data (window_actor, NULL);
 }
 
 /* ---- style parsing ---- */

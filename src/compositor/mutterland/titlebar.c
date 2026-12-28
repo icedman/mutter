@@ -17,6 +17,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "compositor/mutterland/gtk-colors.h"
 #include "compositor/mutterland/layout-manager.h"
 #include "compositor/mutterland/plugin-events.h"
 #include "compositor/mutterland/window-behavior.h"
@@ -71,6 +72,7 @@ struct _MetaTitlebar
   gboolean floating;
   gboolean tiled;
   gboolean maximized;
+  gboolean gtk_colors;
   gboolean vertical;            /* gradient direction */
   Fill focused;
   Fill unfocused;
@@ -767,10 +769,10 @@ meta_titlebar_window_mapped (MetaWindowActor *window_actor)
 {
   MetaWindow *window = meta_window_actor_get_meta_window (window_actor);
 
-  if (!meta_titlebar_enabled () ||
-      meta_window_get_client_type (window) != META_WINDOW_CLIENT_TYPE_WAYLAND)
+  if (meta_window_get_client_type (window) != META_WINDOW_CLIENT_TYPE_WAYLAND)
     return;
 
+  /* Also with "ssd" off, a reload can turn it on. */
   meta_titlebar_update (window);
 
   g_signal_connect_object (window, "size-changed",
@@ -784,6 +786,17 @@ meta_titlebar_window_mapped (MetaWindowActor *window_actor)
   sync_bar (window_actor);
 }
 
+void
+meta_titlebar_window_reload (MetaWindowActor *window_actor)
+{
+  ClutterActor *actor = g_object_get_data (G_OBJECT (window_actor), BAR_QUARK);
+
+  /* Buttons, font and colours are only picked up by a new bar. */
+  if (actor)
+    clutter_actor_destroy (actor);
+  sync_bar (window_actor);
+}
+
 /* ---- eligibility ---- */
 
 static gboolean
@@ -792,7 +805,7 @@ wants_titlebar (MetaWindow *window)
   MetaLayoutManager *layout = meta_layout_manager_get ();
   MetaLayoutPlacement placement = META_LAYOUT_PLACEMENT_FLOATING;
 
-  if (!meta_xdg_decoration_window_is_ssd (window))
+  if (!manager->enabled || !meta_xdg_decoration_window_is_ssd (window))
     return FALSE;
 
   if (layout)
@@ -811,7 +824,7 @@ wants_titlebar (MetaWindow *window)
 void
 meta_titlebar_update (MetaWindow *window)
 {
-  if (!meta_titlebar_enabled () ||
+  if (!manager ||
       meta_window_get_client_type (window) != META_WINDOW_CLIENT_TYPE_WAYLAND)
     return;
 
@@ -958,6 +971,52 @@ parse_buttons (MetaTitlebar *titlebar,
     }
 }
 
+static CoglColor
+mix_colors (const CoglColor *a,
+            const CoglColor *b)
+{
+  return (CoglColor) COGL_COLOR_INIT ((a->red + b->red) / 2,
+                                      (a->green + b->green) / 2,
+                                      (a->blue + b->blue) / 2,
+                                      a->alpha);
+}
+
+/* The header bar colours of the GTK theme; names without one keep the
+ * default. */
+static void
+load_gtk_colors (MetaTitlebar *titlebar)
+{
+  g_autoptr (GHashTable) colors = meta_gtk_colors_load ();
+  CoglColor text_unfocused;
+  gboolean has_bg, has_text;
+
+  /* libadwaita names first, then those of GTK 3 themes. */
+  has_bg = meta_gtk_colors_lookup (colors, "headerbar_bg_color",
+                                   &titlebar->focused.color) ||
+           meta_gtk_colors_lookup (colors, "theme_bg_color",
+                                   &titlebar->focused.color);
+  has_text = meta_gtk_colors_lookup (colors, "headerbar_fg_color",
+                                     &titlebar->focused.text) ||
+             meta_gtk_colors_lookup (colors, "theme_fg_color",
+                                     &titlebar->focused.text);
+
+  if (!meta_gtk_colors_lookup (colors, "headerbar_backdrop_color",
+                               &titlebar->unfocused.color) &&
+      !meta_gtk_colors_lookup (colors, "theme_unfocused_bg_color",
+                               &titlebar->unfocused.color) &&
+      has_bg)
+    titlebar->unfocused.color = titlebar->focused.color;
+
+  /* Dimmed: themes often give focused and unfocused the same colours, and
+   * the title is then all that shows the focus. */
+  text_unfocused = titlebar->focused.text;
+  if (meta_gtk_colors_lookup (colors, "theme_unfocused_fg_color",
+                              &text_unfocused) ||
+      has_text)
+    titlebar->unfocused.text = mix_colors (&text_unfocused,
+                                           &titlebar->unfocused.color);
+}
+
 /* The vocabulary of "background": color, and color2 with a shading. */
 static void
 config_load (MetaTitlebar *titlebar)
@@ -1022,6 +1081,10 @@ config_load (MetaTitlebar *titlebar)
   get_bool (obj, path, "floating", &titlebar->floating);
   get_bool (obj, path, "tiled", &titlebar->tiled);
   get_bool (obj, path, "maximized", &titlebar->maximized);
+  get_bool (obj, path, "gtk_colors", &titlebar->gtk_colors);
+  /* Before the colour keys, which override the theme. */
+  if (titlebar->gtk_colors)
+    load_gtk_colors (titlebar);
 
   node = json_object_get_member (obj, "height");
   if (node)
@@ -1065,6 +1128,17 @@ config_load (MetaTitlebar *titlebar)
     titlebar->unfocused.color2 = titlebar->unfocused.color;
 }
 
+static void
+load (MetaTitlebar *titlebar)
+{
+  config_load (titlebar);
+  /* Used when the shading is solid or color2 is not set. */
+  if (!titlebar->focused.color2.alpha)
+    titlebar->focused.color2 = titlebar->focused.color;
+  if (!titlebar->unfocused.color2.alpha)
+    titlebar->unfocused.color2 = titlebar->unfocused.color;
+}
+
 gboolean
 meta_titlebar_enabled (void)
 {
@@ -1077,29 +1151,41 @@ meta_titlebar_ssd_disabled (void)
   return manager && manager->disabled;
 }
 
+void
+meta_titlebar_reload (MetaTitlebar *titlebar)
+{
+  MetaTitlebar fresh = {
+    .display = titlebar->display,
+    .window_created_id = titlebar->window_created_id,
+    .events_id = titlebar->events_id,
+  };
+
+  g_free (titlebar->font);
+  *titlebar = fresh;
+  load (titlebar);
+}
+
+gboolean
+meta_titlebar_uses_gtk_colors (void)
+{
+  return manager && manager->gtk_colors;
+}
+
 MetaTitlebar *
 meta_titlebar_new (MetaPlugin *plugin)
 {
   MetaTitlebar *titlebar = g_new0 (MetaTitlebar, 1);
 
   titlebar->display = meta_plugin_get_display (plugin);
-  config_load (titlebar);
-  /* Used when the shading is solid or color2 is not set. */
-  if (!titlebar->focused.color2.alpha)
-    titlebar->focused.color2 = titlebar->focused.color;
-  if (!titlebar->unfocused.color2.alpha)
-    titlebar->unfocused.color2 = titlebar->unfocused.color;
+  load (titlebar);
 
   manager = titlebar;
 
-  if (titlebar->enabled)
-    {
-      titlebar->window_created_id =
-        g_signal_connect (titlebar->display, "window-created",
-                          G_CALLBACK (on_window_created), NULL);
-      titlebar->events_id =
-        meta_plugin_events_connect (on_plugin_event, titlebar);
-    }
+  titlebar->window_created_id =
+    g_signal_connect (titlebar->display, "window-created",
+                      G_CALLBACK (on_window_created), NULL);
+  titlebar->events_id =
+    meta_plugin_events_connect (on_plugin_event, titlebar);
 
   return titlebar;
 }

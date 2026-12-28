@@ -45,6 +45,7 @@
 #include "compositor/mutterland/autostart.h"
 #include "compositor/mutterland/background-effect.h"
 #include "compositor/mutterland/data-control.h"
+#include "compositor/mutterland/decoration-reload.h"
 #include "compositor/mutterland/gamma-control.h"
 #include "compositor/mutterland/output-power.h"
 #include "compositor/mutterland/introspect.h"
@@ -183,6 +184,7 @@ struct _MetaDefaultPluginPrivate
   MetaBackgroundEffect *background_effect;
   MetaSessionLock *session_lock;
   MetaBorderStyle border_style;
+  MetaDecorationReload *decoration_reload;
 };
 
 static gboolean
@@ -235,6 +237,7 @@ meta_default_plugin_finalize (GObject *object)
   MetaDefaultPluginPrivate *priv = META_DEFAULT_PLUGIN (object)->priv;
 
   g_clear_pointer (&priv->autostart, meta_autostart_free);
+  g_clear_pointer (&priv->decoration_reload, meta_decoration_reload_free);
   g_clear_pointer (&priv->ipc, meta_ipc_free);
   g_clear_pointer (&priv->layer_shell, meta_layer_shell_free);
   g_clear_pointer (&priv->gestures, meta_gestures_free);
@@ -580,6 +583,9 @@ start (MetaPlugin *plugin)
   self->priv->session_lock = meta_session_lock_new (plugin);
   meta_border_style_load (&self->priv->border_style);
   meta_window_behavior_load ();
+  self->priv->decoration_reload =
+    meta_decoration_reload_new (plugin, self->priv->titlebar,
+                                &self->priv->border_style);
   self->priv->keybindings = meta_keybindings_new (plugin);
   self->priv->gestures = meta_gestures_new (plugin);
   self->priv->layout = meta_layout_manager_new (plugin);

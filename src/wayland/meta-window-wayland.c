@@ -239,8 +239,12 @@ is_drag_resizing_window (MetaWindowDrag *window_drag,
            meta_window_config_get_tile_match (window->config)));
 }
 
+/* Configures for a state change. With @keep_frame_size a floating window is
+ * told the size it has, instead of possibly being left to choose one: what it
+ * is given to draw in may have changed. */
 static void
-surface_state_changed (MetaWindow *window)
+configure_state (MetaWindow *window,
+                 gboolean    keep_frame_size)
 {
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
   MetaWaylandWindowConfiguration *last_sent_configuration =
@@ -305,8 +309,28 @@ surface_state_changed (MetaWindow *window)
       configuration->width = frame_rect.width;
       configuration->height = frame_rect.height;
     }
+  else if (keep_frame_size &&
+           meta_window_config_is_floating (window->config) &&
+           (is_configuration_up_to_date || !last_sent_configuration->has_size))
+    {
+      /* A size still to be acked takes precedence over the current one. */
+      MtkRectangle frame_rect = meta_window_config_get_rect (window->config);
+
+      if (frame_rect.width > 0 && frame_rect.height > 0)
+        {
+          configuration->has_size = TRUE;
+          configuration->width = frame_rect.width;
+          configuration->height = frame_rect.height;
+        }
+    }
 
   meta_window_wayland_configure (wl_window, configuration);
+}
+
+static void
+surface_state_changed (MetaWindow *window)
+{
+  configure_state (window, FALSE);
 }
 
 void
@@ -315,8 +339,16 @@ meta_window_wayland_decoration_changed (MetaWindow *window)
   MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
 
   /* Before the first configure the new height is picked up by it. */
-  if (wl_window->last_sent_configuration)
-    surface_state_changed (window);
+  if (wl_window->last_sent_configuration && !window->unmanaging)
+    configure_state (window, TRUE);
+}
+
+void
+meta_window_wayland_reconfigure (MetaWindow *window)
+{
+  g_return_if_fail (META_IS_WINDOW_WAYLAND (window));
+
+  meta_window_wayland_decoration_changed (window);
 }
 
 static void

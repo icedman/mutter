@@ -39,9 +39,9 @@ Unknown value: `g_warning` and fall back to `off`. Without `"ssd": true` there i
 
 ## Config keys
 
-- `border` object (`thickness`, `radius`, `color`, `color_unfocused`, `scope`, `resize_handles`, `drag_height`): [CONFIG.md](CONFIG.md#border). Precedence: defaults < config file < `MUTTER_BORDER` env (`thickness=2,radius=8,color=#88c0d0,...`). Read once at plugin start (no live reload). Invalid keys or values are warned and ignored. Default `scope` is `all`.
+- `border` object (`thickness`, `radius`, `color`, `color_unfocused`, `scope`, `resize_handles`, `drag_height`): [CONFIG.md](CONFIG.md#border). Precedence: defaults < config file < `MUTTER_BORDER` env (`thickness=2,radius=8,color=#88c0d0,...`). Re-read when the config changes, see [Live reload](#live-reload). Invalid keys or values are warned and ignored. Default `scope` is `all`.
 - `maximize_on_double_click`, `focus_follows_mouse`, `focus_mode`, `raise_on_click`: [CONFIG.md](CONFIG.md#window-behavior).
-- `ssd` and `titlebar`: [CONFIG.md](CONFIG.md#ssd-and-titlebar), read once at start. `MUTTER_XDG_DECORATION`: see [CONFIG.md](CONFIG.md#environment-variables).
+- `ssd` and `titlebar`: [CONFIG.md](CONFIG.md#ssd-and-titlebar), also reloaded live. `MUTTER_XDG_DECORATION`: see [CONFIG.md](CONFIG.md#environment-variables).
 
 ## Source files
 
@@ -63,8 +63,12 @@ No dedicated script. Manual: nested run with `agents/test-run.sh`, then a client
 - FBO per bordered window; the window cannot be direct-scanned-out while the effect is attached. A rect-actor fast path for `radius == 0` is not built.
 - Overlay covers client edge pixels (shadow/corners of CSD clients under `scope=all`); no reserved frame extents.
 - X11/Xwayland windows are not bordered.
-- No resize cursor on handles.
-- Decoration policy has no live reload.
+
+## Live reload
+
+`decoration-reload.c` watches `config.json` and listens for `ReloadConfig`, and applies `ssd`, `titlebar` and `border` to open windows. A missing or unparsable file changes nothing. Environment overrides still win. Toplevels whose decoration mode changes get `zxdg_toplevel_decoration_v1.configure` followed by `xdg_surface.configure` (`meta_window_wayland_reconfigure()`), keeping the frame size of floating windows. Window-behavior keys are not reloaded.
+
+Clients decide how they redraw: Alacritty shows only the close button after switching to client-side decoration, though a freshly started one shows all three.
 
 ## Plan: titlebars
 
@@ -73,7 +77,7 @@ A titlebar with title and window controls for toplevels that negotiate server-si
 ### As built
 
 - Buttons come from `titlebar.buttons`, not GSettings `button-layout`: that defaults to close only and cannot be changed with the in-memory settings backend of the session. Glyphs are rasterized in `titlebar.c`; no icon theme or font is needed for them.
-- Colours are in `config.json`, using the `background` vocabulary (`color`, `color2`, `shading`). Reading GTK colour files is deferred.
+- Colours are in `config.json`, using the `background` vocabulary (`color`, `color2`, `shading`). With `titlebar.gtk_colors`, the header bar colours of the GTK stylesheet are the base (`gtk-colors.c`).
 - The border effect rounds titlebar and client together, also for dialogs and with `thickness = 0`.
 - Core: `meta_window_set_decoration_height()`. Configurations stay in frame space; the height is subtracted only when sent to the client, and becomes "applied" when the client commits the acked configuration.
 - Popups are positioned from `meta_window_get_client_content_rect()`, which excludes the titlebar (`meta-wayland-xdg-shell.c`, `meta-window-wayland.c`, `constraints.c`).
@@ -87,7 +91,7 @@ A titlebar with title and window controls for toplevels that negotiate server-si
 
 **Draw it in the plugin with Clutter, in the labwc manner.** No GTK widgets or helper process.
 
-- Colours come from `config.json`. Reading GTK colour definitions may follow; other `gtk.css` rules never apply.
+- Colours come from `config.json`, or from the GTK stylesheet's `@define-color` values; other `gtk.css` rules never apply.
 - labwc is the model for the approach only, not for its `themerc` format. Check licence compatibility before copying any labwc code.
 - `src/frames` (X11 only, built on XIDs and X properties) stays as it is for Xwayland.
 
@@ -160,7 +164,7 @@ Also check *(to verify)*: picking of a child outside the parent's allocation, an
 |---|---|---|
 | 1. Geometry (done) | Core hook, flat bar, eligibility, protocol policy, border fix, move | Sizes are right in every window state, with no drift |
 | 2. Controls (done) | Title, buttons, click actions, touch | Usable with the mouse alone |
-| 3. Theming | Live reload; GTK colour files if wanted | Editing the config repaints open windows |
+| 3. Theming (done) | Live reload; GTK colour files | Editing the config repaints open windows |
 
 ### Titlebar tests
 

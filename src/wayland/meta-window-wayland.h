@@ -45,6 +45,11 @@ int meta_window_wayland_get_geometry_scale (MetaWindow *window);
 
 void meta_window_wayland_decoration_changed (MetaWindow *window);
 
+/* Sends a configure even if nothing about the window changed, for protocols
+ * whose own events only take effect with one. */
+META_EXPORT
+void meta_window_wayland_reconfigure (MetaWindow *window);
+
 void meta_window_place_with_placement_rule (MetaWindow        *window,
                                             MetaPlacementRule *placement_rule);
 

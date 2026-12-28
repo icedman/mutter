@@ -39,4 +39,8 @@ void meta_border_style_load (MetaBorderStyle *style);
 void meta_window_border_attach (MetaWindowActor        *window_actor,
                                 const MetaBorderStyle  *style);
 
+/* Restyles an attached window; does nothing for others. */
+void meta_window_border_update (MetaWindowActor       *window_actor,
+                                const MetaBorderStyle *style);
+
 void meta_window_border_detach (MetaWindowActor *window_actor);
