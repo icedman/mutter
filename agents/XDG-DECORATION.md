@@ -59,7 +59,7 @@ No dedicated script. Manual: nested run with `agents/test-run.sh`, then a client
 ## Known gaps
 
 - `orphaned` error is not posted: the plugin cannot hook xdg_toplevel destruction. A client that destroys its toplevel but keeps the decoration alive leaves qdata on the longer-lived `wl_surface`; a new toplevel there would get `already_constructed` and `meta_xdg_decoration_window_is_ssd` could read stale state. Well-behaved clients destroy the decoration first, which steals the qdata (destructor uses `g_object_steal_qdata`; the destroy-notify only nulls `->surface`). Fix needs a core hook.
-- Border scale assumes texture px per logical px from the resource scale; with a paint volume larger than the buffer rect (subsurfaces/popups) the ring may be offset or mis-scaled. Needs a visual check.
+- Border scale assumes texture px per logical px from the resource scale. Not checked with fractional or 2x scaling.
 - FBO per bordered window; the window cannot be direct-scanned-out while the effect is attached. A rect-actor fast path for `radius == 0` is not built.
 - Overlay covers client edge pixels (shadow/corners of CSD clients under `scope=all`); no reserved frame extents.
 - X11/Xwayland windows are not bordered.
@@ -130,7 +130,7 @@ With `"ssd": true`:
 - A runtime mode or fullscreen change must not apply new extents at once: the client can still commit old-size buffers before it acks, and the frame would drift. The height travels with the sent configuration (`MetaWaylandWindowConfiguration`) and take effect when it is acked and committed, as `meta_window_wayland_is_acked_fullscreen()` does for fullscreen.
 - Destroying the decoration object switches back to no server-side decoration at the next commit, so clear the extents and titlebar then. Done on the explicit destroy request only, not on disconnect.
 - Before the first `xdg_surface.configure`, set the extents directly.
-- `"ssd": false` answers `CLIENT_SIDE`; `MUTTER_XDG_DECORATION`, when set, overrides that.
+- `"ssd": false` draws no border either, and answers `CLIENT_SIDE`; `MUTTER_XDG_DECORATION`, when set, overrides that.
 - `MUTTER_XDG_DECORATION=client|off` still means no titlebars.
 
 ### Drawing
@@ -143,7 +143,7 @@ One actor per decorated window, a child of the `MetaWindowActor`, positioned at 
 
 #### Border conflict (resolved in phase 1)
 
-`MetaBorderEffect` assumed the offscreen texture origin follows the actor allocation. A titlebar above the actor's origin enlarges the paint volume and would misplace the ring; this is the paint-volume item under [Known gaps](#known-gaps). `update_uniforms()` has to derive offsets from the real paint box. The rounded clip then encloses titlebar and client together, which also gives the titlebar rounded top corners.
+`MetaBorderEffect` assumed the offscreen texture origin follows the actor allocation. Anything drawn outside it (a titlebar above the origin, or the title bar and shadow subsurfaces of a client-side decorated window such as Alacritty) misplaced the ring and clipped the window. `update_uniforms()` now derives the offsets from the actor's paint volume. The rounded clip encloses titlebar and client together, which also gives the titlebar rounded top corners.
 
 Also check *(to verify)*: picking of a child outside the parent's allocation, and whether window screenshots and screencasts include it.
 

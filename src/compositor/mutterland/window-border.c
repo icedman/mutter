@@ -21,6 +21,7 @@
 #include <json-glib/json-glib.h>
 #include <stdio.h>
 
+#include "compositor/mutterland/titlebar.h"
 #include "compositor/mutterland/window-behavior.h"
 #include "compositor/mutterland/xdg-decoration.h"
 #include "meta/window.h"
@@ -74,6 +75,40 @@ struct _MetaBorderEffect
 G_DEFINE_FINAL_TYPE (MetaBorderEffect, meta_border_effect,
                      CLUTTER_TYPE_OFFSCREEN_EFFECT)
 
+/*
+ * Where the offscreen texture starts, relative to @actor. Clutter sizes it from
+ * the paint volume, which reaches beyond the actor when something is drawn
+ * outside the main surface (client side decorations and shadows in
+ * subsurfaces, our titlebar), then pads it (see
+ * _clutter_actor_box_enlarge_for_effects).
+ */
+static void
+offscreen_origin (ClutterActor *actor,
+                  float        *off_x,
+                  float        *off_y)
+{
+  const ClutterPaintVolume *volume = clutter_actor_get_paint_volume (actor);
+  float x = 0.0f, y = 0.0f, w, h;
+
+  if (volume)
+    {
+      graphene_point3d_t origin;
+
+      clutter_paint_volume_get_origin (volume, &origin);
+      x = origin.x;
+      y = origin.y;
+      w = clutter_paint_volume_get_width (volume);
+      h = clutter_paint_volume_get_height (volume);
+    }
+  else
+    {
+      clutter_actor_get_size (actor, &w, &h);
+    }
+
+  *off_x = (float) (int) (ceilf (x + w + 0.75f) - nearbyintf (w) - 3.0f);
+  *off_y = (float) (int) (ceilf (y + h + 0.75f) - nearbyintf (h) - 3.0f);
+}
+
 /* Uniforms depend on focus/frame state, so refresh them on every paint:
  * create_pipeline only runs when the offscreen buffer is reallocated. */
 static void
@@ -85,7 +120,7 @@ update_uniforms (ClutterOffscreenEffect *offscreen_effect,
     clutter_actor_meta_get_actor (CLUTTER_ACTOR_META (effect));
   MetaWindow *window;
   MtkRectangle frame_rect, buffer_rect;
-  float tex_w, tex_h, scale, off_x, off_y, top = 0.0f;
+  float tex_w, tex_h, scale, off_x, off_y;
   const float *rgba;
   float tex_size[2], frame[4], params[2], color[4];
 
@@ -103,23 +138,7 @@ update_uniforms (ClutterOffscreenEffect *offscreen_effect,
    * the scale. The texture origin is the actor origin; use the real scale. */
   scale = ceilf (clutter_actor_get_resource_scale (actor));
 
-  /* Clutter pads the offscreen box (see
-   * _clutter_actor_box_enlarge_for_effects): the texture origin sits at
-   * (x2 - width - 3) logical px relative to the actor, i.e. -2px for integer
-   * sizes. Account for it so the ring lands on the window edge. */
-  {
-    ClutterActorBox ab;
-    float w, h;
-
-    clutter_actor_get_allocation_box (actor, &ab);
-    w = ab.x2 - ab.x1;
-    h = ab.y2 - ab.y1;
-    /* A titlebar reaching above the actor extends the paint volume. */
-    if (meta_window_get_decoration_height (window) > 0)
-      top = MIN (0.0f, (float) (frame_rect.y - buffer_rect.y));
-    off_x = (float) (int) (ceilf (w + 0.75f) - nearbyintf (w) - 3.0f);
-    off_y = (float) (int) (ceilf (h + 0.75f) - nearbyintf (h - top) - 3.0f);
-  }
+  offscreen_origin (actor, &off_x, &off_y);
 
   tex_size[0] = tex_w;
   tex_size[1] = tex_h;
@@ -242,17 +261,17 @@ meta_border_effect_init (MetaBorderEffect *effect)
 
 /* ---- eligibility + wiring ---- */
 
+/* Whether @window takes part in decorating at all: a border, resize handles
+ * or both. */
 static gboolean
-window_is_eligible (MetaWindow            *window,
-                    const MetaBorderStyle *style)
+window_is_decoratable (MetaWindow            *window,
+                       const MetaBorderStyle *style)
 {
-  /* Titlebar and content are rounded together, dialogs too. */
+  /* Titlebar and content are decorated together, dialogs too. */
   if (meta_window_get_decoration_height (window) > 0 &&
       !meta_window_is_fullscreen (window))
-    return style->thickness > 0.0f || style->radius > 0.0f;
+    return TRUE;
 
-  if (style->thickness <= 0.0f)
-    return FALSE;
   if (meta_window_get_client_type (window) != META_WINDOW_CLIENT_TYPE_WAYLAND)
     return FALSE;
   if (meta_window_get_window_type (window) != META_WINDOW_NORMAL)
@@ -266,6 +285,25 @@ window_is_eligible (MetaWindow            *window,
     return FALSE;
 
   return TRUE;
+}
+
+/* Whether the border effect is drawn around @window. */
+static gboolean
+window_has_border (MetaWindow            *window,
+                   const MetaBorderStyle *style)
+{
+  /* "ssd": false leaves decorating to the clients. */
+  if (meta_titlebar_ssd_disabled ())
+    return FALSE;
+
+  if (!window_is_decoratable (window, style))
+    return FALSE;
+
+  /* A titlebar gets its corners rounded even without a ring. */
+  if (meta_window_get_decoration_height (window) > 0)
+    return style->thickness > 0.0f || style->radius > 0.0f;
+
+  return style->thickness > 0.0f;
 }
 
 static MetaBorderStyle *
@@ -296,7 +334,8 @@ set_style_data (MetaWindowActor       *window_actor,
  *
  * Reactive, transparent actors laid over the border ring (edges and
  * corners). They are picked instead of the client surface, so a press on the
- * ring starts a resize grab and the client never sees it. */
+ * ring starts a resize grab and the client never sees it. Without a drawn
+ * ring they are the outermost pixel of the window. */
 
 #define DOUBLE_CLICK_MS 400
 
@@ -307,6 +346,14 @@ static const MetaGrabOp handle_ops[N_HANDLES] = {
   META_GRAB_OP_RESIZING_W,  META_GRAB_OP_RESIZING_E,
   META_GRAB_OP_RESIZING_SW, META_GRAB_OP_RESIZING_S, META_GRAB_OP_RESIZING_SE,
   META_GRAB_OP_MOVING,
+};
+
+/* Shown while hovering; the drag strip keeps the default cursor. */
+static const ClutterCursorType handle_cursors[N_HANDLES] = {
+  CLUTTER_CURSOR_NW_RESIZE, CLUTTER_CURSOR_N_RESIZE, CLUTTER_CURSOR_NE_RESIZE,
+  CLUTTER_CURSOR_W_RESIZE,  CLUTTER_CURSOR_E_RESIZE,
+  CLUTTER_CURSOR_SW_RESIZE, CLUTTER_CURSOR_S_RESIZE, CLUTTER_CURSOR_SE_RESIZE,
+  CLUTTER_CURSOR_DEFAULT,
 };
 
 typedef struct
@@ -409,6 +456,7 @@ layout_handles (MetaWindowActor       *window_actor,
   MtkRectangle frame, buffer;
   float g, c, x, y, w, h;
   float xs[3], ws[3], ys[3], hs[3];
+  gboolean has_border, resizable;
   int i;
 
   if (!set)
@@ -422,7 +470,12 @@ layout_handles (MetaWindowActor       *window_actor,
   w = frame.width;
   h = frame.height;
 
-  g = MAX (ceilf (style->thickness), 6.0f);
+  has_border = window_has_border (window, style);
+  resizable = meta_window_allows_resize (window);
+
+  g = has_border && style->thickness > 0.0f
+    ? MAX (ceilf (style->thickness), 6.0f)
+    : 1.0f;
   c = MIN (2.0f * g, MIN (w, h) / 2.0f);
   g = MIN (g, c);
 
@@ -461,8 +514,9 @@ layout_handles (MetaWindowActor       *window_actor,
           /* Drag strip directly below the top resize edge. */
           hy = y + g;
           hh = MIN (style->drag_height, MAX (h - 2 * g, 0));
-          /* The titlebar replaces the strip. */
-          if (meta_window_get_decoration_height (window) > 0)
+          /* The titlebar replaces the strip; without a border there is none,
+           * so it does not take clicks from the client. */
+          if (!has_border || meta_window_get_decoration_height (window) > 0)
             hh = 0;
           clutter_actor_set_reactive (set->handle[i], hh > 0);
         }
@@ -478,6 +532,11 @@ layout_handles (MetaWindowActor       *window_actor,
           if (i == H_E)
             hx = x + w - g;
         }
+
+      /* No resize cursor, and no swallowed clicks, on e.g. a maximized
+       * window. */
+      if (i != H_MOVE)
+        clutter_actor_set_reactive (set->handle[i], resizable);
 
       clutter_actor_set_position (set->handle[i], hx, hy);
       clutter_actor_set_size (set->handle[i], hw, hh);
@@ -500,6 +559,7 @@ ensure_handles (MetaWindowActor       *window_actor,
           ClutterActor *handle = clutter_actor_new ();
 
           clutter_actor_set_reactive (handle, TRUE);
+          clutter_actor_set_cursor_type (handle, handle_cursors[i]);
           g_object_set_data (G_OBJECT (handle), "grab-op",
                              GUINT_TO_POINTER (handle_ops[i]));
           g_signal_connect (handle, "button-press-event",
@@ -538,7 +598,7 @@ sync_effect (MetaWindowActor *window_actor)
 
   effect = clutter_actor_get_effect (actor, BORDER_EFFECT_NAME);
 
-  if (window_is_eligible (window, style))
+  if (window_has_border (window, style))
     {
       if (!effect)
         {
@@ -548,18 +608,16 @@ sync_effect (MetaWindowActor *window_actor)
         }
       META_BORDER_EFFECT (effect)->style = *style;
       clutter_effect_queue_repaint (effect);
-
-      if (style->resize_handles)
-        ensure_handles (window_actor, style);
-      else
-        remove_handles (window_actor);
     }
-  else
+  else if (effect)
     {
-      if (effect)
-        clutter_actor_remove_effect (actor, effect);
-      remove_handles (window_actor);
+      clutter_actor_remove_effect (actor, effect);
     }
+
+  if (style->resize_handles && window_is_decoratable (window, style))
+    ensure_handles (window_actor, style);
+  else
+    remove_handles (window_actor);
 }
 
 static void
@@ -595,6 +653,12 @@ meta_window_border_attach (MetaWindowActor       *window_actor,
       g_signal_connect_object (window, "notify::fullscreen",
                                G_CALLBACK (on_window_state_changed),
                                window_actor, 0);
+      g_signal_connect_object (window, "notify::maximized-horizontally",
+                               G_CALLBACK (on_window_state_changed),
+                               window_actor, 0);
+      g_signal_connect_object (window, "notify::maximized-vertically",
+                               G_CALLBACK (on_window_state_changed),
+                               window_actor, 0);
       g_signal_connect_object (window, "size-changed",
                                G_CALLBACK (on_window_size_changed),
                                window_actor, 0);
@@ -617,6 +681,7 @@ meta_window_border_detach (MetaWindowActor *window_actor)
     {
       get_style_data (window_actor)->thickness = 0.0f;
       get_style_data (window_actor)->radius = 0.0f;
+      get_style_data (window_actor)->resize_handles = FALSE;
     }
 }
 

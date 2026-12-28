@@ -165,7 +165,7 @@ Server-side window border (`border` object). Env `MUTTER_BORDER` (`key=value,key
 | `color` | color | `#88c0d0` | focused window |
 | `color_unfocused` | color | `#4c566a` | unfocused windows |
 | `scope` | string | `"all"` | `"all"` (every eligible Wayland window), `"ssd"` (only windows that negotiated server-side decoration) |
-| `resize_handles` | bool | `true` | edge/corner resize areas over the border |
+| `resize_handles` | bool | `true` | edge/corner resize areas with resize cursors, over the border (at least 6 px), or the outermost pixel when no border is drawn |
 | `drag_height` | px | `10` | 0–256, strip below the top edge that drags the window; double-click toggles maximize |
 
 Values may be given as JSON strings, numbers or booleans.
@@ -177,7 +177,7 @@ Top-level `ssd` (bool, not set by default) switches server-side decoration:
 | `ssd` | Apps using `xdg-decoration` are told | Titlebar |
 |---|---|---|
 | `true` | server-side; an explicit request for client-side is honoured | yes |
-| `false` | client-side, so they draw their own | no |
+| `false` | client-side, so they draw their own | no, and no border or drag strip either; edges still resize (1 px) |
 | not set | server-side | no (border only) |
 
 `MUTTER_XDG_DECORATION`, when set, overrides what apps are told. The `titlebar` object styles the bar. The bar shows the title and window buttons ([XDG-DECORATION.md](XDG-DECORATION.md#plan-titlebars)). Read once at start. Corners follow `border.radius`.
