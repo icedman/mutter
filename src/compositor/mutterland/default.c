@@ -508,7 +508,7 @@ on_reset_keymap_description (MetaBackend       *backend,
  * or test runs, which would otherwise clobber the real session's environment.
  */
 static void
-import_session_environment (void)
+import_session_environment (gboolean import_sockets)
 {
   /* Import the environment, wait until mutter owns the bus names that portal
    * backends probe at startup (they decide once whether the display server is
@@ -516,11 +516,18 @@ import_session_environment (void)
   static const char script[] =
     "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY "
     "XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP; "
+    /* The IPC sockets too, before ready: services of
+     * graphical-session.target (a shell) start right after it. */
+    "if [ \"$1\" = sockets ]; then "
+    "for v in MUTTERLAND_SOCKET SWAYSOCK I3SOCK NIRI_SOCKET; do "
+    "eval \"[ -n \\\"\\${$v-}\\\" ]\" && dbus-update-activation-environment --systemd $v; "
+    "done; fi; "
     "for name in org.gnome.Mutter.ServiceChannel org.gnome.Mutter.ScreenCast; do "
     "i=0; while [ $i -lt 100 ] && ! busctl --user status $name >/dev/null 2>&1; "
     "do sleep 0.1; i=$((i+1)); done; done; "
     "[ -n \"$NOTIFY_SOCKET\" ] && systemd-notify --ready; true";
-  const char *argv[] = { "/bin/sh", "-c", script, NULL };
+  const char *argv[] = { "/bin/sh", "-c", script, "sh",
+                         import_sockets ? "sockets" : "", NULL };
   g_autoptr (GError) error = NULL;
 
   if (g_strcmp0 (g_getenv ("MUTTERLAND_SESSION"), "1") != 0)
@@ -573,7 +580,8 @@ start (MetaPlugin *plugin)
   self->priv->gestures = meta_gestures_new (plugin);
   self->priv->layout = meta_layout_manager_new (plugin);
   self->priv->ipc = meta_ipc_new (plugin);
-  import_session_environment ();
+  import_session_environment (self->priv->ipc &&
+                              meta_ipc_get_import_env (self->priv->ipc));
   self->priv->autostart = meta_autostart_new (plugin);
 
   clutter_actor_show (meta_backend_get_stage (backend));

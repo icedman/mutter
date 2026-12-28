@@ -3638,6 +3638,53 @@ meta_layout_manager_get_window_info (MetaLayoutManager *self,
   return TRUE;
 }
 
+gboolean
+meta_layout_manager_get_window_position (MetaLayoutManager *self,
+                                         MetaWindow        *window,
+                                         int               *column,
+                                         int               *row)
+{
+  LWin *lw = g_hash_table_lookup (self->windows, window);
+  g_autoptr (GList) leaves = NULL;
+  LWorkspace *ws;
+  int target, previous = -1, n = 0, index = 0;
+  GList *l;
+
+  if (!lw || lw->floating)
+    return FALSE;
+
+  ws = lwin_workspace (self, lw);
+  if (!ws_uses_tree (ws) || !layout_tree_contains (ws->tree, lw))
+    return FALSE;
+
+  target = layout_tree_get_column (ws->tree, lw, NULL);
+  leaves = layout_tree_get_windows (ws->tree);
+  for (l = leaves; l; l = l->next)
+    {
+      int c = layout_tree_get_column (ws->tree, l->data, NULL);
+
+      index++;
+      n = c == previous ? n + 1 : 1;
+      previous = c;
+      if (l->data != lw)
+        continue;
+
+      if (ws->mode == META_LAYOUT_MODE_SCROLLING)
+        {
+          *column = target + 1;
+          *row = n;
+        }
+      else
+        {
+          *column = index;
+          *row = 1;
+        }
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
 int
 meta_layout_manager_get_active_workspace (MetaLayoutManager *self,
                                           int                monitor)

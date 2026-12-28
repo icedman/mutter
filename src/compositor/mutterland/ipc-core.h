@@ -51,6 +51,9 @@ typedef void (* MetaIpcEventFunc) (MetaIpc    *ipc,
 MetaIpc * meta_ipc_new  (MetaPlugin *plugin);
 void      meta_ipc_free (MetaIpc *ipc);
 
+/* "ipc.import_env": may socket variables go to the activation environment? */
+gboolean  meta_ipc_get_import_env (MetaIpc *ipc);
+
 guint     meta_ipc_add_listener    (MetaIpc          *ipc,
                                     MetaIpcEventFunc  func,
                                     gpointer          user_data);

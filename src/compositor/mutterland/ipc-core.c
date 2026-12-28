@@ -14,10 +14,14 @@
 #include <json-glib/json-glib.h>
 #include <string.h>
 
+#include "backends/meta-logical-monitor-private.h"
+#include "backends/meta-monitor-manager-private.h"
+#include "backends/meta-monitor-private.h"
 #include "compositor/mutterland/commands.h"
 #include "compositor/mutterland/session-lock.h"
 #include "compositor/mutterland/ipc-dbus.h"
 #include "compositor/mutterland/ipc-i3.h"
+#include "compositor/mutterland/ipc-niri.h"
 #include "compositor/mutterland/ipc-socket.h"
 #include "compositor/mutterland/ipc-wayland.h"
 #include "compositor/mutterland/layout-manager.h"
@@ -26,6 +30,7 @@
 #include "meta/display.h"
 #include "meta/meta-backend.h"
 #include "meta/meta-context.h"
+#include "meta/meta-idle-monitor.h"
 #include "meta/meta-logical-monitor.h"
 #include "meta/meta-monitor.h"
 #include "meta/meta-monitor-manager.h"
@@ -81,11 +86,14 @@ struct _MetaIpc
   MetaIpcDbus *dbus;
   MetaIpcSocket *socket;
   MetaIpcI3 *i3;
+  MetaIpcNiri *niri;
   MetaIpcToplevelList *toplevels;
   MetaIpcWorkspaces *workspaces;
   MetaIpcWlrToplevels *wlr_toplevels;
   gboolean want_wayland;
   gboolean want_i3;
+  gboolean want_niri;
+  guint wake_id;          /* input watch while blanked */
   gboolean import_env;
 };
 
@@ -261,6 +269,16 @@ build_window (MetaIpc    *self,
   g_variant_builder_add (&b, "{sv}", "urgent", g_variant_new_boolean (urgent));
   g_variant_builder_add (&b, "{sv}", "minimized", g_variant_new_boolean (minimized));
   g_variant_builder_add (&b, "{sv}", "geometry", rect_variant (&rect));
+  if (managed)
+    {
+      int column = 0, row = 0;
+
+      /* Always present once managed: a client merging WindowChanged must see
+       * them go back to 0 when the window leaves the tree. */
+      meta_layout_manager_get_window_position (layout, window, &column, &row);
+      g_variant_builder_add (&b, "{sv}", "column", g_variant_new_uint32 (column));
+      g_variant_builder_add (&b, "{sv}", "row", g_variant_new_uint32 (row));
+    }
 
   return g_variant_builder_end (&b);
 }
@@ -300,6 +318,57 @@ output_connector (MetaIpc *self,
     }
 
   return NULL;
+}
+
+/* What a display settings or bar client wants to know about the monitor
+ * behind logical monitor @m, beyond its rectangle. */
+static void
+add_output_details (MetaIpc         *self,
+                    GVariantBuilder *b,
+                    int              m)
+{
+  GList *l;
+
+  for (l = meta_monitor_manager_get_logical_monitors (self->monitor_manager); l; l = l->next)
+    {
+      MetaLogicalMonitor *logical = l->data;
+      GList *monitors = meta_logical_monitor_get_monitors (logical);
+      MetaMonitor *monitor;
+      MetaMonitorMode *mode;
+      const char *make, *model, *serial;
+      int width_mm = 0, height_mm = 0;
+
+      if (meta_logical_monitor_get_number (logical) != m || !monitors)
+        continue;
+
+      monitor = monitors->data;
+      make = meta_monitor_get_vendor (monitor);
+      model = meta_monitor_get_product (monitor);
+      serial = meta_monitor_get_serial (monitor);
+      meta_monitor_get_physical_dimensions (monitor, &width_mm, &height_mm);
+
+      g_variant_builder_add (b, "{sv}", "scale",
+                             g_variant_new_double (meta_logical_monitor_get_scale (logical)));
+      g_variant_builder_add (b, "{sv}", "transform",
+                             g_variant_new_uint32 (meta_logical_monitor_get_transform (logical)));
+      g_variant_builder_add (b, "{sv}", "make", g_variant_new_string (make ? make : ""));
+      g_variant_builder_add (b, "{sv}", "model", g_variant_new_string (model ? model : ""));
+      g_variant_builder_add (b, "{sv}", "serial", g_variant_new_string (serial ? serial : ""));
+      g_variant_builder_add (b, "{sv}", "physical_size",
+                             g_variant_new ("(ii)", width_mm, height_mm));
+
+      mode = meta_monitor_get_current_mode (monitor);
+      if (mode)
+        {
+          int width, height;
+
+          meta_monitor_mode_get_resolution (mode, &width, &height);
+          g_variant_builder_add (b, "{sv}", "mode",
+                                 g_variant_new ("(iid)", width, height,
+                                                (double) meta_monitor_mode_get_refresh_rate (mode)));
+        }
+      return;
+    }
 }
 
 static void
@@ -410,6 +479,7 @@ snapshot_take (MetaIpc  *self,
                              g_variant_new_uint32 (MAX (active_ws, 1)));
       g_variant_builder_add (&b, "{sv}", "focused",
                              g_variant_new_boolean (m == focused_monitor));
+      add_output_details (self, &b, m);
       g_variant_builder_add_value (&outputs, g_variant_builder_end (&b));
     }
   s->outputs = g_variant_ref_sink (g_variant_builder_end (&outputs));
@@ -1041,6 +1111,53 @@ method_reload_config (MetaIpc  *self,
   return g_variant_new ("()");
 }
 
+static void
+on_user_active (MetaIdleMonitor *monitor,
+                guint            watch_id,
+                gpointer         user_data)
+{
+  MetaIpc *self = user_data;
+
+  self->wake_id = 0;
+  meta_monitor_manager_set_power_save_mode (self->monitor_manager,
+                                            META_POWER_SAVE_ON);
+}
+
+static GVariant *
+method_set_monitor_power (MetaIpc  *self,
+                          GVariant *params,
+                          GError  **error)
+{
+  MetaBackend *backend =
+    meta_context_get_backend (meta_display_get_context (self->display));
+  MetaIdleMonitor *idle = meta_backend_get_core_idle_monitor (backend);
+  gboolean on;
+
+  g_variant_get (params, "(b)", &on);
+
+  if (self->wake_id)
+    meta_idle_monitor_remove_watch (idle, self->wake_id);
+  self->wake_id = 0;
+
+  meta_monitor_manager_set_power_save_mode (self->monitor_manager,
+                                            on ? META_POWER_SAVE_ON :
+                                                 META_POWER_SAVE_OFF);
+  /* Never leave the user in front of a black screen: input wakes it. */
+  if (!on)
+    self->wake_id = meta_idle_monitor_add_user_active_watch (idle, on_user_active,
+                                                             self, NULL);
+  return g_variant_new ("()");
+}
+
+static GVariant *
+method_quit (MetaIpc  *self,
+             GVariant *params,
+             GError  **error)
+{
+  meta_context_terminate (meta_display_get_context (self->display));
+  return g_variant_new ("()");
+}
+
 typedef GVariant * (* MethodFunc) (MetaIpc *, GVariant *, GError **);
 
 static const struct
@@ -1059,7 +1176,17 @@ static const struct
   { "SetWindowGeometry",    "(t(iiii))", method_set_window_geometry },
   { "SetWindowFloating",    "(tb)",     method_set_window_floating },
   { "ReloadConfig",         "()",       method_reload_config },
+  /* Not in the D-Bus interface: for the sockets that emulate other
+   * compositors (and the JSON socket). */
+  { "SetMonitorPower",      "(b)",      method_set_monitor_power },
+  { "Quit",                 "()",       method_quit },
 };
+
+gboolean
+meta_ipc_get_import_env (MetaIpc *self)
+{
+  return self->import_env;
+}
 
 MetaPlugin *
 meta_ipc_get_plugin (MetaIpc *self)
@@ -1102,8 +1229,10 @@ meta_ipc_call (MetaIpc     *self,
   g_autoptr (GVariant) empty = NULL;
   int i;
 
-  /* While locked only read-only state may be queried. */
-  if (meta_session_lock_is_active () && !g_str_equal (method, "GetState"))
+  /* While locked only read-only state may be queried, plus blanking: idle
+   * daemons switch the screens off behind the lock screen. */
+  if (meta_session_lock_is_active () && !g_str_equal (method, "GetState") &&
+      !g_str_equal (method, "SetMonitorPower"))
     {
       g_set_error_literal (error, META_IPC_ERROR, META_IPC_ERROR_DENIED,
                            "The session is locked");
@@ -1229,6 +1358,7 @@ read_config (MetaIpc  *self,
   self->allow_exec = FALSE;
   self->want_wayland = FALSE;
   self->want_i3 = FALSE;
+  self->want_niri = FALSE;
   self->import_env = TRUE;
 
   if (root && JSON_NODE_HOLDS_OBJECT (root) &&
@@ -1250,6 +1380,7 @@ read_config (MetaIpc  *self,
   self->allow_exec = json_object_get_boolean_member_with_default (cfg, "allow_exec", FALSE);
   self->want_wayland = json_object_get_boolean_member_with_default (cfg, "wayland", FALSE);
   self->want_i3 = json_object_get_boolean_member_with_default (cfg, "i3", FALSE);
+  self->want_niri = json_object_get_boolean_member_with_default (cfg, "niri", FALSE);
   self->import_env = json_object_get_boolean_member_with_default (cfg, "import_env", TRUE);
   return TRUE;
 }
@@ -1266,7 +1397,8 @@ meta_ipc_new (MetaPlugin *plugin)
   self = g_new0 (MetaIpc, 1);
   read_config (self, &want_dbus, &want_socket);
 
-  if (!want_dbus && !want_socket && !self->want_wayland && !self->want_i3)
+  if (!want_dbus && !want_socket && !self->want_wayland && !self->want_i3 &&
+      !self->want_niri)
     {
       g_free (self);
       return NULL;
@@ -1313,6 +1445,9 @@ meta_ipc_new (MetaPlugin *plugin)
   if (self->want_i3)
     self->i3 = meta_ipc_i3_new (self, self->import_env);
 
+  if (self->want_niri)
+    self->niri = meta_ipc_niri_new (self, self->import_env);
+
   if (self->want_wayland)
     {
       self->toplevels = meta_ipc_toplevel_list_new (self);
@@ -1341,7 +1476,12 @@ meta_ipc_free (MetaIpc *self)
   g_clear_pointer (&self->wlr_toplevels, meta_ipc_wlr_toplevels_free);
   g_clear_pointer (&self->workspaces, meta_ipc_workspaces_free);
   g_clear_pointer (&self->toplevels, meta_ipc_toplevel_list_free);
+  g_clear_pointer (&self->niri, meta_ipc_niri_free);
   g_clear_pointer (&self->i3, meta_ipc_i3_free);
+  if (self->wake_id)
+    meta_idle_monitor_remove_watch (meta_backend_get_core_idle_monitor (
+                                      meta_context_get_backend (meta_display_get_context (self->display))),
+                                    self->wake_id);
   g_clear_pointer (&self->socket, meta_ipc_socket_free);
   g_clear_pointer (&self->dbus, meta_ipc_dbus_free);
 

@@ -858,6 +858,12 @@ run_one (MetaIpcI3 *self,
     }
   if (g_str_has_prefix (c, "exec "))
     return core_call (self, "Dispatch", g_variant_new ("(s)", c), error);
+  if (g_str_equal (c, "exit"))
+    return core_call (self, "Quit", NULL, error);
+  /* All monitors only: Mutter has one power state. */
+  if (g_str_equal (c, "output * dpms on") || g_str_equal (c, "output * dpms off"))
+    return core_call (self, "SetMonitorPower",
+                      g_variant_new ("(b)", g_str_has_suffix (c, " on")), error);
   if (g_str_equal (c, "reload"))
     return core_call (self, "ReloadConfig", NULL, error);
 

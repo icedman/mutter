@@ -1,8 +1,8 @@
 # IPC: D-Bus, JSON socket, i3 socket and Wayland protocols
 
-Control and state interface so an external shell (bar, launcher, OSD, scripts, `busctl`) can control the compositor and observe its state without polling. Four transports share one core.
+Control and state interface so an external shell (bar, launcher, OSD, scripts, `busctl`) can control the compositor and observe its state without polling. Five transports share one core.
 
-**Status:** implemented. D-Bus (default on), JSON socket, i3/sway socket and the Wayland-protocol bridge all exist in `src/compositor/mutterland/` and have headless test scripts. Not covered by tests or not run: see [Known gaps](#known-gaps). The `Idle` signal and the geometry rate limit were designed but are not built.
+**Status:** implemented. D-Bus (default on), JSON socket, i3/sway socket, niri socket and the Wayland-protocol bridge all exist in `src/compositor/mutterland/` and have headless test scripts. Not covered by tests or not run: see [Known gaps](#known-gaps). The `Idle` signal and the geometry rate limit were designed but are not built.
 
 ## Transports
 
@@ -11,9 +11,10 @@ Control and state interface so an external shell (bar, launcher, OSD, scripts, `
 | D-Bus `org.mutterland.Compositor` (schema reference) | `ipc.dbus` | on | `ipc-dbus.c` |
 | Newline-delimited JSON on a Unix socket | `ipc.socket` | off | `ipc-socket.c` |
 | i3/sway binary IPC socket (waybar, polybar) | `ipc.i3` | off | `ipc-i3.c` |
+| niri IPC socket (DankMaterialShell and other niri clients) | `ipc.niri` | off | `ipc-niri.c` |
 | `ext-foreign-toplevel-list-v1`, `wlr-foreign-toplevel-management-v1`, `ext-workspace-v1` | `ipc.wayland` | off | `ipc-wayland-toplevel.c`, `ipc-wayland-wlr.c`, `ipc-wayland-workspace.c`, `ipc-wayland.h` |
 
-All keys are read once at startup. See [CONFIG.md#ipc](CONFIG.md#ipc) for the key table (`dbus`, `socket`, `import_env`, `allow_exec`, `i3`, `wayland`) and [CONFIG.md#environment-variables](CONFIG.md#environment-variables) for `MUTTER_IPC_DBUS_NAME` and `MUTTER_IPC_SOCKET`. `allow_exec` is also re-read by `ReloadConfig`. The core is created if any transport is enabled (including only `wayland`); with all off there is no IPC object.
+All keys are read once at startup. See [CONFIG.md#ipc](CONFIG.md#ipc) for the key table (`dbus`, `socket`, `import_env`, `allow_exec`, `i3`, `niri`, `wayland`) and [CONFIG.md#environment-variables](CONFIG.md#environment-variables) for `MUTTER_IPC_DBUS_NAME` and `MUTTER_IPC_SOCKET`. `allow_exec` is also re-read by `ReloadConfig`. The core is created if any transport is enabled (including only `wayland`); with all off there is no IPC object.
 
 Architecture:
 
@@ -23,6 +24,7 @@ plugin-events ─┐
                │      ├─► ipc-dbus.c
                │      ├─► ipc-socket.c
                │      ├─► ipc-i3.c
+               │      ├─► ipc-niri.c
                │      └─► ipc-wayland-*.c
 ```
 
@@ -37,9 +39,9 @@ Bus: session. Name `org.mutterland.Compositor` (requested with `DO_NOT_QUEUE`; i
 - **Window id**: `t`, `meta_window_get_id()`, never reused in a session.
 - **Workspace address**: `(s output, u index)`. `output` is the 1-based monitor index as a decimal string (same numbering as `focusMonitor <N>`), `index` is 1-based like the `workspace <N>` command. Empty output means "global" (layout off) in state, "focused monitor" for `SwitchWorkspace` or "the window's current monitor" for `MoveWindowToWorkspace`.
 - Structured values are `a{sv}`; clients must ignore unknown keys; keys are only added, never renamed.
-- **Window dict**: `id t`, `title s`, `app_id s` (wm_class), `pid u`, `output s`, `workspace u`, `focused`, `floating`, `fullscreen`, `maximized`, `urgent`, `minimized` (`b`), `geometry (iiii)` (frame rect x,y,w,h). `floating` means out of the tiling tree and is omitted when layout is off or the layout manager does not own the window yet (it may appear in a later `WindowChanged`).
+- **Window dict**: `id t`, `title s`, `app_id s` (wm_class), `pid u`, `output s`, `workspace u`, `focused`, `floating`, `fullscreen`, `maximized`, `urgent`, `minimized` (`b`), `geometry (iiii)` (frame rect x,y,w,h), `column u`, `row u` (1-based place in the tree for ordering; 0 when floating; omitted when the layout does not own the window; scrolling: column and row in it, tiling: leaf number and 1). `floating` means out of the tiling tree and is omitted when layout is off or the layout manager does not own the window yet (it may appear in a later `WindowChanged`).
 - **Workspace dict**: `output s`, `index u`, `active b`, `mode s` (`tiling`/`floating`), `focused b`; `removed b` (true) in a removal event. No `windows` list: membership is derived by the **join rule**: window is on workspace `W` iff `W.index == window.workspace` and (`W.output == ""` or `W.output == window.output`).
-- **Output dict**: `id s` (monitor index string, same as the window `output`), `index u`, `name s` (connector, e.g. `DP-1`; falls back to `id`), `geometry (iiii)`, `work_area (iiii)` (monitor minus struts), `active_workspace u`, `focused b`. `id` is kept stable; use `name` for connector. Monitor indices reshuffle on hotplug, so call `SwitchWorkspace` with a fresh `GetState`/`OutputsChanged` in hand.
+- **Output dict**: `id s` (monitor index string, same as the window `output`), `index u`, `name s` (connector, e.g. `DP-1`; falls back to `id`), `geometry (iiii)`, `work_area (iiii)` (monitor minus struts), `active_workspace u`, `focused b`, `scale d`, `transform u` (`wl_output` numbering), `make s`, `model s`, `serial s`, `physical_size (ii)` (mm), `mode (iid)` (width, height, Hz; omitted if none). `id` is kept stable; use `name` for connector. Monitor indices reshuffle on hotplug, so call `SwitchWorkspace` with a fresh `GetState`/`OutputsChanged` in hand.
 - Windows listed are "top-level" ones (normal, no transient parent, not skip-taskbar), so panels and layer-shell surfaces are not listed.
 
 ### State sync
@@ -61,6 +63,8 @@ A monotonic `Serial` (`t`) increments on every state change. Every signal carrie
 | `SetWindowFloating` | `(t id, b)` | `Disabled` without layout |
 | `ReloadConfig` | `()` | re-reads `ipc.allow_exec`, emits plugin event `CONFIG_RELOADED`, then `ConfigReloaded`. The layout options, rules, bindings, animations and wallpaper reapply all-or-nothing ([CONFIG.md](CONFIG.md#reloading)); gestures, border and protocols still need a restart. `ok` reflects only the IPC part (false if no usable config file); a rejected layout or binding reload is reported in the log, not in `ok` |
 
+Two more methods exist in the core for the compatibility sockets and the JSON socket, not on D-Bus: `SetMonitorPower(b)` (all monitors; input wakes them again; allowed while locked) and `Quit()` (ends the session; no confirmation).
+
 Typed methods exist only where an explicit window id is needed; everything focus-relative goes through `Dispatch`, so new commands are reachable automatically.
 
 ### Signals (serial first)
@@ -71,7 +75,7 @@ Properties (read-only): `Version u`, `Serial t`, `Features as` (`state`, `dispat
 
 ### Errors
 
-Domain `org.mutterland.Error.*`: `NotFound` (unknown window/output/workspace), `InvalidArgs` (index 0, non-positive size, bad JSON/types on the socket), `Disabled` (feature off), `NotFloating`, `Denied` (exec gate; also everything except `GetState` while the session is locked, see [SESSION-LOCK.md](SESSION-LOCK.md)), `Failed`. Methods never report success for a no-op.
+Domain `org.mutterland.Error.*`: `NotFound` (unknown window/output/workspace), `InvalidArgs` (index 0, non-positive size, bad JSON/types on the socket), `Disabled` (feature off), `NotFloating`, `Denied` (exec gate; also everything except `GetState` and `SetMonitorPower` while the session is locked, see [SESSION-LOCK.md](SESSION-LOCK.md)), `Failed`. Methods never report success for a no-op.
 
 ### Layout off (default)
 
@@ -109,6 +113,16 @@ Opt-in because it exposes titles and app ids to every Wayland client. Adapters t
 
 Layout off: `activate` works on Mutter workspaces, but with animations disabled it hits the stock `default.c` `actor_animate` CRITICAL, so the nolayout test keeps animations on.
 
+## Using the compatibility sockets
+
+`ipc.i3` and `ipc.niri` make mutterland work with tools written for those compositors. A tool finds us **only through the socket variable** (`SWAYSOCK`/`I3SOCK`, `NIRI_SOCKET`): the process name and `XDG_CURRENT_DESKTOP` are not changed. Both are off by default and independent:
+
+```json
+"ipc": { "i3": true, "niri": true }
+```
+
+A tool that checks several variables picks its own order: DankMaterialShell takes `NIRI_SOCKET` before `SWAYSOCK`. Restart the session after changing either key.
+
 ## i3/sway compatibility socket (`ipc.i3`)
 
 Serves the i3/sway binary protocol (`i3-ipc` magic, native-endian length and type) on `$XDG_RUNTIME_DIR/mutterland-i3-<display>.sock` (`MUTTER_IPC_I3_SOCKET` overrides; 0600, same uid, 64 KiB payload cap). `ipc-i3.c` keeps a model fed by core events. `SWAYSOCK` and `I3SOCK` are exported to launched clients and, with `import_env`, to the activation environment (skipped when a `MUTTER_IPC_*SOCKET` override is set). Off by default because exporting them makes other tools think they run on sway/i3.
@@ -117,12 +131,26 @@ Serves the i3/sway binary protocol (`i3-ipc` magic, native-endian length and typ
 - **Outputs** are named by connector (`Meta-0`, `DP-1`, ...), the same as `wl_output.name`; waybar matches on it.
 - **Workspaces** are named `"1"`..`"n"`. In layout mode each output has its own set, so names repeat across outputs: bars that filter by output (waybar default, polybar `pin-workspaces`) are fine, `all-outputs` shows duplicates. `workspace N` applies to the monitor under the pointer (a bar click cannot name its output); `workspace next/prev` use the focused monitor. Without layout all workspaces are listed under the first output.
 - **Tree:** root, outputs, workspaces, windows (tiled in `nodes`, floating in `floating_nodes`). Synthetic ids (root/output/workspace) are in the top of the int32 range because waybar reads ids with `asInt`.
-- **`run_command`:** `workspace [--no-auto-back-and-forth] [number] N`, `workspace next|prev[_on_output]`, `[con_id=N] focus|kill`, `focus left|right|up|down`, `fullscreen`, `floating`, `move container to workspace N`, `exec` (needs `allow_exec`), `reload`; `;` chains. Anything else: `{"success":false,"error":...}`.
+- **`run_command`:** `workspace [--no-auto-back-and-forth] [number] N`, `workspace next|prev[_on_output]`, `[con_id=N] focus|kill`, `focus left|right|up|down`, `fullscreen`, `floating`, `move container to workspace N`, `exec` (needs `allow_exec`), `reload`, `exit` (ends the session), `output * dpms on|off` (all monitors only); `;` chains. Anything else: `{"success":false,"error":...}`.
 - **polybar** finds its socket only by running `i3 --get-socketpath`: put `agents/tools/i3` (shim printing `$I3SOCK`) in `PATH`. Polybar is X11-only (runs under Xwayland).
+
+## niri compatibility socket (`ipc.niri`)
+
+Serves a subset of niri's IPC (types of `niri-ipc` 26.04) on `$XDG_RUNTIME_DIR/mutterland-niri-<display>.sock` (`MUTTER_IPC_NIRI_SOCKET` overrides; 0600, same uid, 64 KiB line cap). One JSON request per line, `{"Ok":..}` or `{"Err":".."}`; several requests per connection. `NIRI_SOCKET` is exported to launched clients and, with `import_env`, to the activation environment (skipped when `MUTTER_IPC_SOCKET` or `MUTTER_IPC_NIRI_SOCKET` is set).
+
+- **Requests:** `Version` (`26.04 (mutterland)`), `Outputs`, `Workspaces`, `Windows`, `FocusedWindow`, `FocusedOutput`, `OverviewState` (always closed), `EventStream`.
+- **Events:** `WorkspacesChanged` (full list, so a switch is one update), `WindowOpenedOrChanged`, `WindowClosed`, `WindowFocusChanged`; a new stream starts with `WorkspacesChanged`, `WindowsChanged`, `OverviewOpenedOrClosed`, `ConfigLoaded`.
+- **`ConfigLoaded`** (never failed) is also sent after `ReloadConfig` and after any change in `$XDG_CONFIG_HOME/niri/dms/`: we read none of those files, but DMS waits for the acknowledgement before writing its layout again.
+- **Session start:** under `mutterland.service` the socket variables are imported before systemd is told we are ready, so services of `graphical-session.target` (a shell's user service) see them.
+- **Actions:** `FocusWindow`, `CloseWindow`, `FocusWorkspace` (by `Id` or `Index`; also moves focus to its output) and `MoveWindowToWorkspace`, `FocusWorkspaceUp`/`Down`, `FocusColumnLeft`/`Right`, `FocusWindowUp`/`Down`, `FocusMonitor`, `FullscreenWindow` (focuses the window first), `ToggleWindowFloating`, `PowerOffMonitors`, `PowerOnMonitors`, `Quit`. Anything else is an `Err`.
+- **Mapping:** workspace `id` is `output * 1000 + index` (`index` alone with layout off), `idx` the index, `output` the connector; `active_window_id` is the window last focused there; `pos_in_scrolling_layout` comes from `column`/`row`. With layout off the workspaces are all listed on the first output and every window is floating.
+- **Not provided:** overview, screencasts, keyboard layouts, layer list, workspace names and reordering, output configuration (`niri msg output`), screenshot actions, `Spawn`.
+
+**DankMaterialShell** treats us as niri. It then writes its own niri config under `~/.config/niri/dms/`, which mutterland does not read: its layout, input, animation and window-rule settings have no effect here, but a real niri session would use them. Its display settings switch to `niri msg output`, which is refused, so changing outputs from DMS stops working (without `ipc.niri` it uses `wlr-output-management`). `dms screenshot window` does not work either way.
 
 ## Source files
 
-`src/compositor/mutterland/`: `plugin-events.{c,h}`, `ipc-core.{c,h}`, `ipc-dbus.{c,h}`, `ipc-socket.{c,h}`, `ipc-i3.{c,h}`, `ipc-wayland.h`, `ipc-wayland-toplevel.c`, `ipc-wayland-wlr.c`, `ipc-wayland-workspace.c`; additive hooks in `layout-manager.{c,h}` (read-only getters, `LAYOUT_CHANGED` emits), `commands.{c,h}` (`meta_commands_dispatch_full`, `META_COMMAND_FLAG_NO_EXEC`), `default.c` (create/free), `plugin-config.c` (`ipc` block), `meson.build`. Protocol XML under `src/wayland/protocol/`.
+`src/compositor/mutterland/`: `plugin-events.{c,h}`, `ipc-core.{c,h}`, `ipc-dbus.{c,h}`, `ipc-socket.{c,h}`, `ipc-i3.{c,h}`, `ipc-niri.{c,h}`, `ipc-wayland.h`, `ipc-wayland-toplevel.c`, `ipc-wayland-wlr.c`, `ipc-wayland-workspace.c`; additive hooks in `layout-manager.{c,h}` (read-only getters, `LAYOUT_CHANGED` emits), `commands.{c,h}` (`meta_commands_dispatch_full`, `META_COMMAND_FLAG_NO_EXEC`), `default.c` (create/free), `plugin-config.c` (`ipc` block), `meson.build`. Protocol XML under `src/wayland/protocol/`.
 
 ## How to test
 
@@ -130,6 +158,7 @@ Serves the i3/sway binary protocol (`i3-ipc` magic, native-endian length and typ
 |---|---|
 | `agents/test-ipc.sh [layout\|nolayout] [logfile]` | headless, private bus. D-Bus: serial monotonicity, `GetState` serial equals last signal serial, error names, `floating`/`layout` presence, no unannounced ids, no CRITICALs (non-zero exit on failure; `ANIM=1` keeps animations on). Also runs the socket next to D-Bus and checks the socket feed has exactly the same event names and serials (drift check) plus error codes |
 | `agents/test-ipc-wayland.sh [layout\|nolayout]` | builds `agents/tools/ipc-wayland-client.c`; initial state, live open/rename/close, activate, `done` atomicity, killed client, shutdown with a connected client. Re-execs under a private `dbus-run-session` |
+| `agents/test-ipc-niri.sh [layout\|nolayout]` | private bus, two monitors, Python client `agents/tools/ipc-niri-test.py` with the real `niri msg` as parser: requests, events, actions, refusals, i3 `dpms` and `exit`. Needs `foot` and `niri` |
 | `agents/test-ipc-i3.sh` | private bus, two monitors, Python client `agents/tools/ipc-i3-test.py`: framing, outputs/workspaces/tree, window and workspace events (one focus event per switch), commands, `exec` denial, oversize and bad-magic disconnects |
 
 Checked by hand, not in scripts: default socket path naming, `{"dbus":false,"socket":true}` (bus name not owned, socket works), second instance refusing a live socket. Real waybar (`sway/workspaces`, `sway/window`) ran headless against the i3 socket without errors.
@@ -138,6 +167,7 @@ Checked by hand, not in scripts: default socket path naming, `{"dbus":false,"soc
 
 - Not implemented: `Idle` signal; signal-level removal of virtual workspaces (only Mutter-workspace removal is detected); the geometry rate limit (interactive resize can emit one geometry change per idle flush; opening two windows, two workspace switches and a close gave ~25 signals, with or without animations); layer-shell surfaces are not listed in `GetState`; i3: `mode` events, marks, `binding`/`shutdown`/`tick` events, `workspace back_and_forth`, named workspaces.
 - Untested: oversize-line and slow-subscriber drops, the socket uid check (needs a second user), stale-socket replacement, the Wayland bridges' `_free()` paths (Mutter does not dispose the plugin on SIGTERM, so the shutdown test proves only a clean exit), polybar rendering and clicks (it found the socket and read workspaces/outputs headless), waybar button rendering (no screencopy headless when tested; not re-checked, see [SCREENSHOT.md](SCREENSHOT.md)).
+- niri socket: not tried with DankMaterialShell or another real shell; blanking behind a lock screen and waking on input are untested; only the `tiling`/`scrolling` defaults and layout off are covered.
 - No Wayland-protocol control of floating/mode/geometry, by design.
 - Changing any `ipc.*` transport key needs a restart. With layout off and animations off, stock `default.c` `switch_workspace` logs CRITICALs (unrelated to IPC).
 

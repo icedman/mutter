@@ -191,6 +191,13 @@ gboolean meta_layout_manager_get_window_info (MetaLayoutManager *manager,
                                               int               *workspace,
                                               gboolean          *floating,
                                               gboolean          *minimized);
+/* Place of a tiled window on its workspace, 1-based, for ordering it in bars:
+ * scrolling gives column and row within the column; tiling counts the leaves
+ * of the tree as columns. FALSE if the window is floating or unmanaged. */
+gboolean meta_layout_manager_get_window_position (MetaLayoutManager *manager,
+                                                  MetaWindow        *window,
+                                                  int               *column,
+                                                  int               *row);
 int      meta_layout_manager_get_active_workspace (MetaLayoutManager *manager,
                                                    int                monitor);
 int      meta_layout_manager_get_n_monitors       (MetaLayoutManager *manager);

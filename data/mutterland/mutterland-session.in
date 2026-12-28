@@ -32,7 +32,8 @@ dbus-update-activation-environment --systemd --all
 stop() {
     systemctl --user stop mutterland.service
     systemctl --user start --job-mode=replace-irreversibly mutterland-shutdown.target
-    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY \
+        MUTTERLAND_SOCKET SWAYSOCK I3SOCK NIRI_SOCKET
     rm -f "$STATE"
 }
 trap 'stop; exit 0' TERM HUP INT
