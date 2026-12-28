@@ -232,7 +232,8 @@ manager_get_toplevel_decoration (struct wl_client   *client,
       return;
     }
 
-  if (surface->buffer || surface_has_ever_committed (surface))
+  if (surface_has_buffer (surface) ||
+      surface_has_pending_buffer_attached (surface))
     {
       wl_resource_post_error (decoration->resource,
                               ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,

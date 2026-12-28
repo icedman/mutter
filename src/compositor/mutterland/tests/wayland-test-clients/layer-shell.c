@@ -23,6 +23,7 @@
 
 #include "wayland-test-client-utils.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 
 #define ANCHOR_ALL (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | \
                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | \
@@ -391,6 +392,125 @@ test_role_conflict (WaylandDisplay *display)
   assert_protocol_error (client,
                          &zwlr_layer_shell_v1_interface,
                          ZWLR_LAYER_SHELL_V1_ERROR_ROLE);
+
+  return EXIT_SUCCESS;
+}
+
+static struct zxdg_decoration_manager_v1 *decoration_manager;
+
+static void
+handle_decoration_registry_global (void               *data,
+                                   struct wl_registry *registry,
+                                   uint32_t            id,
+                                   const char         *interface,
+                                   uint32_t            version)
+{
+  if (strcmp (interface, zxdg_decoration_manager_v1_interface.name) == 0)
+    {
+      decoration_manager =
+        wl_registry_bind (registry, id,
+                          &zxdg_decoration_manager_v1_interface, 1);
+    }
+}
+
+static void
+handle_decoration_registry_global_remove (void               *data,
+                                          struct wl_registry *registry,
+                                          uint32_t            name)
+{
+}
+
+static const struct wl_registry_listener decoration_registry_listener = {
+  handle_decoration_registry_global,
+  handle_decoration_registry_global_remove,
+};
+
+static void
+bind_decoration_manager (WaylandDisplay *display)
+{
+  struct wl_registry *registry;
+
+  registry = wl_display_get_registry (display->display);
+  wl_registry_add_listener (registry, &decoration_registry_listener, NULL);
+  wl_display_roundtrip (display->display);
+  wl_registry_destroy (registry);
+  g_assert_nonnull (decoration_manager);
+}
+
+static void
+decoration_xdg_surface_configure (void               *data,
+                                  struct xdg_surface *xdg_surface,
+                                  uint32_t            serial)
+{
+  gboolean *configured = data;
+
+  xdg_surface_ack_configure (xdg_surface, serial);
+  *configured = TRUE;
+}
+
+static const struct xdg_surface_listener decoration_xdg_surface_listener = {
+  decoration_xdg_surface_configure,
+};
+
+/*
+ * Some toolkits (SDL) commit a null buffer to a new wl_surface before giving
+ * it a role. That must not count as having a buffer.
+ */
+static int
+test_decoration_after_empty_commit (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+  struct zxdg_toplevel_decoration_v1 *decoration;
+  struct xdg_surface *xdg_surface;
+  struct xdg_toplevel *xdg_toplevel;
+  gboolean configured = FALSE;
+
+  bind_decoration_manager (display);
+
+  layer_client_unmap (client);
+  xdg_surface = xdg_wm_base_get_xdg_surface (display->xdg_wm_base,
+                                             client->surface);
+  xdg_surface_add_listener (xdg_surface, &decoration_xdg_surface_listener,
+                            &configured);
+  xdg_toplevel = xdg_surface_get_toplevel (xdg_surface);
+  decoration =
+    zxdg_decoration_manager_v1_get_toplevel_decoration (decoration_manager,
+                                                        xdg_toplevel);
+  assert_no_error (client);
+
+  layer_client_commit_empty (client);
+  while (!configured)
+    g_assert_cmpint (wl_display_dispatch (display->display), !=, -1);
+
+  layer_client_commit_buffer (client);
+  assert_no_error (client);
+
+  zxdg_toplevel_decoration_v1_destroy (decoration);
+  xdg_toplevel_destroy (xdg_toplevel);
+  xdg_surface_destroy (xdg_surface);
+  layer_client_free (client);
+
+  return EXIT_SUCCESS;
+}
+
+static int
+test_decoration_buffer_attached (WaylandDisplay *display)
+{
+  LayerClient *client = layer_client_new (display);
+  struct xdg_surface *xdg_surface;
+  struct xdg_toplevel *xdg_toplevel;
+
+  bind_decoration_manager (display);
+
+  xdg_surface = xdg_wm_base_get_xdg_surface (display->xdg_wm_base,
+                                             client->surface);
+  xdg_toplevel = xdg_surface_get_toplevel (xdg_surface);
+  wl_surface_attach (client->surface, client->buffer, 0, 0);
+  zxdg_decoration_manager_v1_get_toplevel_decoration (decoration_manager,
+                                                      xdg_toplevel);
+  assert_protocol_error (client,
+                         &zxdg_toplevel_decoration_v1_interface,
+                         ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER);
 
   return EXIT_SUCCESS;
 }
@@ -1772,6 +1892,8 @@ static const struct
   { "already-constructed-attached", test_already_constructed_attached },
   { "already-constructed-empty-commit", test_already_constructed_empty_commit },
   { "role-conflict", test_role_conflict },
+  { "decoration-after-empty-commit", test_decoration_after_empty_commit },
+  { "decoration-buffer-attached", test_decoration_buffer_attached },
   { "surface-reuse", test_surface_reuse },
   { "gamma-before-outputs", test_gamma_before_outputs },
   { "surface-reuse-mapped", test_surface_reuse_mapped },

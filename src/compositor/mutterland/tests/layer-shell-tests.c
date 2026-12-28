@@ -44,10 +44,16 @@ typedef struct _MetaLayerShell MetaLayerShell;
 typedef MetaLayerShell * (* LayerShellNewFunc) (MetaPlugin *plugin);
 typedef void (* LayerShellFreeFunc) (MetaLayerShell *shell);
 
+typedef struct _MetaXdgDecoration MetaXdgDecoration;
+typedef MetaXdgDecoration * (* XdgDecorationNewFunc) (MetaPlugin *plugin);
+typedef void (* XdgDecorationFreeFunc) (MetaXdgDecoration *decoration);
+
 typedef struct _MetaGammaControl MetaGammaControl;
 typedef MetaGammaControl * (* GammaControlNewFunc) (MetaPlugin *plugin);
 typedef void (* GammaControlFreeFunc) (MetaGammaControl *gamma_control);
 
+static MetaXdgDecoration *xdg_decoration;
+static XdgDecorationFreeFunc xdg_decoration_free;
 static MetaGammaControl *gamma_control;
 static GammaControlFreeFunc gamma_control_free;
 static MetaLayerShell *layer_shell;
@@ -65,6 +71,7 @@ on_before_tests (MetaContext *context)
   GModule *module;
   LayerShellNewFunc layer_shell_new;
   GammaControlNewFunc gamma_control_new;
+  XdgDecorationNewFunc xdg_decoration_new;
 
   g_assert_nonnull (plugin_path);
   module = g_module_open (plugin_path, G_MODULE_BIND_LAZY);
@@ -84,6 +91,14 @@ on_before_tests (MetaContext *context)
     gamma_control_new (meta_plugin_manager_get_plugin (plugin_manager));
   g_assert_nonnull (gamma_control);
 
+  g_assert_true (g_module_symbol (module, "meta_xdg_decoration_new",
+                                  (gpointer *) &xdg_decoration_new));
+  g_assert_true (g_module_symbol (module, "meta_xdg_decoration_free",
+                                  (gpointer *) &xdg_decoration_free));
+  xdg_decoration =
+    xdg_decoration_new (meta_plugin_manager_get_plugin (plugin_manager));
+  g_assert_nonnull (xdg_decoration);
+
   layer_shell_new_func = layer_shell_new;
   layer_shell =
     layer_shell_new (meta_plugin_manager_get_plugin (plugin_manager));
@@ -97,6 +112,7 @@ on_after_tests (MetaContext *context)
     layer_shell_free (layer_shell);
   layer_shell = NULL;
   g_clear_pointer (&gamma_control, gamma_control_free);
+  g_clear_pointer (&xdg_decoration, xdg_decoration_free);
 }
 
 static void
@@ -196,6 +212,18 @@ static void
 layer_shell_role_conflict (void)
 {
   run_client_protocol_error ("role-conflict");
+}
+
+static void
+layer_shell_decoration_after_empty_commit (void)
+{
+  run_client_ok ("decoration-after-empty-commit");
+}
+
+static void
+layer_shell_decoration_buffer_attached (void)
+{
+  run_client_protocol_error ("decoration-buffer-attached");
 }
 
 static void
@@ -1054,6 +1082,10 @@ init_tests (void)
                    layer_shell_already_constructed_empty_commit);
   g_test_add_func ("/wayland/layer-shell/role-conflict",
                    layer_shell_role_conflict);
+  g_test_add_func ("/wayland/layer-shell/decoration/after-empty-commit",
+                   layer_shell_decoration_after_empty_commit);
+  g_test_add_func ("/wayland/layer-shell/decoration/buffer-attached",
+                   layer_shell_decoration_buffer_attached);
   g_test_add_func ("/wayland/layer-shell/surface-reuse",
                    layer_shell_surface_reuse);
   g_test_add_func ("/wayland/layer-shell/gamma-before-outputs",
