@@ -167,7 +167,7 @@ Checked by hand, not in scripts: default socket path naming, `{"dbus":false,"soc
 
 - Not implemented: `Idle` signal; signal-level removal of virtual workspaces (only Mutter-workspace removal is detected); the geometry rate limit (interactive resize can emit one geometry change per idle flush; opening two windows, two workspace switches and a close gave ~25 signals, with or without animations); layer-shell surfaces are not listed in `GetState`; i3: `mode` events, marks, `binding`/`shutdown`/`tick` events, `workspace back_and_forth`, named workspaces.
 - Untested: oversize-line and slow-subscriber drops, the socket uid check (needs a second user), stale-socket replacement, the Wayland bridges' `_free()` paths (Mutter does not dispose the plugin on SIGTERM, so the shutdown test proves only a clean exit), polybar rendering and clicks (it found the socket and read workspaces/outputs headless), waybar button rendering (no screencopy headless when tested; not re-checked, see [SCREENSHOT.md](SCREENSHOT.md)).
-- niri socket: not tried with DankMaterialShell or another real shell; blanking behind a lock screen and waking on input are untested; only the `tiling`/`scrolling` defaults and layout off are covered.
+- niri socket: run headless with Noctalia 3.7.5 ([NOCTALIA.md](NOCTALIA.md)), not tried with DankMaterialShell; blanking behind a lock screen and waking on input are untested; only the `tiling`/`scrolling` defaults and layout off are covered.
 - No Wayland-protocol control of floating/mode/geometry, by design.
 - Changing any `ipc.*` transport key needs a restart. With layout off and animations off, stock `default.c` `switch_workspace` logs CRITICALs (unrelated to IPC).
 

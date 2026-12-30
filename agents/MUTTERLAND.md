@@ -1,6 +1,6 @@
 # Mutterland
 
-Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on Mutter (in the spirit of niri, dwl and COSMIC). It lives in this tree as a selectable Mutter plugin (`src/compositor/mutterland/`, built as its own `libmutterland.so`, separate from the stock `plugins/` directory), so stock GNOME Shell sessions are unaffected. It is designed to run [DMS (DankMaterialShell)](DMS.md) as its bar, dock, launcher, lock screen and notification shell.
+Mutterland is a keyboard-driven, scrollable-tiling Wayland compositor built on Mutter (in the spirit of niri, dwl and COSMIC). It lives in this tree as a selectable Mutter plugin (`src/compositor/mutterland/`, built as its own `libmutterland.so`, separate from the stock `plugins/` directory), so stock GNOME Shell sessions are unaffected. It is designed to run [DMS (DankMaterialShell)](DMS.md) or [Noctalia](NOCTALIA.md) as its bar, dock, launcher, lock screen and notification shell.
 
 **Status:** usable daily on the `mutterland` branch. Per-feature status is in the table below and at the top of each document.
 
@@ -88,6 +88,7 @@ Each document starts with a status line and ends with an **Agent notes** section
 | [SCREENSHOT.md](SCREENSHOT.md) | Reference | `wlr-screencopy` and how DMS takes screenshots |
 | [OBS.md](OBS.md) | Reference | Session setup, portals, screen capture |
 | [DMS.md](DMS.md) | Reference | DMS compatibility and missing protocols |
+| [NOCTALIA.md](NOCTALIA.md) | Reference | Noctalia setup, compatibility and known issues |
 | [UPDATE_MUTTER.md](UPDATE_MUTTER.md) | Procedure | Merging upstream Mutter into this branch |
 | [VERSIONS.md](VERSIONS.md) | Procedure | Branch model per GNOME version (`mutterland`, `mutterland-gNN`) |
 
