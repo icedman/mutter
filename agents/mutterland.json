@@ -14,11 +14,12 @@
 
   "autostart": [
     { "-command": ["dms", "run"] },
+    { "-command": ["qs", "-c", "noctalia-shell"] },
     { "-command": ["waybar"] },
     { "-command": ["swayidle", "-w", "timeout", "120", "swaylock -f", "before-sleep", "swaylock -f"] }
   ],
 
-  "ipc": { "wayland": true, "niri": false },
+  "ipc": { "wayland": true, "niri": true },
 
   "protocols": {
     "output_management": true,
@@ -84,6 +85,9 @@
     ]
   },
 
+  "-ssd": false,
+  "titlebar": { "gtk_colors": true },
+
   "border": {
     "thickness": 2,
     "radius": 8,
@@ -98,9 +102,9 @@
   "raise_on_click": true,
   "maximize_on_double_click": true,
 
-  "background": "/home/iceman/Pictures/wallpapers/rog.jpg",
+  "-background": "/home/iceman/Pictures/wallpapers/rog.jpg",
 
-  "-background": {
+  "background": {
     "mode": "zoom",
     "color": "#2e3440",
     "color2": "#3b4252",
