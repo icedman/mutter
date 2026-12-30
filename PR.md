@@ -55,7 +55,7 @@ Core `MetaWindow` additions that let a shell decide what normally comes from win
 | API | Purpose |
 |---|---|
 | `meta_window_set_struts()` | Replace struts for windows whose struts do not come from X11 properties (layer-shell exclusive zones). Compares old and new, invalidates work areas only on change. |
-| `meta_window_set_stack_layer_override()` | Pick the `MetaStackLayer` of a window and restack it. `meta_window_get_default_layer()` honors it. |
+| `meta_window_set_stack_layer_override()` | Pick the `MetaStackLayer` of a window and restack it. `meta_window_get_default_layer()` honors it. While set, `meta_window_raise()` and `meta_window_lower()` leave the window in place. |
 | `meta_window_set_shell_focus_policy()` | Make a dock-like window unfocusable (and hand focus off) or focusable on click. Adds `focus_on_click`, checked in `meta_window_handle_ungrabbed_event()` in place of the hard-coded "never focus docks". |
 
 New fields in `MetaWindow`: `has_stack_layer_override`, `stack_layer_override`, `focus_on_click`. The three functions are `META_EXPORT_TEST` and are called only from the plugin (`layer-shell.c`, `session-lock.c`), so upstream has no in-tree user for them.

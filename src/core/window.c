@@ -5474,6 +5474,12 @@ meta_window_raise (MetaWindow  *window)
 
   g_return_if_fail (!window->override_redirect);
 
+  /* A shell that chose the window's layer also owns its order within it:
+   * clicking a panel must not lift it over its neighbours.
+   */
+  if (window->has_stack_layer_override)
+    return;
+
   /* Flush pending visible state now.
    * It is important that this runs before meta_stack_raise() because
    * showing a window may overwrite its stacking order based on the
@@ -5533,6 +5539,9 @@ void
 meta_window_lower (MetaWindow  *window)
 {
   g_return_if_fail (!window->override_redirect);
+
+  if (window->has_stack_layer_override)
+    return;
 
   meta_topic (META_DEBUG_WINDOW_OPS,
               "Lowering window %s", window->desc);
@@ -6581,7 +6590,9 @@ meta_window_set_shell_focus_policy (MetaWindow *window,
  * @layer: the layer to use if @enabled
  *
  * Lets a shell choose the stacking layer of a window, regardless of its
- * type and state, and restacks it.
+ * type and state, and restacks it. While overridden, the window keeps its
+ * order within the layer: meta_window_raise() and meta_window_lower() do
+ * nothing.
  */
 void
 meta_window_set_stack_layer_override (MetaWindow     *window,
