@@ -182,6 +182,53 @@ GList   *layout_tree_get_stack      (LayoutTree *tree, gpointer window);
 
 /* Debug/test helper: s-expression of the tree, e.g. "(H a (V b c))"; a stack is "(S a [b] c)" with the active tab bracketed. @name
  * maps a window to a label; NULL => "%p". Caller frees. */
+/* --- clients with sizes of their own ------------------------------------- */
+
+/* A window's size limits, 0 where it has none: what the client declares, or
+ * what it showed by refusing a size. */
+typedef struct
+{
+  int min_width, min_height;
+  int max_width, max_height;
+} LayoutSizeLimits;
+
+/* The tree sizes tiles to the limits: the other windows of a split share what
+ * a limited one leaves or give up what it needs, and a scrolling column is as
+ * wide as its windows can be (up to the view). Weights are not changed. NULL
+ * or all zero: no limits. */
+void layout_tree_set_limits (LayoutTree             *tree,
+                             gpointer                window,
+                             const LayoutSizeLimits *limits);
+
+/* What the watchdog remembers about one window. Zero to start. */
+typedef struct
+{
+  LayoutRect asked; /* the tile at the last correction */
+  LayoutRect got;   /* what the window looked like then */
+  int tries;        /* corrections of this tile in this burst */
+  gint64 last;      /* monotonic us of the last one */
+} LayoutWatch;
+
+typedef enum
+{
+  LAYOUT_WATCH_OK,      /* nothing to do */
+  LAYOUT_WATCH_FIX,     /* place it again */
+  LAYOUT_WATCH_WAIT,    /* placed and not budged yet: look again later */
+  LAYOUT_WATCH_REFUSED, /* still not budged after a while: that is its size */
+} LayoutWatchResult;
+
+/* Whether a window at @cur that belongs at @tile should be corrected (and
+ * notes that it is). Not if it is where it should be within its own @limits
+ * (up to @slack smaller, for cell grids), if the last correction left it just
+ * as it was, or after @retries corrections in a row. */
+LayoutWatchResult layout_watch_check (LayoutWatch            *watch,
+                             const LayoutRect       *tile,
+                             const LayoutRect       *cur,
+                             const LayoutSizeLimits *limits,
+                             int                     slack,
+                             int                     retries,
+                             gint64                  now);
+
 char *layout_tree_dump (LayoutTree *tree,
                         const char *(*name) (gpointer window));
 

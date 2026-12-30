@@ -9,6 +9,8 @@
 
 #include "config.h"
 
+#include <string.h>
+
 
 #include "compositor/mutterland/layout-tree.h"
 
@@ -38,6 +40,7 @@ struct _LayoutTree
 {
   Node *root;
   GHashTable *leaves; /* window -> Node* */
+  GHashTable *limits; /* window -> LayoutSizeLimits* */
   LayoutRect area;
   int gap;
   int outer_gap;
@@ -201,6 +204,7 @@ layout_tree_new (void)
   LayoutTree *tree = g_new0 (LayoutTree, 1);
 
   tree->leaves = g_hash_table_new (NULL, NULL);
+  tree->limits = g_hash_table_new_full (NULL, NULL, NULL, g_free);
   tree->min_ratio = 0.1;
   tree->min_size = 1;
   tree->default_frac = 0.5;
@@ -216,6 +220,7 @@ layout_tree_free (LayoutTree *tree)
 
   node_free (tree->root);
   g_hash_table_destroy (tree->leaves);
+  g_hash_table_destroy (tree->limits);
   g_free (tree);
 }
 
@@ -260,6 +265,154 @@ layout_tree_contains (LayoutTree *tree,
 
 /* --- arrange ----------------------------------------------------------- */
 
+/* The smallest and largest (0: unbounded) extent of @n along x (@horizontal)
+ * or y, from the limits of its windows. */
+static void
+node_limits (LayoutTree *tree,
+             Node       *n,
+             gboolean    horizontal,
+             int        *min,
+             int        *max)
+{
+  gboolean along, bounded = TRUE;
+  guint i, count;
+
+  *min = *max = 0;
+
+  if (!n->is_split && !n->tabs)
+    {
+      LayoutSizeLimits *l = g_hash_table_lookup (tree->limits, n->window);
+
+      if (l)
+        {
+          *min = horizontal ? l->min_width : l->min_height;
+          *max = horizontal ? l->max_width : l->max_height;
+        }
+      return;
+    }
+
+  /* Children share an extent along the split, else (tabs too) each has all of
+   * it: then the neediest sets the minimum and the freest the maximum. */
+  along = n->is_split &&
+          (n->orient == LAYOUT_ORIENT_HORIZONTAL) == horizontal;
+  count = n->is_split ? n->children->len : n->tabs->len;
+
+  for (i = 0; i < count; i++)
+    {
+      int lo = 0, hi = 0;
+
+      if (n->is_split)
+        {
+          node_limits (tree, g_ptr_array_index (n->children, i), horizontal,
+                       &lo, &hi);
+        }
+      else
+        {
+          LayoutSizeLimits *l =
+            g_hash_table_lookup (tree->limits, g_ptr_array_index (n->tabs, i));
+
+          if (l)
+            {
+              lo = horizontal ? l->min_width : l->min_height;
+              hi = horizontal ? l->max_width : l->max_height;
+            }
+        }
+
+      *min = along ? *min + lo : MAX (*min, lo);
+      *max = along ? *max + hi : MAX (*max, hi);
+      bounded &= hi > 0;
+    }
+
+  if (along)
+    {
+      *min += (int) (count - 1) * tree->gap;
+      *max += (int) (count - 1) * tree->gap;
+    }
+  if (!bounded)
+    *max = 0;
+}
+
+/* Extents of @node's children within @usable: by weight, except that a child
+ * at one of its limits keeps it and the others share the rest. FALSE (plain
+ * weights apply) if no limit matters. */
+static gboolean
+limited_extents (LayoutTree *tree,
+                 Node       *node,
+                 int         usable,
+                 int        *sizes)
+{
+  guint i, n = node->children->len;
+  gboolean horizontal = node->orient == LAYOUT_ORIENT_HORIZONTAL;
+  g_autofree int *lo = g_new (int, n);
+  g_autofree int *hi = g_new (int, n);
+  g_autofree gboolean *fixed = g_new0 (gboolean, n);
+  int left = usable, need = 0, pass;
+  gboolean any = FALSE;
+  double weights = 0, cum = 0;
+
+  if (g_hash_table_size (tree->limits) == 0)
+    return FALSE;
+
+  for (i = 0; i < n; i++)
+    {
+      Node *c = g_ptr_array_index (node->children, i);
+
+      node_limits (tree, c, horizontal, &lo[i], &hi[i]);
+      need += lo[i];
+      weights += c->weight;
+    }
+
+  /* More than there is: stay on screen and let the windows overflow. */
+  if (need > usable)
+    memset (lo, 0, n * sizeof (int));
+
+  /* Minimums first, since meeting them shrinks the others. */
+  for (pass = 0; pass < 2; pass++)
+    {
+      gboolean again = TRUE;
+
+      while (again)
+        {
+          again = FALSE;
+          for (i = 0; i < n && !again; i++)
+            {
+              Node *c = g_ptr_array_index (node->children, i);
+              double share = weights > 0 ? left * c->weight / weights : 0;
+              int limit = pass == 0 ? lo[i] : hi[i];
+
+              if (fixed[i] || limit <= 0 ||
+                  (pass == 0 ? share >= limit : share <= limit))
+                continue;
+
+              sizes[i] = MIN (limit, MAX (left, 0));
+              fixed[i] = TRUE;
+              left -= sizes[i];
+              weights -= c->weight;
+              any = again = TRUE;
+            }
+        }
+    }
+
+  if (!any)
+    return FALSE;
+
+  left = MAX (left, 0);
+  for (i = 0; i < n; i++)
+    {
+      Node *c = g_ptr_array_index (node->children, i);
+      int start;
+
+      if (fixed[i])
+        continue;
+
+      start = (int) (weights > 0 ? left * cum / weights + 0.5 : 0);
+      cum += c->weight;
+      sizes[i] = (int) (weights > 0 ? left * cum / weights + 0.5 : 0) - start;
+    }
+
+  return TRUE;
+}
+
 static void
 arrange_node (LayoutTree *tree,
               Node       *node,
@@ -269,6 +422,8 @@ arrange_node (LayoutTree *tree,
   guint i, n;
   int total, usable, gaps, pos;
   double cum = 0;
+  g_autofree int *sizes = NULL;
+  int offset = 0;
 
   node->rect = rect;
 
@@ -301,6 +456,10 @@ arrange_node (LayoutTree *tree,
   gaps = (int) (n - 1) * tree->gap;
   usable = MAX (total - gaps, 0);
 
+  sizes = g_new0 (int, n);
+  if (!limited_extents (tree, node, usable, sizes))
+    g_clear_pointer (&sizes, g_free);
+
   for (i = 0; i < n; i++)
     {
       Node *c = g_ptr_array_index (node->children, i);
@@ -316,6 +475,11 @@ arrange_node (LayoutTree *tree,
       if (i != n - 1 && usable >= (int) n)
         end = MIN (MAX (end, start + 1), usable - (int) (n - 1 - i));
       cum = (double) end / MAX (usable, 1);
+      if (sizes)
+        {
+          start = offset;
+          end = offset += sizes[i];
+        }
       pos = start + (int) i * tree->gap;
 
       if (node->orient == LAYOUT_ORIENT_HORIZONTAL)
@@ -387,15 +551,45 @@ column_share (LayoutTree *tree,
   return col->col_frac > 0 ? col->col_frac : tree->default_frac;
 }
 
+/* The width the column's share asks for. */
 static int
-column_width (LayoutTree *tree,
-              Node       *col,
-              int         view_w)
+share_width (LayoutTree *tree,
+             Node       *col,
+             int         view_w)
 {
   double f = column_share (tree, col);
 
   /* Shares are of the view plus one gap, so two halves tile it exactly. */
   return MAX ((int) ((CLAMP (f, 0.1, 1.0)) * (view_w + tree->gap) + 0.5) - tree->gap, 1);
+}
+
+static int
+column_width (LayoutTree *tree,
+              Node       *col,
+              int         view_w)
+{
+  int w = share_width (tree, col, view_w);
+  int min, max;
+
+  node_limits (tree, col, TRUE, &min, &max);
+  if (max > 0)
+    w = MIN (w, max);
+
+  return MAX (w, MIN (min, view_w));
+}
+
+/* The share the column really takes, its windows' minimum included. */
+static double
+effective_share (LayoutTree *tree,
+                 Node       *col)
+{
+  int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 1);
+  int w = column_width (tree, col, view_w);
+
+  if (w == share_width (tree, col, view_w))
+    return column_share (tree, col);
+
+  return (double) (w + tree->gap) / (view_w + tree->gap);
 }
 
 int
@@ -894,15 +1088,30 @@ layout_tree_resize (LayoutTree      *tree,
     {
       Node *col = column_of (tree, node);
       int view_w = MAX (tree->area.width - 2 * tree->outer_gap, 1);
-      double frac = column_share (tree, col);
+      double frac = effective_share (tree, col);
       /* @pixels moves the edge outward whichever side it is on: positive
        * widens the column. */
       double nf = CLAMP (frac + (double) pixels / (view_w + tree->gap), 0.1, 1.0);
 
       if (nf == frac)
         return FALSE;
-      col->col_frac = nf;
-      col->full_width = FALSE;
+
+      {
+        double old_frac = col->col_frac;
+        gboolean old_full = col->full_width;
+        int old_w = column_width (tree, col, view_w);
+
+        col->col_frac = nf;
+        col->full_width = FALSE;
+        /* Held at the clients' minimum: nothing to remember. */
+        if (column_width (tree, col, view_w) == old_w)
+          {
+            col->col_frac = old_frac;
+            col->full_width = old_full;
+            return FALSE;
+          }
+      }
+
       tree->dirty = TRUE;
       return TRUE;
     }
@@ -1744,7 +1953,7 @@ layout_tree_get_column_width (LayoutTree *tree,
   if (!leaf)
     return 0;
 
-  return column_share (tree, column_of (tree, leaf));
+  return effective_share (tree, column_of (tree, leaf));
 }
 
 gboolean
@@ -2119,6 +2328,8 @@ layout_tree_remove (LayoutTree *tree,
   if (!remove_window (tree, window))
     return FALSE;
 
+  g_hash_table_remove (tree->limits, window);
+
   if (window == tree->opened || window == tree->opener)
     tree->opened = tree->opener = NULL;
 
@@ -2319,4 +2530,90 @@ layout_tree_toggle_stack (LayoutTree *tree,
 {
   ensure_arranged (tree);
   return keep_view (tree, toggle_tile_stack (tree, window));
+}
+
+/* --- clients with sizes of their own ------------------------------------- */
+
+void
+layout_tree_set_limits (LayoutTree             *tree,
+                        gpointer                window,
+                        const LayoutSizeLimits *limits)
+{
+  static const LayoutSizeLimits none = { 0 };
+  LayoutSizeLimits *old = g_hash_table_lookup (tree->limits, window);
+
+  if (!limits)
+    limits = &none;
+  if (memcmp (old ? old : &none, limits, sizeof (none)) == 0)
+    return;
+
+  if (memcmp (limits, &none, sizeof (none)) == 0)
+    g_hash_table_remove (tree->limits, window);
+  else
+    g_hash_table_insert (tree->limits, window,
+                         g_memdup2 (limits, sizeof (*limits)));
+  tree->dirty = TRUE;
+}
+
+#define WATCH_BURST_US (2 * G_USEC_PER_SEC)
+/* How long a client gets to take a size before it counts as refusing it. */
+#define WATCH_ANSWER_US (2 * G_USEC_PER_SEC)
+
+static gboolean
+rect_equal (const LayoutRect *a,
+            const LayoutRect *b)
+{
+  return a->x == b->x && a->y == b->y &&
+         a->width == b->width && a->height == b->height;
+}
+
+/* @size within the client's limits. */
+static int
+limited (int size,
+         int min,
+         int max)
+{
+  if (max > 0)
+    size = MIN (size, max);
+  return MAX (size, min);
+}
+
+LayoutWatchResult
+layout_watch_check (LayoutWatch            *watch,
+                    const LayoutRect       *tile,
+                    const LayoutRect       *cur,
+                    const LayoutSizeLimits *limits,
+                    int                     slack,
+                    int                     retries,
+                    gint64                  now)
+{
+  int w = limited (tile->width, limits->min_width, limits->max_width);
+  int h = limited (tile->height, limits->min_height, limits->max_height);
+  gboolean same_tile;
+
+  if (cur->x == tile->x && cur->y == tile->y &&
+      cur->width <= w && cur->width >= w - slack &&
+      cur->height <= h && cur->height >= h - slack)
+    {
+      *watch = (LayoutWatch) { 0 };
+      return LAYOUT_WATCH_OK;
+    }
+
+  same_tile = watch->tries > 0 && rect_equal (&watch->asked, tile);
+
+  /* Asked before and nothing changed: that is the window's answer. */
+  if (same_tile && rect_equal (&watch->got, cur))
+    return now - watch->last < WATCH_ANSWER_US ? LAYOUT_WATCH_WAIT
+                                               : LAYOUT_WATCH_REFUSED;
+
+  if (!same_tile || now - watch->last > WATCH_BURST_US)
+    watch->tries = 0;
+  if (watch->tries >= retries)
+    return LAYOUT_WATCH_OK;
+
+  watch->asked = *tile;
+  watch->got = *cur;
+  watch->tries++;
+  watch->last = now;
+  return LAYOUT_WATCH_FIX;
 }

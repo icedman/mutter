@@ -157,7 +157,7 @@ Compared with [SCROLLING.md](SCROLLING.md) and `layout-tree.c` / `layout-manager
 | 1 | Focused window never moves on its own | **Done:** the view is tied to the focused column (`anchor` in `layout-tree.c`) | |
 | 2 | Close returns to the previous column and view after open-then-close; else right neighbour | **Done:** `layout_tree_close()` | |
 | 3 | Fit: padding, "least movement", wide columns left-aligned | **Done**, with `outer_gap` serving as the padding | Separate padding only matters if `outer_gap` differs from `gap` |
-| 4 | Column width respects client min/max | Width comes from the fraction only | Clamp in `column_width()` and feed it client size hints |
+| 4 | Column width respects client min/max | **Done** for declared and learned limits: columns are clamped to them. A client's own resize does not move its neighbours | — |
 | 5 | Presets 1/3, 1/2, 2/3; full width is a separate toggle | **Done:** `maximizeColumn`. `setColumnWidth next` still includes 1.0 | Make presets configurable |
 | 6 | `consume-or-expel-window-left/right` acts on the focused window | **Done:** `consumeOrExpelWindowLeft/Right` | |
 | 7 | `expel` takes the bottom window and keeps the width | Keeps the width; takes the focused window | Kept on purpose for now |

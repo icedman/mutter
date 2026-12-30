@@ -2167,6 +2167,133 @@ test_scroll_expand_and_center_visible (void)
   layout_tree_free (t);
 }
 
+static void
+set_limits (LayoutTree *t, int w, int min_w, int min_h, int max_w, int max_h)
+{
+  LayoutSizeLimits l = { min_w, min_h, max_w, max_h };
+
+  layout_tree_set_limits (t, W (w), &l);
+}
+
+static void
+set_min_width (LayoutTree *t, int w, int min_w)
+{
+  set_limits (t, w, min_w, 0, 0, 0);
+}
+
+/* A window with a size of its own: its neighbours get the rest. */
+static void
+test_limits (void)
+{
+  LayoutTree *t = new_tree (1000, 600, 0, 0);
+
+  layout_tree_insert (t, W (1), NULL, LAYOUT_ORIENT_HORIZONTAL);
+  layout_tree_insert (t, W (2), W (1), LAYOUT_ORIENT_HORIZONTAL);
+  /* narrower than its half */
+  set_limits (t, 1, 0, 0, 300, 0);
+  assert_rect (t, 1, 0, 0, 300, 600);
+  assert_rect (t, 2, 300, 0, 700, 600);
+  /* wider than its half */
+  set_limits (t, 1, 800, 0, 0, 0);
+  assert_rect (t, 1, 0, 0, 800, 600);
+  assert_rect (t, 2, 800, 0, 200, 600);
+  /* gone again: the weights were never touched */
+  layout_tree_set_limits (t, W (1), NULL);
+  assert_rect (t, 1, 0, 0, 500, 600);
+  /* more than there is: nothing leaves the screen */
+  set_limits (t, 1, 900, 0, 0, 0);
+  set_limits (t, 2, 900, 0, 0, 0);
+  assert_rect (t, 2, 500, 0, 500, 600);
+  layout_tree_free (t);
+
+  /* three rows of a column: one stays short, two share the rest
+   * by their weights (a half and a quarter) */
+  t = new_tree (1280, 720, 0, 0);
+  layout_tree_set_scrolling (t, TRUE, 0.5);
+  layout_tree_insert_column (t, W (1), NULL);
+  layout_tree_insert_column (t, W (2), W (1));
+  layout_tree_insert_column (t, W (3), W (2));
+  layout_tree_consume (t, W (1));
+  layout_tree_consume (t, W (1));
+  set_limits (t, 2, 0, 0, 0, 120);
+  assert_rect (t, 1, 0, 0, 640, 400);
+  assert_rect (t, 2, 0, 400, 640, 120);
+  assert_rect (t, 3, 0, 520, 640, 200);
+  /* one narrow window does not narrow a column others fill */
+  set_limits (t, 2, 0, 0, 300, 120);
+  assert_rect (t, 1, 0, 0, 640, 400);
+  layout_tree_free (t);
+
+  /* a lone narrow window narrows its column, the next one moves up */
+  t = four_columns ();
+  set_limits (t, 1, 0, 0, 300, 0);
+  assert_rect (t, 1, 8, 8, 300, 704);
+  assert_rect (t, 2, 316, 8, 628, 704);
+  layout_tree_free (t);
+}
+
+static void
+test_scroll_min_width (void)
+{
+  LayoutTree *t = four_columns ();
+
+  /* a column is widened to what its window needs */
+  set_min_width (t, 1, 900);
+  assert_rect (t, 1, 8, 8, 900, 704);
+  assert_rect (t, 2, 916, 8, 628, 704);
+  g_assert_cmpfloat (layout_tree_get_column_width (t, W (1)), >, 0.7);
+  /* but no wider than the view */
+  set_min_width (t, 1, 5000);
+  assert_rect (t, 1, 8, 8, 1264, 704);
+  /* shrinking below the minimum changes nothing, growing works at once */
+  set_min_width (t, 1, 900);
+  g_assert_false (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, -100));
+  g_assert_true (layout_tree_resize (t, W (1), LAYOUT_DIR_RIGHT, 100));
+  assert_rect (t, 1, 8, 8, 1000, 704);
+  /* any window of the column counts, and leaving takes the minimum along */
+  layout_tree_set_column_width (t, W (1), 0.5);
+  set_min_width (t, 1, 0);
+  set_min_width (t, 2, 900);
+  layout_tree_consume (t, W (1));
+  assert_rect (t, 1, 8, 8, 900, 348);
+  layout_tree_remove (t, W (2));
+  assert_rect (t, 1, 8, 8, 628, 704);
+  layout_tree_free (t);
+}
+
+static void
+test_watch (void)
+{
+  LayoutWatch w = { 0 };
+  LayoutSizeLimits none = { 0 }, min = { 900, 0, 0, 0 }, max = { 0, 0, 300, 0 };
+  LayoutRect tile = { 8, 8, 628, 704 };
+  LayoutRect ok = { 8, 8, 620, 700 }, wide = { 8, 8, 900, 704 };
+  LayoutRect narrow = { 8, 8, 300, 704 }, moved = { 50, 8, 628, 704 };
+  gint64 s = G_USEC_PER_SEC, now = 100 * G_USEC_PER_SEC;
+
+  g_assert_cmpint (layout_watch_check (&w, &tile, &ok, &none, 48, 3, now), ==, LAYOUT_WATCH_OK);
+  /* declared limits are not a fault */
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &min, 48, 3, now), ==, LAYOUT_WATCH_OK);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &narrow, &max, 48, 3, now), ==, LAYOUT_WATCH_OK);
+
+  /* an undeclared refusal is asked once, given time, then reported */
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 3, now), ==, LAYOUT_WATCH_FIX);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 3, now + s / 4), ==, LAYOUT_WATCH_WAIT);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 3, now + 2 * s), ==, LAYOUT_WATCH_REFUSED);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 3, now + 60 * s), ==, LAYOUT_WATCH_REFUSED);
+  /* until it looks different, or the tile changes */
+  g_assert_cmpint (layout_watch_check (&w, &tile, &moved, &none, 48, 3, now), ==, LAYOUT_WATCH_FIX);
+  tile.width = 500;
+  g_assert_cmpint (layout_watch_check (&w, &tile, &moved, &none, 48, 3, now), ==, LAYOUT_WATCH_FIX);
+
+  /* one that keeps changing runs out of retries, then gets a new burst */
+  w = (LayoutWatch) { 0 };
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 2, now), ==, LAYOUT_WATCH_FIX);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &narrow, &none, 48, 2, now), ==, LAYOUT_WATCH_FIX);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 2, now), ==, LAYOUT_WATCH_OK);
+  g_assert_cmpint (layout_watch_check (&w, &tile, &wide, &none, 48, 2, now + 3 * s), ==, LAYOUT_WATCH_FIX);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2194,6 +2321,9 @@ main (int argc, char **argv)
   g_test_add_func ("/layout/scroll/columns", test_scroll_columns);
   g_test_add_func ("/layout/scroll/consume-expel", test_scroll_consume_expel);
   g_test_add_func ("/layout/scroll/random", test_scroll_random);
+  g_test_add_func ("/layout/scroll/min-width", test_scroll_min_width);
+  g_test_add_func ("/layout/limits", test_limits);
+  g_test_add_func ("/layout/watch", test_watch);
   g_test_add_func ("/layout/scroll/offset-edges", test_scroll_offset_edges);
   g_test_add_func ("/layout/scroll/view-stability", test_scroll_view_stability);
   g_test_add_func ("/layout/scroll/scroll-to", test_scroll_to_variants);

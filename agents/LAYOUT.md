@@ -148,7 +148,15 @@ Swipe and `workspaceNext/Previous` use a per-monitor clipped container with thre
 
 ### Watchdog
 
-Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it fires with no animation or grab running, each visible tiling workspace is compared with its tree (position exact; size may be up to 48 px smaller, for terminals that round to their cell grid) and re-arranged if a window is off. Maximized/fullscreen windows are ignored; after `watchdog_retries` corrections in a row it gives up until new activity.
+Map/unmanage, geometry changes and every arrange re-arm a 250 ms timer. When it fires with no animation or grab running, each window of a visible tiling workspace is compared with its tile, and the workspace is re-arranged if one is off (`layout_watch_check`, unit-tested). Maximized and fullscreen windows are ignored. A window counts as fine, or is left alone, when:
+
+- it is at the tile's position with the tile's size limited to the client's declared minimum and maximum (up to 48 px smaller, for terminals that round to their cell grid);
+- the last correction of the same tile left it exactly as it was (its answer, for clients such as mpv that keep their own shape);
+- it has had `watchdog_retries` corrections in a row. Each window has its own count.
+
+**Keeping a window's size.** When a window is placed and is still at another size (beyond the slack) 2 s later, that size is remembered for it, and tiles are sized to it from then on, so focus changes and re-arranges do not ask again. Declared minimum and maximum sizes count the same way. In a split, the other windows share what a limited one leaves, or give up what it needs; weights are unchanged. A scrolling column narrows or widens to what its windows take (never wider than the view). A window narrower than a column that others fill keeps its width inside it. If the minimums exceed the space, windows overlap rather than leave the screen.
+
+A remembered size is dropped when the window shows it can do otherwise (grows past a remembered maximum or shrinks below a remembered minimum), or when it is resized with `resizeWindow*`. Nothing is kept across restarts.
 
 ## Known gaps
 

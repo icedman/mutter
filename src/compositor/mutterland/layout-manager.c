@@ -134,6 +134,8 @@ struct _LWin
   gboolean floating;   /* kept out of the tree (user toggle / can't resize) */
   gboolean was_tiled;  /* a tiled rect was applied; restore float_rect later */
   gboolean placed;     /* has been laid out once; later changes may animate */
+  LayoutWatch watch;   /* the watchdog's memory of this window */
+  LayoutSizeLimits learned; /* sizes it would not go beyond, see lwin_learn() */
   gboolean closing;    /* being unmanaged: still in the tree, not to be moved */
   MtkRectangle view;   /* scrolling: rect at the last arrange, also off view */
 
@@ -221,8 +223,6 @@ struct _MetaLayoutManager
   guint events_id;           /* plugin event bus (config reload) */
 
   guint watchdog_id;         /* debounce timer, see watchdog_check() */
-  int watchdog_fixes;        /* consecutive corrections without a clean pass */
-  gint64 watchdog_last_fix;
 };
 
 static MetaLayoutManager *default_manager;
@@ -556,6 +556,69 @@ static gboolean get_work_area_for (MetaLayoutManager *self,
                                    int                monitor,
                                    MtkRectangle      *area);
 
+/* How much smaller than its tile a window may stay (terminal cell grids). */
+#define WATCHDOG_CELL_SLACK 48
+
+/* What the client declares, tightened by what it has shown. */
+static void
+lwin_limits (LWin             *lw,
+             LayoutSizeLimits *l)
+{
+  *l = (LayoutSizeLimits) { 0 };
+  meta_window_get_min_size (lw->window, &l->min_width, &l->min_height);
+  meta_window_get_max_size (lw->window, &l->max_width, &l->max_height);
+
+  l->min_width = MAX (l->min_width, lw->learned.min_width);
+  l->min_height = MAX (l->min_height, lw->learned.min_height);
+  if (lw->learned.max_width > 0)
+    l->max_width = lw->learned.max_width;
+  if (lw->learned.max_height > 0)
+    l->max_height = lw->learned.max_height;
+}
+
+/* @lw was placed at @tile and stayed at @cur: size its tile to what it takes
+ * from now on. @height too unless the tile is shared with a tab bar. TRUE if
+ * that is news. */
+static gboolean
+lwin_learn (LWin               *lw,
+            const LayoutRect   *tile,
+            const MtkRectangle *cur,
+            gboolean            height)
+{
+  LayoutSizeLimits old = lw->learned;
+
+  if (cur->width > tile->width)
+    lw->learned.min_width = cur->width;
+  else if (cur->width < tile->width - WATCHDOG_CELL_SLACK)
+    lw->learned.max_width = cur->width;
+
+  if (height && cur->height > tile->height)
+    lw->learned.min_height = cur->height;
+  else if (height && cur->height < tile->height - WATCHDOG_CELL_SLACK)
+    lw->learned.max_height = cur->height;
+
+  return memcmp (&old, &lw->learned, sizeof (old)) != 0;
+}
+
+/* A window that turns out to manage a size it had refused is no longer held
+ * to it. */
+static void
+lwin_unlearn (LWin *lw)
+{
+  LayoutSizeLimits *l = &lw->learned;
+  MtkRectangle cur;
+
+  meta_window_get_frame_rect (lw->window, &cur);
+  if (cur.width < l->min_width)
+    l->min_width = 0;
+  if (l->max_width > 0 && cur.width > l->max_width)
+    l->max_width = 0;
+  if (cur.height < l->min_height)
+    l->min_height = 0;
+  if (l->max_height > 0 && cur.height > l->max_height)
+    l->max_height = 0;
+}
+
 static void
 ws_prepare_tree (MetaLayoutManager *self,
                  int                monitor,
@@ -569,6 +632,18 @@ ws_prepare_tree (MetaLayoutManager *self,
   layout_tree_set_center_single (ws->tree, self->center_single_column);
   layout_tree_set_min_ratio (ws->tree, self->min_ratio);
   layout_tree_set_min_size (ws->tree, self->min_size);
+
+  for (GList *l = ws->windows; l; l = l->next)
+    {
+      LWin *lw = l->data;
+      LayoutSizeLimits limits;
+
+      if (!layout_tree_contains (ws->tree, lw))
+        continue;
+
+      lwin_limits (lw, &limits);
+      layout_tree_set_limits (ws->tree, lw, &limits);
+    }
 
   if (!get_work_area_for (self, monitor, &area))
     return;
@@ -1143,6 +1218,19 @@ arrange_workspace (MetaLayoutManager *self,
       {
         MtkRectangle target = { leaf->rect.x, leaf->rect.y,
                                 leaf->rect.width, leaf->rect.height };
+        LayoutSizeLimits limits;
+
+        /* Don't ask for what the window is known not to do. */
+        lwin_limits (lw, &limits);
+        if (limits.max_width > 0)
+          target.width = MIN (target.width, limits.max_width);
+        if (limits.max_height > 0)
+          target.height = MIN (target.height, limits.max_height);
+        target.width = MAX (target.width, limits.min_width);
+        target.height = MAX (target.height, limits.min_height);
+        if (cur.x == target.x && cur.y == target.y &&
+            cur.width == target.width && cur.height == target.height)
+          continue;
 
         lwin_apply_rect (self, lw, &target);
       }
@@ -1184,21 +1272,14 @@ arrange_workspace (MetaLayoutManager *self,
  * take the requested size are given up on after a few tries. */
 
 #define WATCHDOG_MS 250
-#define WATCHDOG_CELL_SLACK 48
 
 static gboolean watchdog_cb (gpointer data);
 
 static void
 watchdog_kick (MetaLayoutManager *self)
 {
-  gint64 now = g_get_monotonic_time ();
-
   if (!self->monitors || self->watchdog_retries <= 0)
     return;
-
-  /* Fresh activity long after the last correction gets a fresh budget. */
-  if (now - self->watchdog_last_fix > 2 * G_USEC_PER_SEC)
-    self->watchdog_fixes = 0;
 
   g_clear_handle_id (&self->watchdog_id, g_source_remove);
   self->watchdog_id = g_timeout_add (WATCHDOG_MS, watchdog_cb, self);
@@ -1237,7 +1318,8 @@ watchdog_busy (MetaLayoutManager *self)
   return FALSE;
 }
 
-/* TRUE if a window of the visible tiling workspace of @monitor is off. */
+/* TRUE if a window of the visible tiling workspace of @monitor is off and
+ * worth correcting (see layout_watch_check()). */
 static gboolean
 workspace_misplaced (MetaLayoutManager *self,
                      int                monitor)
@@ -1245,6 +1327,7 @@ workspace_misplaced (MetaLayoutManager *self,
   LMonitor *mon = get_monitor (self, monitor);
   g_autoptr (GArray) leaves = NULL;
   LWorkspace *ws;
+  gboolean misplaced = FALSE;
   guint i;
 
   if (!mon)
@@ -1263,6 +1346,10 @@ workspace_misplaced (MetaLayoutManager *self,
       LayoutLeafRect *leaf = &g_array_index (leaves, LayoutLeafRect, i);
       LWin *lw = leaf->window;
       MtkRectangle cur, bar;
+      LayoutRect now_rect;
+      LayoutSizeLimits limits;
+      LayoutWatchResult result;
+      gboolean shares_tile;
 
       /* Maximized is the user's choice; leave it alone. */
       if (lw->hidden_by_layout || leaf->hidden || leaf->offscreen ||
@@ -1270,32 +1357,42 @@ workspace_misplaced (MetaLayoutManager *self,
           meta_window_is_maximized (lw->window))
         continue;
 
-      stack_header_split (self, ws, leaf, &bar);
+      shares_tile = stack_header_split (self, ws, leaf, &bar);
       meta_window_get_frame_rect (lw->window, &cur);
+      lwin_limits (lw, &limits);
+      now_rect = (LayoutRect) { cur.x, cur.y, cur.width, cur.height };
+
       /* Clients with a resize increment (terminals) round the size down to
-       * their cell grid, so a smaller-by-less-than-a-cell size is fine. */
-      if (cur.x != leaf->rect.x || cur.y != leaf->rect.y ||
-          cur.width > leaf->rect.width || cur.height > leaf->rect.height ||
-          cur.width < leaf->rect.width - WATCHDOG_CELL_SLACK ||
-          cur.height < leaf->rect.height - WATCHDOG_CELL_SLACK)
+       * their cell grid, hence the slack. Every window is looked at: each has
+       * its own answer and budget. */
+      result = layout_watch_check (&lw->watch, &leaf->rect, &now_rect, &limits,
+                                   WATCHDOG_CELL_SLACK, self->watchdog_retries,
+                                   g_get_monotonic_time ());
+      /* Nothing else may happen in the meantime: come back by ourselves. */
+      if (result == LAYOUT_WATCH_WAIT)
+        watchdog_kick (self);
+
+      if (result == LAYOUT_WATCH_FIX ||
+          (result == LAYOUT_WATCH_REFUSED &&
+           lwin_learn (lw, &leaf->rect, &cur, !shares_tile)))
         {
-          g_debug ("layout watchdog: %s at %d,%d %dx%d, expected %d,%d %dx%d",
+          g_debug ("layout watchdog: %s at %d,%d %dx%d, expected %d,%d %dx%d%s",
                    meta_window_get_title (lw->window),
                    cur.x, cur.y, cur.width, cur.height,
                    (int) leaf->rect.x, (int) leaf->rect.y,
-                   (int) leaf->rect.width, (int) leaf->rect.height);
-          return TRUE;
+                   (int) leaf->rect.width, (int) leaf->rect.height,
+                   result == LAYOUT_WATCH_REFUSED ? " (keeping its size)" : "");
+          misplaced = TRUE;
         }
     }
 
-  return FALSE;
+  return misplaced;
 }
 
 static gboolean
 watchdog_cb (gpointer data)
 {
   MetaLayoutManager *self = data;
-  gboolean fixed = FALSE;
   guint m;
 
   self->watchdog_id = 0;
@@ -1310,26 +1407,9 @@ watchdog_cb (gpointer data)
     {
       LMonitor *mon = g_ptr_array_index (self->monitors, m);
 
-      if (!workspace_misplaced (self, m))
-        continue;
-
-      if (self->watchdog_fixes >= self->watchdog_retries)
-        {
-          g_message ("layout watchdog: giving up on monitor %u", m);
-          continue;
-        }
-
-      arrange_workspace (self, m, mon->active);
-      fixed = TRUE;
+      if (workspace_misplaced (self, m))
+        arrange_workspace (self, m, mon->active);
     }
-
-  if (fixed)
-    {
-      self->watchdog_fixes++;
-      self->watchdog_last_fix = g_get_monotonic_time ();
-    }
-  else
-    self->watchdog_fixes = 0;
 
   return G_SOURCE_REMOVE;
 }
@@ -1778,6 +1858,7 @@ on_window_geometry_changed (MetaWindow *window,
                             LWin       *lw)
 {
   record_float_rect (window, lw);
+  lwin_unlearn (lw);
   watchdog_kick (lw->manager);
 }
 
@@ -3432,6 +3513,11 @@ meta_layout_manager_resize (MetaLayoutManager *self,
 
   if (lw)
     {
+      /* The user asking for a size: try the window again. */
+      lw->learned = (LayoutSizeLimits) { 0 };
+      lw->watch = (LayoutWatch) { 0 };
+      ws_prepare_tree (self, lw->monitor, ws);
+
       if (!layout_tree_resize (ws->tree, lw, dir, pixels))
         return FALSE;
       self->spring_until = g_get_monotonic_time () + SPRING_WINDOW_US;
