@@ -14,7 +14,6 @@
 
   "autostart": [
     { "-command": ["dms", "run"] },
-    { "-command": ["qs", "-c", "noctalia-shell"] },
     { "-command": ["waybar"] },
     { "-command": ["swayidle", "-w", "timeout", "120", "swaylock -f", "before-sleep", "swaylock -f"] }
   ],
@@ -85,7 +84,7 @@
     ]
   },
 
-  "-ssd": false,
+  "-ssd": true,
   "titlebar": { "gtk_colors": true },
 
   "border": {
@@ -123,11 +122,15 @@
     { "keys": "<Super><Shift>F6", "dispatch": "exec dms screenshot full" },
     { "keys": "<Super>space", "dispatch": "exec dms ipc call spotlight toggle" },
     
+    { "keys": "XF86AudioRaiseVolume", "dispatch": "exec dms ipc call audio increment 5" },
+    { "keys": "XF86AudioLowerVolume", "dispatch": "exec dms ipc call audio decrement 5" },
+    { "keys": "XF86AudioMute",        "dispatch": "exec dms ipc call audio mute" },
+    { "keys": "XF86AudioMicMute",     "dispatch": "exec dms ipc call audio micmute" },
+
     { "keys": "<Super>q",         "dispatch": "closeWindow" },
     { "keys": "<Super><Shift>f",  "dispatch": "toggleFullscreen" },
     { "keys": "<Super>m",         "dispatch": "toggleMaximize" },
     { "keys": "<Super>n",         "dispatch": "minimizeWindow" },
-    { "keys": "<Super><Shift>t",  "dispatch": "toggleFloating" },
     { "keys": "<Super><Alt>v",    "dispatch": "toggleFloating" },
     { "keys": "<Super>t",         "dispatch": "layoutToggle" },
     { "keys": "<Super>o",         "dispatch": "toggleOrientation" },
@@ -204,9 +207,9 @@
     { "keys": "<Super>minus",       "dispatch": "setColumnWidth -0.1" },
     { "keys": "<Super>equal",       "dispatch": "setColumnWidth +0.1" },
     { "keys": "<Super><Shift>minus", "dispatch": "setColumnWidth previous" },
-    { "keys": "<Super><Shift>w",   "dispatch": "layoutSet tiling" },
-    { "keys": "<Super><Alt>w",   "dispatch": "layoutSet scrolling" },
-    { "keys": "<Super><Ctrl>w",   "dispatch": "layoutSet floating" },
+    { "keys": "<Super><Alt>t",   "dispatch": "layoutSet tiling" },
+    { "keys": "<Super><Alt>s",   "dispatch": "layoutSet scrolling" },
+    { "keys": "<Super><Alt>f",   "dispatch": "layoutSet floating" },
 
     { "keys": "<Super>1", "dispatch": "workspace 1" },
     { "keys": "<Super>2", "dispatch": "workspace 2" },
